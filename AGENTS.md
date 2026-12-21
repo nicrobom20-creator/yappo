@@ -7,7 +7,7 @@ Telegram bot **@YappoLang_Bot** + Telegram Mini App for learning languages (main
 - `backend/` — Python 3.12, FastAPI app in `backend/app/` (`main.py` = all HTTP routes incl. `/api/partners/*`, `bot.py` = aiogram learner bot, `admin_bot.py`/`admin_service.py`/`admin_channel.py` = admin bot & channel posting, `payments.py` = RollyPay, `stars.py` = Telegram Stars, `partners.py` = partner ledger, `models.py` = SQLAlchemy models, `db.py` = engine + `init_db`, `config.py` = settings, `course_*.py` = course content, `speech.py`/`tts.py`/`llm.py` = voice & AI chat).
 - `backend/tests/` — pytest suite (`pytest.ini` in `backend/`).
 - `frontend/` — Vite + React 18 + TypeScript Mini App (react-router, framer-motion, three/@react-three, Rive). Static art in `frontend/public/`.
-- `docs/` — API notes (`ADMIN_MINIAPP.md`, `GAMES_WARDROBE_API.md`, `STARS_API.md`, `PLAN_conversations_lessons.md`), `PARTNER-PORTAL-SPEC.md`, `KNOWN-BUGS.md`.
+- `docs/` — API notes (`ADMIN_MINIAPP.md`, `GAMES_WARDROBE_API.md`, `STARS_API.md`, `PLAN_conversations_lessons.md`), `PARTNER-PORTAL-SPEC.md`, `KNOWN-BUGS.md`, `ROADMAP.md` (owner-approved growth & product roadmap).
 - `Dockerfile` (node:22 builds frontend → python:3.12 serves API + built static from `/app/static`), `render.yaml`, `docker-compose.yml`, `DEPLOY.md`, `.env.example`.
 
 ## Commands
@@ -23,17 +23,17 @@ npm run build                  # tsc --noEmit && vite build
 Always run `pytest` and `npm run build` before committing.
 
 ## Database
-SQLAlchemy 2, SQLite locally, Postgres (psycopg) on Render; `DATABASE_URL` is normalized to `postgresql+psycopg://`. **No Alembic.** `init_db()` in `backend/app/db.py` runs `create_all` plus hand-written `_migrate_*` functions that ADD missing columns (create_all never alters existing tables). Rule: new table → just add a model; new column on an existing table → add it to the matching `_migrate_*` dict with SQLite + Postgres types. Never drop/rename columns.
+SQLAlchemy 2, SQLite locally, Postgres (psycopg 3) in production; `DATABASE_URL` is normalized to `postgresql+psycopg://`. **No Alembic.** `init_db()` in `backend/app/db.py` runs `create_all` plus hand-written `_migrate_*` functions that ADD missing columns (create_all never alters existing tables). Rule: new table → just add a model; new column on an existing table → add it to the matching `_migrate_*` dict with SQLite + Postgres types. Never drop/rename columns.
 Tables: users, trial_grants, duels, word_cards, owned_items, progress, usage_days, xp_events, achievements, payments, mistakes, game_results, game_rounds, premium_reminders, payment_events, channel_posts, admins, partners, partner_links, partner_clicks, partner_accruals, partner_payouts, partner_logins, referral_rewards.
 
-## Deploy (Render)
+## Deploy (Render + Neon)
 - Service `srv-dbuq5j2jnfac73e0oukg`, live URL https://yappo-8jvt.onrender.com, Docker runtime, health check `/health`.
 - Live commit at time of writing: `ea7ede8` (night redesign). Code here corresponds to `4db550a` (adds partner ledger `39b534c` + partial partner cabinet/admin tab `4db550a`, NOT yet deployed).
-- Postgres free instance on Render expires ~2026-12-23 — must be upgraded/migrated.
+- **Production Postgres:** free **Neon Postgres 16** (project `yappo`, ID `floral-recipe-20558972`, region `aws-eu-central-1` Frankfurt), connected via direct `DATABASE_URL` with `sslmode=require` (migrated from Render Postgres on 2026-12-21).
 - Telegram webhook: `PUBLIC_BASE_URL/webhooks/telegram` (BOT_MODE=webhook).
 
 ## Payments
-- **RollyPay** (card/СБП): Premium 199 ₽/month, 1999 ₽/year. Premium only activates after a verified `payment.paid` webhook; refunds/chargebacks handled.
+- **RollyPay** (card/СБП): Premium 199 ₽/month, 1999 ₽/year (keep annual price at 1999 ₽). Premium only activates after a verified `payment.paid` webhook; refunds/chargebacks handled.
 - **Telegram Stars**: 150 / 1500 stars, subscriptions cancellable (/subscription).
 
 ## Environment variables (names only — values live ONLY in Render, never commit them)
@@ -92,3 +92,4 @@ Tables: users, trial_grants, duels, word_cards, owned_items, progress, usage_day
 - Never mention that the product/site was built with AI in client-facing text.
 - UI/feature changes: owner approves a mockup first. Bug fixes are fine.
 - Never commit secrets, `.env`, databases.
+- See `docs/ROADMAP.md` for the owner-approved product & growth roadmap.
