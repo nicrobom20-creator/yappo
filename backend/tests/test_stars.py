@@ -1,0 +1,239 @@
+from datetime import datetime, timedelta, timezone
+
+from app.models import Payment, User
+from app.security import sign_session
+from app.stars import SUBSCRIPTION_PERIOD, apply_stars_success, validate_stars_pre_checkout
+
+NOW = datetime(2026, 6, 1, 12, 0, 0)
+
+
+def _user(session, telegram_id=501, **extra):
+    user = User(
+        telegram_id=telegram_id,
+        referral_code=f"st{telegram_id}",
+        first_name="Аня",
+        language="en",
+        mascot="parrot",
+        onboarded=True,
+        timezone="Europe/Moscow",
+        **extra,
+    )
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+    return user
+
+
+def _invoice(session, user, plan="month", amount="150", status="pending"):
+    payment = Payment(
+        user_id=user.id,
+        order_id=f"yp_{user.id}_{plan}_test",
+        plan=plan,
+        amount=amount,
+        currency="XTR",
+        status=status,
+        is_test=False,
+        days=30 if plan == "month" else 365,
+        method="stars",
+    )
+    session.add(payment)
+    session.commit()
+    return payment
+
+
+def test_pre_checkout_rejects_a_foreign_or_broken_invoice(session):
+    owner = _user(session, 501)
+    other = _user(session, 502)
+    payment = _invoice(session, owner)
+    ok, _ = validate_stars_pre_checkout(
+        session, telegram_id=owner.telegram_id, currency="XTR", total_amount=150, payload=payment.order_id,
+    )
+    assert ok is True
+    bad_user, user_error = validate_stars_pre_checkout(
+        session, telegram_id=other.telegram_id, currency="XTR", total_amount=150, payload=payment.order_id,
+    )
+    assert bad_user is False
+    assert "другому" in user_error
+    bad_amount, amount_error = validate_stars_pre_checkout(
+        session, telegram_id=owner.telegram_id, currency="XTR", total_amount=149, payload=payment.order_id,
+    )
+    assert bad_amount is False
+    assert "Сумма" in amount_error
+    bad_currency, _ = validate_stars_pre_checkout(
+        session, telegram_id=owner.telegram_id, currency="RUB", total_amount=150, payload=payment.order_id,
+    )
+    assert bad_currency is False
+    missing, _ = validate_stars_pre_checkout(
+        session, telegram_id=owner.telegram_id, currency="XTR", total_amount=150, payload="nope",
+    )
+    assert missing is False
+    payment.status = "error"
+    session.commit()
+    closed, closed_error = validate_stars_pre_checkout(
+        session, telegram_id=owner.telegram_id, currency="XTR", total_amount=150, payload=payment.order_id,
+    )
+    assert closed is False
+    assert "закрыт" in closed_error
+
+
+def test_success_is_idempotent_and_a_renewal_follows_the_expiration(session):
+    user = _user(session, 601)
+    payment = _invoice(session, user)
+    assert user.premium_until is None
+    first = apply_stars_success(
+        session,
+        telegram_id=user.telegram_id,
+        charge_id="charge-1",
+        payload=payment.order_id,
+        total_amount=150,
+        currency="XTR",
+        is_first_recurring=True,
+        expiration=int(datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc).timestamp()),
+        now=NOW,
+    )
+    assert first == "ok"
+    session.refresh(user)
+    until = user.premium_until
+    assert until == datetime(2026, 7, 1, 12, 0)
+    again = apply_stars_success(
+        session,
+        telegram_id=user.telegram_id,
+        charge_id="charge-1",
+        payload=payment.order_id,
+        total_amount=150,
+        currency="XTR",
+        is_recurring=True,
+        expiration=int(datetime(2026, 8, 1, 12, 0, tzinfo=timezone.utc).timestamp()),
+        now=NOW,
+    )
+    assert again == "duplicate"
+    session.refresh(user)
+    assert user.premium_until == until
+    renewal = apply_stars_success(
+        session,
+        telegram_id=user.telegram_id,
+        charge_id="charge-2",
+        payload=payment.order_id,
+        total_amount=150,
+        currency="XTR",
+        is_recurring=True,
+        expiration=int(datetime(2026, 8, 1, 12, 0, tzinfo=timezone.utc).timestamp()),
+        now=NOW + timedelta(days=20),
+    )
+    assert renewal == "ok"
+    session.refresh(user)
+    assert user.premium_until == datetime(2026, 8, 1, 12, 0)
+
+
+def test_year_is_a_one_time_extension(session):
+    user = _user(session, 602)
+    payment = _invoice(session, user, plan="year", amount="1500")
+    status = apply_stars_success(
+        session,
+        telegram_id=user.telegram_id,
+        charge_id="year-1",
+        payload=payment.order_id,
+        total_amount=1500,
+        currency="XTR",
+        now=NOW,
+    )
+    assert status == "ok"
+    session.refresh(user)
+    assert user.premium_until == NOW + timedelta(days=365)
+    refused = apply_stars_success(
+        session,
+        telegram_id=999,
+        charge_id="year-2",
+        payload=payment.order_id,
+        total_amount=1500,
+        currency="XTR",
+        now=NOW,
+    )
+    assert refused == "rejected"
+    session.refresh(user)
+    assert user.premium_until == NOW + timedelta(days=365)
+
+
+def test_invoice_link_does_not_grant_premium_and_prices_match(client, monkeypatch):
+    from app.config import get_settings
+    from app.db import SessionLocal
+
+    monkeypatch.setenv("BOT_TOKEN", "test-token")
+    monkeypatch.setenv("STARS_PRICE_MONTH", "180")
+    monkeypatch.setenv("STARS_PRICE_YEAR", "1600")
+    get_settings.cache_clear()
+    seen = {}
+
+    async def fake_api(token, method, payload):
+        seen["token"] = token
+        seen["method"] = method
+        seen["payload"] = payload
+        return {"ok": True, "result": "https://t.me/$yappo"}
+
+    monkeypatch.setattr("app.stars.telegram_api", fake_api)
+    db = SessionLocal()
+    user = User(
+        telegram_id=701,
+        referral_code="st701",
+        first_name="Аня",
+        language="en",
+        mascot="parrot",
+        onboarded=True,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    token = sign_session(user.id, "test-secret")
+    db.close()
+    headers = {"Authorization": f"Bearer {token}"}
+    prices = client.get("/api/payments/stars/prices")
+    assert prices.status_code == 200
+    assert prices.json() == {"month": 180, "year": 1600}
+    before = client.get("/api/me", headers=headers)
+    assert before.json()["premium"] is False
+    month = client.post("/api/payments/stars/invoice", headers=headers, json={"plan": "month"})
+    assert month.status_code == 200, month.text
+    assert month.json() == {"invoice_link": "https://t.me/$yappo"}
+    assert seen["method"] == "createInvoiceLink"
+    assert seen["token"] == "test-token"
+    assert seen["payload"]["currency"] == "XTR"
+    assert seen["payload"]["provider_token"] == ""
+    assert seen["payload"]["prices"] == [{"label": "Yappo Premium · месяц", "amount": 180}]
+    assert seen["payload"]["subscription_period"] == SUBSCRIPTION_PERIOD
+    still = client.get("/api/me", headers=headers)
+    assert still.json()["premium"] is False
+    year = client.post("/api/payments/stars/invoice", headers=headers, json={"plan": "year"})
+    assert year.status_code == 200
+    assert "subscription_period" not in seen["payload"]
+    assert seen["payload"]["prices"][0]["amount"] == 1600
+    guest = User(telegram_id=9_000_000_000_123, referral_code="stg", first_name="Гость")
+    db = SessionLocal()
+    db.add(guest)
+    db.commit()
+    db.refresh(guest)
+    guest_token = sign_session(guest.id, "test-secret")
+    db.close()
+    denied = client.post(
+        "/api/payments/stars/invoice",
+        headers={"Authorization": f"Bearer {guest_token}"},
+        json={"plan": "month"},
+    )
+    assert denied.status_code == 400
+    get_settings.cache_clear()
+
+
+def test_payment_message_keeps_stars_and_names_sbp():
+    from app.bot import SBP_NOTE, offer_keyboard, pricing_text
+
+    text = pricing_text()
+    assert SBP_NOTE in text
+    assert "Stars" in text
+    assert "СБП" in text
+    labels = [button.text for row in offer_keyboard().inline_keyboard for button in row]
+    assert any("Stars" in label for label in labels)
+    assert any("СБП" in label for label in labels)
+    stars_at = next(index for index, label in enumerate(labels) if "Stars" in label)
+    sbp_at = next(index for index, label in enumerate(labels) if "СБП" in label)
+    assert stars_at < sbp_at
+    assert labels[-1] == "Карта или СБП"
+    assert "звёздами Telegram, это основной способ" in text
