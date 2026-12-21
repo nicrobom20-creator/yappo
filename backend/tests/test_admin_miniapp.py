@@ -1,0 +1,121 @@
+import hashlib
+import hmac
+import json
+import time
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
+
+from app.admin_service import signups_by_day
+from app.config import get_settings
+from app.models import ChannelPost, User
+from app.security import sign_session
+
+ADMIN = "999:ADMIN_TOKEN"
+BOT = "123:MAIN_TOKEN"
+
+
+def signed_init(*, user_id, token, name="Админ"):
+    user = json.dumps({"id": user_id, "first_name": name, "username": "boss"}, separators=(",", ":"), ensure_ascii=False)
+    fields = {"auth_date": str(int(time.time())), "query_id": "AAE", "user": user}
+    check = "\n".join(f"{key}={fields[key]}" for key in sorted(fields))
+    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    fields["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    return urlencode(fields)
+
+
+def test_stranger_is_rejected_and_either_bot_token_opens_the_panel(client, monkeypatch):
+    monkeypatch.setenv("OWNER_TELEGRAM_ID", "4242")
+    monkeypatch.setenv("ADMIN_BOT_TOKEN", ADMIN)
+    monkeypatch.setenv("BOT_TOKEN", BOT)
+    get_settings.cache_clear()
+
+    stranger = client.post("/api/auth/admin", json={"init_data": signed_init(user_id=777, token=ADMIN)})
+    assert stranger.status_code == 403
+    assert stranger.json()["detail"] == "Нет доступа"
+
+    garbage = client.post("/api/auth/admin", json={"init_data": "auth_date=1&hash=nope"})
+    assert garbage.status_code == 401
+
+    owner = client.post("/api/auth/admin", json={"init_data": signed_init(user_id=4242, token=ADMIN)})
+    assert owner.status_code == 200, owner.text
+    assert owner.json()["user"]["access"]["role"] == "owner"
+
+    via_main = client.post("/api/auth/admin", json={"init_data": signed_init(user_id=4242, token=BOT, name="Снова")})
+    assert via_main.status_code == 200
+    hidden = client.get("/api/admin/stats")
+    assert hidden.status_code == 401
+
+
+def test_signups_by_day_counts_real_days(session):
+    now = datetime(2026, 12, 7, 15, 0, tzinfo=timezone.utc)
+    today = User(telegram_id=8101, referral_code="d8101", first_name="Сегодня", created_at=datetime(2026, 12, 7, 9, 0))
+    earlier = User(telegram_id=8102, referral_code="d8102", first_name="Раньше", created_at=datetime(2026, 12, 5, 9, 0))
+    session.add_all([today, earlier])
+    session.commit()
+    series = signups_by_day(session, now=now)
+    assert len(series) == 7
+    assert series[-1] == {"date": "2026-12-07", "count": 1}
+    assert series[-3] == {"date": "2026-12-05", "count": 1}
+    assert series[0]["date"] == "2026-12-01"
+    assert sum(item["count"] for item in series) == 2
+
+
+def test_publish_uses_the_admin_bot_and_is_logged(client, monkeypatch):
+    monkeypatch.setenv("OWNER_TELEGRAM_ID", "5151")
+    monkeypatch.setenv("ADMIN_BOT_TOKEN", ADMIN)
+    monkeypatch.setenv("YAPPO_CHANNEL", "@yappolang")
+    get_settings.cache_clear()
+    from app.db import SessionLocal
+
+    database = SessionLocal()
+    user = User(telegram_id=5151, referral_code="own5151", first_name="Владелец")
+    database.add(user)
+    database.commit()
+    database.refresh(user)
+    headers = {"Authorization": f"Bearer {sign_session(user.id, 'test-secret')}"}
+    database.close()
+    seen = []
+
+    async def fake(token, method, data, files=None):
+        seen.append({"token": token, "method": method, "data": data, "files": files})
+        return {"ok": True, "result": {}}
+
+    monkeypatch.setattr("app.admin_channel.telegram_method", fake)
+    empty = client.post("/api/admin/channel/publish", headers=headers, data={"text": "  "})
+    assert empty.status_code == 400
+
+    preview = client.post("/api/admin/channel/preview", headers=headers, data={"text": "Черновик"})
+    assert preview.status_code == 200, preview.text
+    assert seen[-1]["method"] == "sendMessage"
+    assert seen[-1]["data"]["chat_id"] == "5151"
+    assert seen[-1]["token"] == ADMIN
+
+    published = client.post(
+        "/api/admin/channel/publish",
+        headers=headers,
+        data={"text": "Привет, канал"},
+        files={"photo": ("pic.jpg", b"jpeg-bytes", "image/jpeg")},
+    )
+    assert published.status_code == 200, published.text
+    assert published.json()["channel"] == "@yappolang"
+    assert seen[-1]["method"] == "sendPhoto"
+    assert seen[-1]["data"]["chat_id"] == "@yappolang"
+    assert seen[-1]["data"]["caption"] == "Привет, канал"
+
+    database = SessionLocal()
+    rows = database.query(ChannelPost).order_by(ChannelPost.id).all()
+    assert [row.kind for row in rows] == ["preview", "publish"]
+    assert rows[1].channel == "@yappolang"
+    assert rows[1].has_photo is True
+    database.close()
+
+    stranger = User(telegram_id=9, referral_code="nope9", first_name="Чужой")
+    database = SessionLocal()
+    database.add(stranger)
+    database.commit()
+    database.refresh(stranger)
+    stranger_headers = {"Authorization": f"Bearer {sign_session(stranger.id, 'test-secret')}"}
+    database.close()
+    denied = client.post("/api/admin/channel/publish", headers=stranger_headers, data={"text": "нет"})
+    assert denied.status_code == 403
+    assert denied.json()["detail"] == "Нет доступа"
