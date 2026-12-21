@@ -7,7 +7,7 @@ Telegram bot **@YappoLang_Bot** + Telegram Mini App for learning languages (main
 - `backend/` — Python 3.12, FastAPI app in `backend/app/` (`main.py` = all HTTP routes incl. `/api/partners/*`, `bot.py` = aiogram learner bot, `admin_bot.py`/`admin_service.py`/`admin_channel.py` = admin bot & channel posting, `payments.py` = RollyPay, `stars.py` = Telegram Stars, `partners.py` = partner ledger, `models.py` = SQLAlchemy models, `db.py` = engine + `init_db`, `config.py` = settings, `course_*.py` = course content, `speech.py`/`tts.py`/`llm.py` = voice & AI chat).
 - `backend/tests/` — pytest suite (`pytest.ini` in `backend/`).
 - `frontend/` — Vite + React 18 + TypeScript Mini App (react-router, framer-motion, three/@react-three, Rive). Static art in `frontend/public/`.
-- `docs/` — API notes (`ADMIN_MINIAPP.md`, `GAMES_WARDROBE_API.md`, `STARS_API.md`, `PLAN_conversations_lessons.md`), `PARTNER-PORTAL-SPEC.md`, `KNOWN-BUGS.md`, `ROADMAP.md` (owner-approved growth & product roadmap).
+- `docs/` — API notes (`ADMIN_MINIAPP.md`, `GAMES_WARDROBE_API.md`, `STARS_API.md`, `PLAN_conversations_lessons.md`), `PARTNER-PORTAL-SPEC.md`, `KNOWN-BUGS.md`.
 - `Dockerfile` (node:22 builds frontend → python:3.12 serves API + built static from `/app/static`), `render.yaml`, `docker-compose.yml`, `DEPLOY.md`, `.env.example`.
 
 ## Commands
@@ -33,7 +33,7 @@ Tables: users, trial_grants, duels, word_cards, owned_items, progress, usage_day
 - Telegram webhook: `PUBLIC_BASE_URL/webhooks/telegram` (BOT_MODE=webhook).
 
 ## Payments
-- **RollyPay** (card/СБП): Premium 199 ₽/month, 1999 ₽/year (keep annual price at 1999 ₽). Premium only activates after a verified `payment.paid` webhook; refunds/chargebacks handled.
+- **RollyPay** (card/СБП): Premium 199 ₽/month, 1999 ₽/year. Premium only activates after a verified `payment.paid` webhook; refunds/chargebacks handled.
 - **Telegram Stars**: 150 / 1500 stars, subscriptions cancellable (/subscription).
 
 ## Environment variables (names only — values live ONLY in Render, never commit them)
@@ -92,4 +92,3 @@ Tables: users, trial_grants, duels, word_cards, owned_items, progress, usage_day
 - Never mention that the product/site was built with AI in client-facing text.
 - UI/feature changes: owner approves a mockup first. Bug fixes are fine.
 - Never commit secrets, `.env`, databases.
-- See `docs/ROADMAP.md` for the owner-approved product & growth roadmap.
