@@ -1,5 +1,5 @@
 export type MascotId = "bunny" | "bear" | "parrot" | "fox" | "cat";
-export type Pose = "idle" | "wave" | "point" | "run" | "jump" | "celebrate" | "think";
+export type Pose = "listen" | "idle" | "wave" | "point" | "run" | "jump" | "celebrate" | "think";
 
 export interface PublicMascot {
   id: MascotId;
@@ -116,7 +116,7 @@ export interface HomeState {
     premium: boolean;
     held_today: boolean;
   };
-  week?: { days: { label: string; done: boolean; today: boolean }[]; done: number; total: number };
+  week?: { daily_done?: boolean; days: { label: string; done: boolean; today: boolean }[]; done: number; total: number };
   words?: number;
   autorenew?: boolean;
   age_band?: string;
@@ -234,7 +234,18 @@ export interface StoryLine {
   name: string;
 }
 
+export interface CafePractice {
+  phrase: string;
+  translation: string;
+  prompt: string;
+  options: { id: string; text: string }[];
+  answer: string;
+  hint: string;
+  meaning: string;
+}
+
 export interface Story {
+  practice?: CafePractice | null;
   city?: string;
   city_name?: string;
   id: string;

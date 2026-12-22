@@ -1,3 +1,4 @@
+import { useLessonVoice } from "../lib/lessonVoice";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../state";
 import { api } from "../api";
@@ -20,6 +21,7 @@ export function SpeakGate({
   stepIndex = 0,
   stepCount = 1,
   onClose,
+  onListening,
 }: {
   phrase: string;
   city?: string;
@@ -34,21 +36,30 @@ export function SpeakGate({
   stepIndex?: number;
   stepCount?: number;
   onClose?: () => void;
+  onListening?: (listening: boolean) => void;
 }) {
   const { user } = useApp();
+  const talking = useLessonVoice();
   const [phase, setPhase] = useState<"hear" | "ready" | "listen" | "miss">("hear");
+  const [level, setLevel] = useState<number>();
   const [recording, setRecording] = useState(false);
   const [heard, setHeard] = useState("");
-  const [note, setNote] = useState("Слушай фразу до конца");
+  const [note, setNote] = useState("Послушай или нажми, чтобы говорить");
   const liveCapture = useRef<Capture | null>(null);
 
   useEffect(() => {
+    onListening?.(phase === "listen" && recording);
+    return () => onListening?.(false);
+  }, [phase, recording, onListening]);
+
+  useEffect(() => {
     let live = true;
+    setRecording(false);
     setPhase("hear");
     setHeard("");
-    setNote("Слушай фразу до конца");
+    setNote("Послушай или нажми, чтобы говорить");
     void speakAloud(phrase, lang).then(() => {
-      if (!live) return;
+      if (!live || liveCapture.current) return;
       setPhase("ready");
       setNote("Теперь скажи её вслух");
     });
@@ -65,18 +76,19 @@ export function SpeakGate({
       setNote("Чтобы говорить, разреши обработку голоса в настройках.");
       return;
     }
-    if (phase === "hear") return;
     if (phase === "listen" && liveCapture.current) {
       liveCapture.current.stop();
       return;
     }
+    stopSpeech();
     setHeard("");
     setRecording(false);
     setPhase("listen");
     setNote("Включаю микрофон…");
-    const capture = startCapture(lang, (ms) => {
+    const capture = startCapture(lang, (ms, amplitude) => {
+      setLevel(amplitude);
       setRecording(true);
-      setNote(`Запись ${clock(ms)} / 0:10. Нажми ещё раз, чтобы закончить.`);
+      setNote(`Запись ${clock(ms)} · Нажми, чтобы закончить`);
     }, () => {
       setRecording(false);
       setNote("Распознаю речь…");
@@ -86,6 +98,7 @@ export function SpeakGate({
       const text = await capture.result;
       if (liveCapture.current !== capture) return;
       liveCapture.current = null;
+      setRecording(false);
       setHeard(text);
       if (text && phraseHit(text, phrase)) {
         setNote("Есть. Идём дальше.");
@@ -101,6 +114,7 @@ export function SpeakGate({
     } catch (error) {
       if (liveCapture.current !== capture) return;
       liveCapture.current = null;
+      setRecording(false);
       if (error instanceof Error && error.message === "abort") {
         setPhase("ready");
         setNote("Запись отменена. Можно попробовать ещё раз.");
@@ -115,6 +129,7 @@ export function SpeakGate({
     <button type="button" className="mt-2 text-sm text-gold2 underline" onClick={() => {
       liveCapture.current?.cancel();
       liveCapture.current = null;
+      setRecording(false);
       setPhase("ready");
       setNote("Запись отменена.");
     }}>Отменить запись</button>
@@ -138,7 +153,7 @@ export function SpeakGate({
         </header>
         <p className="speak-kicker">{kicker}</p>
         <h1 className="speak-title">{title}</h1>
-        <Character outfits={user?.outfits} className="speak-parrot aspect-square" mascot={user?.mascot || "parrot"} pose={phase === "listen" ? "think" : "point"} />
+        <Character studio outfits={user?.outfits} className="speak-parrot aspect-square" talking={talking} mascot={user?.mascot || "parrot"} pose={phase === "listen" ? "listen" : phase === "miss" ? "think" : "point"} />
         <div className="speak-ask">
           <div>
             <button type="button" className="speak-ask-en" disabled={phase === "listen"} onClick={() => void speakAloud(phrase, lang)}>{phrase}</button>
@@ -159,21 +174,21 @@ export function SpeakGate({
           <p className="speak-heard"><i />{heard ? `Слышу: «${heard}»` : note}</p>
         </section>
         <p className="speak-tip"><img src="/mascots/parrot-idle.webp" alt="" /><span>{tip}</span></p>
-        <div className={`speak-wave ${phase === "listen" && recording ? "is-live" : ""}`} aria-hidden>
-          {Array.from({ length: 32 }).map((_, index) => <i key={index} style={{ animationDelay: `${(index % 8) * 0.08}s` }} />)}
+        <div className="speak-wave" aria-hidden>
+          {Array.from({ length: 32 }).map((_, index) => <i key={index} style={{ height: recording && level != null ? 4 + level * (43 - Math.abs(index - 15.5) * 2.4) : 4 }} />)}
         </div>
         <div className="speak-mic-row">
           <button type="button" className="speak-side" disabled={phase === "listen"} onClick={() => void speakAloud(phrase, lang)}>
             <span>♪</span>Послушать
           </button>
-          <button type="button" className={`speak-mic ${phase === "listen" && recording ? "is-live" : ""}`} onClick={() => void go()} disabled={phase === "hear" || (phase === "listen" && !recording)} aria-label={phase === "listen" ? "Остановить запись" : "Говорить"}>
-            <span />
+          <button type="button" className={`speak-mic ${phase === "listen" && recording ? "is-live" : ""}`} onClick={() => void go()} disabled={phase === "listen" && !recording} aria-label={phase === "listen" && recording ? "Остановить запись" : "Говорить"}>
+            <span style={recording ? { borderRadius: 4, height: 18 } : undefined} />
           </button>
           <button type="button" className="speak-side" disabled={phase === "listen"} onClick={() => void speakAloud(phrase, lang, 0.72)}>
             <span>🐢</span>Медленно
           </button>
         </div>
-        <p className="speak-foot">
+        <p className="speak-foot" role="status">
           {note}
         </p>
         {cancel}
@@ -190,8 +205,8 @@ export function SpeakGate({
         <button type="button" className="text-xs text-gold2" disabled={phase === "listen"} onClick={() => void speakAloud(phrase, lang)}>▶ ещё раз</button>
         <button type="button" className="text-xs text-gold2" disabled={phase === "listen"} onClick={() => void speakAloud(phrase, lang, 0.75)}>медленно</button>
       </div>
-      <MicButton disabled={phase === "hear" || (phase === "listen" && !recording)} live={phase === "listen"} onClick={() => void go()} />
-      <div className="mt-2 max-w-xs text-center text-xs text-cream/80">{note}</div>
+      <MicButton disabled={phase === "listen" && !recording} live={phase === "listen" && recording} level={level} onClick={() => void go()} />
+      <div role="status" className="mt-2 max-w-xs text-center text-xs text-cream/80">{note}</div>
       {heard && phase === "miss" && <div className="mt-1 max-w-xs text-center text-xs text-gold2">{heard}</div>}
       {cancel}
       {phase !== "listen" && (

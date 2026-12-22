@@ -5,6 +5,7 @@ import { App } from "./App";
 import { AppStateProvider } from "./state";
 import "./index.css";
 import "./night.css";
+import "./journey.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

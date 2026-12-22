@@ -154,3 +154,27 @@ def test_daily_concurrent_submit(client):
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         assert sorted(pool.map(submit, range(4))) == [0, 0, 0, 8]
+
+
+def test_week_keeps_daily_practice_after_midnight_and_counts_each_day_once(session):
+    from datetime import timedelta
+    from app.daily import daily_payload
+    from app.engagement import week_dots
+
+    user = _user(session)
+    first = datetime(2026, 6, 2, 20, 45, tzinfo=timezone.utc)
+    tomorrow = first + timedelta(minutes=30)  # 00:15 in Moscow
+    answers = {item["id"]: item["answer"] for item in daily_tasks("en", first.date())}
+    result = finish_daily(session, user, answers, first)
+    assert result["user"]["home"]["week"]["daily_done"]
+    assert result["next_topic"] == daily_payload(user, tomorrow)["topic"]
+    second_day = first.date() + timedelta(days=1)
+    assert not week_dots(session, user, second_day)["daily_done"]
+    answers = {item["id"]: item["answer"] for item in daily_tasks("en", second_day)}
+    finish_daily(session, user, answers, tomorrow)
+    session.add(UsageDay(user_id=user.id, day=second_day, lessons=1))
+    session.commit()
+    week = week_dots(session, user, second_day)
+    assert week["daily_done"] and week["done"] == 2
+    assert [dot["done"] for dot in week["days"]] == [False] * 5 + [True, True]
+    assert week_dots(session, user, second_day + timedelta(days=7))["done"] == 0

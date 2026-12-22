@@ -1,0 +1,86 @@
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { haptic } from "../api";
+import { speakAloud, stopSpeech } from "../lib/speech";
+import type { CafePractice, Story } from "../types";
+import type { Completion } from "./StudyCheck";
+import { ArrowRight, Check, Fire, Lightbulb, SpeakerHigh, Star, Waveform, X } from "./icons";
+
+export function CafeQuestion({ task, voice, choose, repeat }: {
+  task: CafePractice; voice: boolean; choose: (answer: string) => void; repeat: () => void;
+}) {
+  const [picked, setPicked] = useState("");
+  const [hint, setHint] = useState(false);
+  const answer = task.options.find(item => item.id === task.answer);
+  useEffect(() => {
+    void speakAloud(task.phrase, "en");
+    return stopSpeech;
+  }, [task.phrase]);
+  return <section className="story-card cafe-question">
+    <div className="journey-inline">
+      <small><Waveform weight="fill" size={18} /> Оливер</small>
+      <button onClick={() => void speakAloud(task.phrase, "en")}><SpeakerHigh size={16}/>Ещё раз</button>
+      <button aria-label="Послушать медленнее" onClick={() => void speakAloud(task.phrase, "en", .75)}>0,75×</button>
+    </div>
+    <h2 lang="en">{task.phrase}</h2>
+    <p>{task.translation}</p>
+    <fieldset>
+      <legend>{task.prompt}</legend>
+      {task.options.map((op,i) => <button type="button" className={`choice-btn ${op.id !== picked ? "" : picked === task.answer ? "choice-good" : "choice-bad"}`}
+        aria-pressed={op.id === picked} key={op.id} onClick={() => {
+          stopSpeech();
+          setPicked(op.id);
+          setHint(op.id !== task.answer);
+          haptic(op.id === task.answer ? "success" : "light");
+        }}>
+        <span className="choice-key">{String.fromCharCode(65+i)}</span>
+        <span lang="en">{op.text}</span>
+        {op.id === picked && (picked === task.answer ? <Check /> : <X />)}
+      </button>)}
+    </fieldset>
+    {hint && <p role="status">{task.hint}</p>}
+    {picked === task.answer && answer
+      ? <button className="nw-go" onClick={() => choose(answer.text)}>{voice ? "Произнести ответ" : "Дальше"} <ArrowRight size={19}/></button>
+      : <div className="cafe-foot">
+          <button onClick={() => setHint(!hint)} aria-expanded={hint}><Lightbulb size={17}/>Подсказка</button>
+          <button className="cafe-original" onClick={repeat}>Повторить за Оливером</button>
+        </div>}
+  </section>;
+}
+
+export function SceneResult({ story, result }: { story: Story; result: Completion }) {
+  const navigate = useNavigate();
+  const london = story.id === "en-1-story";
+  const task = story.practice;
+  const phrase = task?.options.find(op => op.id === task.answer)?.text;
+  const next = result.next;
+  const stars = result.xp_gained;
+  useEffect(() => () => stopSpeech(), []);
+  return <main className="journey-result">
+    <img className="journey-sky" src={london ? "/journey/street.webp" : `/art/${story.city || "world"}-720.webp`} alt="" />
+    <button className="journey-round close" aria-label="На карту" onClick={() => navigate("/")}><X size={20}/></button>
+    <small>{story.city_name || result.user.city} · {story.title}</small>
+    <h1>Сцена пройдена</h1>
+    <div className="journey-prize">
+      <img src={london ? "/journey/badge.webp" : "/journey/passport.webp"} alt=""/>
+      {Array.from({ length: 10 }, (_,i) => <i key={i} style={{left: (i%2 ? 72 : 8) + (i*11%18)+"%",top: (i*29%85+5)+"%"}}>✦</i>)}
+    </div>
+    <small>{london ? stars ? "Новый сувенир" : "В коллекции" : "Паспорт путешественника"}</small>
+    <h2>{london ? "Кафе в Лондоне" : story.title}</h2>
+    <div className="journey-metrics">
+      <div><b><Star weight="fill" color="#ffce5b"/>+{stars}</b>Опыт</div>
+      <div><b>{result.user.level}</b>Уровень</div>
+      <div><b><Fire weight="fill" color="#ff8563"/>{result.user.streak}</b>Серия дней</div>
+    </div>
+    {task && phrase && <div className="journey-phrase">
+      <small>Фраза из кафе</small>
+      <button onClick={() => void speakAloud(phrase, "en")}><strong lang="en">{phrase}</strong><SpeakerHigh size={22}/></button>
+      <p>{task.meaning}</p>
+    </div>}
+    {next && <div className="journey-next"><img src="/journey/passport.webp" alt=""/><div><small>Дальше</small>{next.title}</div></div>}
+    <button className="nw-go" onClick={() => navigate(next ? (next.kind === "story" ? "/story/" : "/trial/") + next.id : "/")}>
+      {next ? "Дальше по тропе" : "На карту"} <ArrowRight size={20}/>
+    </button>
+    {london && <button className="journey-extra" onClick={() => navigate("/call?scene=takeaway")}>Поговорить с бариста</button>}
+  </main>;
+}

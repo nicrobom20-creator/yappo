@@ -1,3 +1,5 @@
+import { Character } from "./Character";
+import { useApp } from "../state";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, ApiError, haptic } from "../api";
@@ -21,6 +23,7 @@ export function StudyCheck({ id, kind, onDone, onLimit }: {
   onLimit?: () => void;
 }) {
   const navigate = useNavigate();
+  const { user } = useApp();
   const [check, setCheck] = useState<Check>();
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [feedback, setFeedback] = useState<Feedback[]>([]);
@@ -85,8 +88,14 @@ export function StudyCheck({ id, kind, onDone, onLimit }: {
   return (
     <main className="min-h-dvh px-4 py-8">
       <button type="button" className="text-sm" onClick={() => navigate("/")}>← На карту</button>
-      <h1 className="screen-title">Проверка понимания</h1>
-      <p className="mt-2">{check?.goal || (!error && "Загружаем…")}</p>
+      <div className="lesson-coach">
+        <Character studio outfits={user?.outfits} mascot={user?.mascot || "parrot"} className="lesson-actor"
+          pose={feedback.length || busy ? "think" : Object.keys(answers).length ? "listen" : "wave"} />
+        <div>
+          <h1 className="screen-title">Проверка понимания</h1>
+          <p className="mt-2">{check?.goal || (!error && "Загружаем…")}</p>
+        </div>
+      </div>
       {check?.questions.map((q, i) => (
         <fieldset key={i} className="glass-card" disabled={busy}>
           <legend className="font-bold">{q.prompt}</legend>

@@ -1,3 +1,5 @@
+import { useLessonVoice } from "../lib/lessonVoice";
+import { ArrowRight, CaretDown, Check, Fire, LockKey, Star } from "./icons";
 import { Character } from "./Character";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -38,14 +40,17 @@ export function NightMap({
   onAmbient: () => void;
 }) {
   const navigate = useNavigate();
+  const talking = useLessonVoice();
   const [shieldOpen, setShieldOpen] = useState(Boolean(user.home?.shield?.open));
   const artKey = city?.def.key || "london";
   const [broken, setBroken] = useState("");
-  const art = broken === artKey ? "/art/london-720.webp" : `/art/${artKey}-720.webp`;
+  const art = broken === artKey ? "/art/london-720.webp"
+    : artKey === "london" ? "/journey/street.webp" : `/art/${artKey}-720.webp`;
+  const [choosing, setChoosing] = useState(false);
   const limit = user.usage?.lessons_limit;
   const used = user.usage?.lessons || 0;
   const left = limit == null ? null : Math.max(0, limit - used);
-  const done = section?.doneStops.slice(-3) || [];
+  const done = section?.doneStops || [];
   const current = section?.current || null;
   const locked = section?.locked[0];
   const ratio = section && section.total > 0 ? Math.round((section.done / section.total) * 100) : 0;
@@ -62,14 +67,14 @@ export function NightMap({
     const strip = tab?.parentElement;
     if (tab && strip) strip.scrollLeft = tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2;
     return () => stopSpeech();
-  }, [artKey]);
+  }, [artKey, choosing]);
   let time = "";
   try {
     if (card && city) time = new Intl.DateTimeFormat("ru-RU", {timeZone:city.def.tz, hour:"2-digit", minute:"2-digit"}).format(now);
   } catch { /* Older WebViews may not ship all time zones. */ }
 
   return (
-    <div className="nw" onPointerDown={onAmbient}>
+    <div className="nw journey-map" onPointerDown={onAmbient}>
       <img
         className="nw-bg"
         src={art}
@@ -78,23 +83,24 @@ export function NightMap({
       />
       <div className="nw-shade" />
       <header className="nw-top">
-        <div className="nw-brand">
-          <img src="/mascots/parrot-idle.webp" alt="" />
-          <b>Yappo</b>
-        </div>
-        <button type="button" className="nw-pill" onClick={() => navigate("/games")}>Игры</button>
-        <span className="nw-pill">★ {user.coins || 0}</span>
-        <span className="nw-pill">🔥 {user.streak}</span>
+        <div className="nw-brand"><Character studio mascot="parrot" pose="wave" className="h-10 w-10" /><b>Yappo</b></div>
+        <button type="button" className="nw-pill" onClick={() => navigate("/settings")} aria-label="Язык обучения">
+          <span>{user.language.toUpperCase()}</span><CaretDown size={12} />
+        </button>
+        <span className="nw-pill" aria-label={`Звёзды · ${user.coins || 0}`}><Star size={18} color="#ffcb59" weight="fill" />{user.coins || 0}</span>
+        <span className="nw-pill" aria-label={`Серия · ${user.streak}`}><Fire size={19} color="#ff8660" weight="fill" />{user.streak}</span>
       </header>
       <div className="nw-city">
-        <p>{land}{time && ` · ${time}`} · РАЗДЕЛ {section?.index || 1}</p>
-        <h1>{city?.def.name || section?.cityName || "Город"}</h1>
+        <p>{land} · РАЗДЕЛ {section?.index || 1}</p>
+        <h1><button type="button" onClick={() => setChoosing(!choosing)} aria-expanded={choosing} aria-label="Выбрать город">
+          {city?.def.name || section?.cityName || "Город"} <CaretDown size={17} />
+        </button></h1>
         <div className="nw-meter">
           <span className="nw-track"><i style={{ width: `${ratio}%` }} /></span>
-          <span>{section ? `${section.done} / ${section.total} тем` : ""}</span>
+          <span>{section ? `${section.done} из ${section.total} тем` : ""}</span>
         </div>
       </div>
-      {cities.length > 1 && (
+      {choosing && cities.length > 1 && (
         <div className="nw-cities">
           {cities.map((item) => (
             <button
@@ -105,6 +111,7 @@ export function NightMap({
               className={item.def.key === city?.def.key ? "is-on" : ""}
               onClick={() => {
                 onCity(item);
+                setChoosing(false);
               }}
             >
               {item.state === "locked" ? "Секрет" : item.def.name}{item.total > 0 && item.done === item.total ? " ✓" : ""}
@@ -122,16 +129,23 @@ export function NightMap({
           </select>
         </label>
       )}
-      <div className="nw-guide">
-        <ol className="nw-path">
-          {done.map((stop, index) => (
-            <li key={stop.id} className={index % 2 ? "is-right" : ""}>
-              <button type="button" onClick={() => onStart(stop)}>✓ {stop.title}</button>
-            </li>
-          ))}
-        </ol>
-        <Character outfits={user?.outfits} className="nw-parrot aspect-square" mascot={user.mascot || "parrot"} pose="wave" />
-        <p className="nw-bubble">{bubble}</p>
+      <div className="journey-path">
+        <svg viewBox="0 0 360 340" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M194 310 Q187 269 139 238 C76 180 266 164 215 107 Q202 76 164 46" fill="none" stroke="#fff4cc" strokeLinecap="round" strokeWidth="5" strokeDasharray="1 13"/>
+        </svg>
+        {section?.locked.slice(0, 2).map((item, index) => (
+          <button type="button" key={item.id} className={`journey-node upcoming-${index}`} aria-label={`Закрыто · ${item.title}`}
+            onClick={() => showNotice(`«${item.title}» откроется после предыдущих заданий`)}>
+            {index === 0 && artKey === "london" ? <img src="/journey/bus.webp" alt="" /> : <LockKey weight="fill" size={18} />}
+          </button>
+        ))}
+        {current && city?.state !== "locked" && <button type="button" className="journey-node here"
+          aria-label={`Открыть · ${current.title}`} onClick={() => onStart(current)}>
+          <img alt="" src={current.id === "en-1-story" ? "/journey/cup.webp" : "/journey/passport.webp"} />
+        </button>}
+        {done.length > 0 && <button type="button" className="journey-node past"
+          aria-label={`Повторить · ${done[done.length - 1].title}`} onClick={() => onStart(done[done.length - 1])}><Check size={21} /></button>}
+        <Character studio outfits={user?.outfits} className="nw-parrot aspect-square" talking={talking} mascot={user.mascot || "parrot"} pose="wave" />
       </div>
       {city?.state === "locked" ? (
         <article className="nw-now">
@@ -145,8 +159,9 @@ export function NightMap({
             <p>{"story" === current.kind ? "СЦЕНА" : "УРОК"} {current.lessonNumber} · СЕЙЧАС</p>
             <h2>{current.title}</h2>
           </div>
-          <b>+{current.xp} XP</b>
-          <button type="button" className="nw-go" onClick={() => onStart(current)}>{current.kind === "story" ? "Начать сцену" : "Начать урок"}</button>
+          <b><Star weight="fill" size={16}/> +{current.xp} XP</b>
+          <div className="journey-goal">{current.id === "en-1-story" ? "Потренируй диалог в лондонском кафе." : bubble}</div>
+          <button type="button" className="nw-go" onClick={() => onStart(current)}>{current.kind === "story" ? "Начать сцену" : "Начать урок"} <ArrowRight size={20}/></button>
         </article>
       ) : section?.complete ? (
         <article className="nw-now">
@@ -155,11 +170,15 @@ export function NightMap({
           <button type="button" className="nw-go" onClick={() => navigate(`/postcard/${section.cityKey}`)}>Открытка</button>
         </article>
       ) : null}
+      {done.length > 0 && <details className="nw-local">
+        <summary>Пройденные темы · повторить</summary>
+        {done.map(stop => <button key={stop.id} onClick={() => onStart(stop)}>✓ {stop.title}</button>)}
+      </details>}
       <p className="nw-free">
         {left == null ? "Premium: уроки без лимита" : `Сегодня бесплатно: осталось ${left} из ${limit} уроков`}
       </p>
       {card && city?.state === "open" && <details className="nw-local" key={artKey}>
-        <summary>Фраза города · {card[1]}</summary>
+        <summary>Фраза города · {card[1]} {time && `· ${time}`}</summary>
         <img className="nw-panorama" alt={`Панорама · ${city.def.name}`} src={art} />
         <button type="button" onClick={() => void speakAloud(card[2], user.language)}>▶ {card[2]}</button>
         <p>{card[3]}</p>
@@ -168,7 +187,9 @@ export function NightMap({
         </button>
       </details>}
       <button type="button" className="nw-boss" onClick={() => navigate("/daily")}>
-        <span><b>Практика дня</b><small>4 задания без расхода уроков</small></span><em>2 мин</em>
+        <span><b>Практика дня</b><small>{user.home?.week?.daily_done
+          ? "Сегодня пройдено · можно повторить"
+          : "4 задания без расхода уроков"}</small></span><em>{user.home?.week?.daily_done ? "✓" : "2 мин"}</em>
       </button>
       {section && (
         <button type="button" className="nw-boss" onClick={() => navigate("/quests")}>
@@ -192,6 +213,7 @@ export function NightMap({
         </button>
       )}
       <div className="nw-links">
+        <button type="button" onClick={() => navigate("/games")}>Игры</button>
         <button type="button" onClick={() => navigate("/shop")}>Гардероб</button>
         <button type="button" onClick={() => navigate("/pet")}>Дом Яппо</button>
         <button type="button" onClick={() => navigate("/mistakes")}>Мои ошибки</button>

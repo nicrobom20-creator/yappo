@@ -67,10 +67,13 @@ export function StarBurst({ token }: { token: number }) {
   );
 }
 
-export function MicButton({ live, disabled, onClick }: { live: boolean; disabled?: boolean; onClick: () => void }) {
+export function MicButton({ live, level, disabled, onClick }: { live: boolean; level?: number; disabled?: boolean; onClick: () => void }) {
   return (
     <button className={`mic ${live ? "live" : ""}`} onClick={onClick} disabled={disabled} aria-pressed={live} aria-label={live ? "Остановить запись" : "Сказать вслух"}>
-      <Microphone size={34} weight="bold" />
+      {live ? <>
+        {level != null && <span aria-hidden className="mic-level" style={{ transform: `scale(${1 + .38 * level})` }} />}
+        <span aria-hidden className="mic-stop" />
+      </> : <Microphone size={34} weight="bold" />}
     </button>
   );
 }

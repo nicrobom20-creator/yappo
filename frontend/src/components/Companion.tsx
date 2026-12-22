@@ -10,6 +10,7 @@ const cache = new Map<string, boolean>();
 
 const SHOT: Record<Pose, "idle" | "point" | "celebrate"> = {
   idle: "idle",
+  listen: "idle",
   wave: "idle",
   think: "idle",
   point: "point",
@@ -19,6 +20,7 @@ const SHOT: Record<Pose, "idle" | "point" | "celebrate"> = {
 };
 
 export function Companion({
+  studio = false,
   mascot,
   pose = "idle",
   className = "",
@@ -29,6 +31,7 @@ export function Companion({
   tint = "",
 }: {
   mascot: MascotId;
+  studio?: boolean;
   pose?: Pose;
   className?: string;
   rivSrc?: string;
@@ -68,7 +71,7 @@ export function Companion({
 
   if (mode === "rive") {
     return (
-      <Suspense fallback={<Painted mascot={mascot} pose={pose} className={className} outfit={outfit} />}>
+      <Suspense fallback={<Painted studio={studio} mascot={mascot} pose={pose} className={className} outfit={outfit} />}>
         <RiveCompanion
           src={src}
           pose={pose}
@@ -81,7 +84,7 @@ export function Companion({
       </Suspense>
     );
   }
-  return <Painted mascot={mascot} pose={pose} className={className} outfit={outfit} outfits={outfits} pet={pet} tint={tint} />;
+  return <Painted studio={studio} mascot={mascot} pose={pose} className={className} outfit={outfit} outfits={outfits} pet={pet} tint={tint} />;
 }
 
 const PET_SCALE: Record<string, number> = { sprout: 0.82, cub: 0.92, grown: 1, elder: 1.08 };
@@ -92,7 +95,7 @@ const TINT: Record<string, string> = {
   sea: "hue-rotate(150deg) saturate(0.85)",
 };
 
-function Painted({ mascot, pose, className, outfit = "", outfits, pet = "sprout", tint = "" }: { mascot: MascotId; pose: Pose; className: string; outfit?: string; outfits?: string[]; pet?: string; tint?: string }) {
+function Painted({ studio, mascot, pose, className, outfit = "", outfits, pet = "sprout", tint = "" }: { studio: boolean; mascot: MascotId; pose: Pose; className: string; outfit?: string; outfits?: string[]; pet?: string; tint?: string }) {
   const shot = SHOT[pose];
   const celebrate = shot === "celebrate";
   const leading = pose === "point" || pose === "run";
@@ -105,7 +108,7 @@ function Painted({ mascot, pose, className, outfit = "", outfits, pet = "sprout"
       animate={{ x: 0, y: 0, opacity: 1 }}
       transition={{ duration: 0.4, ease: "easeOut" }}
     >
-      <Character outfits={outfits || [outfit]} mascot={mascot} pose={pose} className="h-full w-full" />
+      <Character studio={studio} outfits={outfits || [outfit]} mascot={mascot} pose={pose} className="h-full w-full" />
     </motion.div>
     </div>
   );

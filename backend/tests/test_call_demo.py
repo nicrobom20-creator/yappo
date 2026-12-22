@@ -88,3 +88,29 @@ def test_speech_accepts_both_modes_and_reports_timeouts(client, monkeypatch):
     assert r.status_code == 504
     assert calls == [(400, "audio/webm", "en-US")]*3
     assert client.get("/api/me").json()["usage"]["call_seconds"] == 0
+
+
+@pytest.mark.parametrize("level, answer", [
+    ("start", "A coffee to go, please."),
+    ("base", "Just the bill, please."),
+    ("confident", "Exactly what I needed!"),
+])
+def test_london_choice_follows_band_and_shuffle(session, monkeypatch, level, answer):
+    from app.services import story_payload
+    user = _learner(session)
+    user.english_level = level
+    for reverse in [False, True]:
+        monkeypatch.setattr("app.services.random.shuffle", lambda rows: rows.reverse() if reverse else None)
+        scene = story_payload(session, user, "en-1-story")
+        exercise = scene["practice"]
+        assert exercise["phrase"] == scene["lines"][1]["text"]
+        assert len({opt["text"] for opt in exercise["options"]}) == 2
+        assert exercise["options"][int(reverse)] == {"id": exercise["answer"], "text": answer}
+        assert user.xp == 0
+
+
+def test_takeaway_roleplay():
+    from app.llm import demo_reply
+    result = demo_reply("en", "takeaway", [], "To go, please.")
+    assert result["reply"] == "Small or large?"
+    assert result["correction"] is None

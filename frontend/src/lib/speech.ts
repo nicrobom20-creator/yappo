@@ -1,3 +1,5 @@
+import { voiceActivity } from "./voiceActivity";
+import { lessonVoice } from "./lessonVoice";
 import { showNotice } from "../api";
 import { phraseHit, normalizePhrase } from "./phrase";
 import { sfx } from "./sound";
@@ -92,8 +94,8 @@ function holdMic(stream: MediaStream): Meter {
     const gain = ctx.createGain();
     gain.gain.value = 0;
     const analyser = ctx.createAnalyser();
-    analyser.fftSize = 1024;
-    const samples = new Uint8Array(analyser.fftSize);
+    analyser.fftSize = 2048;
+    const samples = new Float32Array(analyser.fftSize);
     source.connect(gain);
     source.connect(analyser);
     gain.connect(ctx.destination);
@@ -103,10 +105,10 @@ function holdMic(stream: MediaStream): Meter {
         try { gain.disconnect(); } catch { /* already disconnected */ }
       },
       level: () => {
-        analyser.getByteTimeDomainData(samples);
-        let peak = 0;
-        for (const value of samples) peak = Math.max(peak, Math.abs(value - 128));
-        return peak / 128;
+        analyser.getFloatTimeDomainData(samples);
+        let energy = 0;
+        for (const value of samples) energy += value * value;
+        return Math.sqrt(energy / samples.length);
       },
       // A suspended context reads as silence, so then the meter must not decide anything.
       trusted: () => ctx.state === "running",
@@ -144,6 +146,7 @@ let speechSession: AbortController | undefined;
 export function stopSpeech() {
   speechSession?.abort();
   speechSession = undefined;
+  lessonVoice();
   if (player) {
     player.pause();
     player.currentTime = 0;
@@ -296,32 +299,36 @@ export async function speakAloud(text: string, lang: string, rate = 1, playing?:
       await playCall(clean, lang, playback, controller.signal, playing);
       return;
     }
+    const onPlaying = () => {
+      if (speechSession !== controller || controller.signal.aborted) return;
+      lessonVoice(controller.signal);
+      playing?.();
+    };
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        await playOnce(clean, lang, playback, attempt, controller.signal, playing);
+        await playOnce(clean, lang, playback, attempt, controller.signal, onPlaying);
         return;
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error instanceof SpeechError && error.status < 500) break;
       }
     }
-    await speakDevice(clean, lang, playback === 1 ? 0.9 : playback, controller.signal, playing);
+    await speakDevice(clean, lang, playback === 1 ? 0.9 : playback, controller.signal, onPlaying);
   } catch {
     // The written line remains usable in WebViews with partial Web Speech support.
   } finally {
     clearTimeout(timer);
-    if (speechSession === controller) speechSession = undefined;
+    if (speechSession === controller) {
+      speechSession = undefined;
+      lessonVoice();
+    }
   }
 }
 
 /** A whole sentence fits. The recorder also stops by itself after the learner goes quiet. */
 const RECORD_MS = 10000;
-/** Peak loudness (0 to 1) that counts as the learner talking, and the level below which nothing was said. */
-const SPEECH_LEVEL = 0.06;
-const DEAD_LEVEL = 0.02;
-const QUIET_AFTER_SPEECH_MS = 1600;
-/** Keep recording a moment after the stop tap so the last word is not cut off. */
-const STOP_TAIL_MS = 350;
+// Allow the encoder to capture the end of the last syllable after a stop tap.
+const STOP_TAIL_MS = 180;
 
 export function inTelegram(): boolean {
   const app = window.Telegram?.WebApp;
@@ -360,7 +367,7 @@ export function clock(ms: number): string {
 }
 
 export type Capture = { cancel: () => void; stop: () => void; result: Promise<string> };
-type Tick = (ms: number) => void;
+type Tick = (ms: number, level?: number) => void;
 
 function micError(error: unknown) {
   const name = error instanceof DOMException ? error.name : "";
@@ -412,7 +419,8 @@ function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal, c
       input.getAudioTracks().forEach(t => t.addEventListener("ended", lost, { once: true }));
       const mime = pickMime();
       const chunks: Blob[] = [];
-      let lastVoice = 0, peak = 0;
+      const finishedPhrase = voiceActivity(call ? 1050 : 950);
+      let loudest = 0, samples = 0;
       const started = Date.now();
       const end = (delay: number) => {
         if (stopping || done) return;
@@ -434,7 +442,7 @@ function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal, c
           if (!stopping) return lost();
           const out = new Blob(chunks, { type: rec?.mimeType || mime || "audio/webm" });
           if (out.size < 200) finish("Запись слишком короткая. Скажи ещё раз.");
-          else if (meter.trusted() && peak < DEAD_LEVEL) finish("Не слышу голос. Поднеси телефон ближе и скажи ещё раз.");
+          else if (meter.trusted() && samples >= 6 && loudest < .0005) finish("Не слышу голос. Поднеси телефон ближе и скажи ещё раз.");
           else finish(out);
         };
         rec.start(250);
@@ -442,17 +450,18 @@ function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal, c
         finish("Не удалось начать запись. Попробуй ответить текстом.");
         return;
       }
-      stop = () => end(Math.max(0, Math.min(call ? 180 : STOP_TAIL_MS, RECORD_MS - (Date.now() - started))));
+      stop = () => end(Math.max(0, Math.min(STOP_TAIL_MS, RECORD_MS - (Date.now() - started))));
       onTick(0);
       tick = window.setInterval(() => {
-        const now = Date.now();
-        onTick(now - started);
-        if (!meter.trusted()) return;
-        const level = meter.level();
-        peak = Math.max(peak, level);
-        if (level >= SPEECH_LEVEL) lastVoice = now;
-        else if (lastVoice && now - lastVoice > (call ? 1200 : QUIET_AFTER_SPEECH_MS)) end(0);
-      }, 100);
+        const elapsed = Date.now() - started;
+        const level = meter.trusted() ? meter.level() : undefined;
+        if (level !== undefined) {
+          samples++;
+          loudest = Math.max(loudest, level);
+        }
+        onTick(elapsed, level === undefined ? undefined : Math.min(1, Math.sqrt(level * 8)));
+        if (finishedPhrase(elapsed, level)) end(0);
+      }, 50);
       timeout = window.setTimeout(() => end(0), RECORD_MS);
     }).catch(error => finish(micError(error)));
   });
@@ -471,7 +480,7 @@ async function uploadClip(blob: Blob, lang: string, controller: AbortController,
   if (token) headers.set("Authorization", "Bearer " + token);
   const base = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
   let expired = false;
-  const timer = window.setTimeout(() => { expired = true; controller.abort(); }, call ? 12000 : 35000);
+  const timer = window.setTimeout(() => { expired = true; controller.abort(); }, call ? 12000 : 15000);
   try {
     // The backend owns provider retries. Never replay a voice upload automatically.
     const response = await fetch(base + "/api/speech", { method: "POST", headers, body, signal });

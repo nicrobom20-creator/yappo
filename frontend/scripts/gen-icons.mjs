@@ -2,7 +2,7 @@
 // Phosphor Icons are MIT-licensed (https://phosphoricons.com). Run: node scripts/gen-icons.mjs
 import { readFileSync, writeFileSync } from "node:fs";
 
-const NAMES = ["ArrowLeft", "ChatCircleDots", "Coffee", "Fire", "GameController", "Globe", "GlobeHemisphereEast", "Lock", "Microphone", "Moon", "Play", "SealCheck", "ShieldCheck", "Sparkle", "SpeakerHigh", "SpeakerSlash", "Star", "Sun", "User", "Coins", "TShirt", "X", "Lightning", "Check", "Timer", "Trophy", "Cards", "Gift", "ArrowClockwise", "Crown"];
+const NAMES = ["ArrowRight", "CaretDown", "CaretRight", "LockKey", "Waveform", "Keyboard", "Lightbulb", "PhoneDisconnect", "GearSix", "BookOpen", "MapTrifold", "ArrowLeft", "ChatCircleDots", "Coffee", "Fire", "GameController", "Globe", "GlobeHemisphereEast", "Lock", "Microphone", "Moon", "Play", "SealCheck", "ShieldCheck", "Sparkle", "SpeakerHigh", "SpeakerSlash", "Star", "Sun", "User", "Coins", "TShirt", "X", "Lightning", "Check", "Timer", "Trophy", "Cards", "Gift", "ArrowClockwise", "Crown"];
 
 function weight(src, name) {
   const start = src.indexOf(`"${name}",`);

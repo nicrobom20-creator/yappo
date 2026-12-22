@@ -35,7 +35,16 @@ def exercise(browser, code, name):
         i = 0
         while i < len(lines):
             if lines[i]["speaker"] == "npc":
-                label("Повторить позже").click()
+                if story.get("practice"):
+                    task = story["practice"]
+                    right = next(op["text"] for op in task["options"] if op["id"] == task["answer"])
+                    wrong = next(op["text"] for op in task["options"] if op["id"] != task["answer"])
+                    label(wrong).click()
+                    label(task["hint"]).wait_for()
+                    label(right).click()
+                    label("Дальше").click()
+                else:
+                    label("Повторить позже").click()
                 if i+1 < len(lines) and lines[i+1]["speaker"] == "mascot":
                     i += 1
             else:

@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { haptic } from "../api";
 import { NavLink } from "react-router-dom";
-import { ArrowLeft, ChatCircleDots, Fire, GlobeHemisphereEast, ShieldCheck, SpeakerHigh, SpeakerSlash, Star, User as UserGlyph } from "./icons";
+import { ArrowLeft, ChatCircleDots, Fire, MapTrifold, ShieldCheck, SpeakerHigh, SpeakerSlash, Star, User as UserGlyph } from "./icons";
 import { isMuted, setMuted, startAmbient } from "../lib/sound";
 
 const ITEMS = [
-  { to: "/", label: "Мир", icon: GlobeHemisphereEast },
+  { to: "/", label: "Мир", icon: MapTrifold },
   { to: "/quests", label: "Испытания", icon: ShieldCheck },
   { to: "/chat", label: "Разговор", icon: ChatCircleDots },
   { to: "/profile", label: "Профиль", icon: UserGlyph },

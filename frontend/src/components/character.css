@@ -33,3 +33,94 @@
  .dressed-bird { animation:rig-nod 5s ease-in-out infinite; transform-origin:50% 90%; }
  .rig-think .dressed-bird .parrot { transform:none; }
 }
+
+/* Move the wing and its feathers about the same shoulder. Keep clothing on the rig. */
+@media (prefers-reduced-motion:no-preference) {
+  .rig-wave .p-wing-r, .rig-wave .p-wave {
+    animation: coach-greet var(--period) ease-in-out infinite;
+  }
+  .rig-point .p-wing-r, .rig-point .p-wave {
+    transform-origin:166px 152px;
+    animation: coach-point 3.4s ease-in-out infinite;
+  }
+  .rig-wave .rig-hand { animation:coach-greet var(--period) ease-in-out infinite; }
+  .rig-point .rig-hand { animation:coach-point 3.4s ease-in-out infinite; }
+  .rig-listen .rig-head { animation:coach-listen 2.8s ease-in-out infinite; }
+  .rig-listen.rig-parrot > span { transform-origin:50% 82%; animation:coach-listen 2.8s ease-in-out infinite; }
+  .rig-think.rig-parrot > span { transform-origin:50% 82%; animation:rig-tilt .55s ease-out both; }
+  .rig-think.rig-parrot .parrot { transform:none; }
+  .rig-speaking .rig-head { animation:coach-say 1.15s ease-in-out infinite; }
+  .rig-speaking .p-beak { animation:coach-beak .75s ease-in-out infinite; }
+  .rig-celebrate.rig-parrot > span { transform-origin:50% 90%; animation:rig-hop .7s ease-out 2; }
+  .rig-celebrate.rig-parrot .parrot svg { animation:parrot-bob 3s ease-in-out infinite; }
+  .rig-celebrate.rig-parrot .dressed-bird .parrot svg { animation:none; }
+  .rig-idle .p-wave { transform-origin:168px 145px; animation:coach-rest 4.1s ease-in-out infinite; }
+  .rig-bunny.rig-wave .rig-ear { animation:coach-ears 3.6s ease-out infinite; }
+  .rig-bear .rig-head { animation-duration:5.7s; }
+  .rig-cat .rig-head { animation-duration:4.3s; }
+  .rig-fox .rig-ear { animation-duration:2.9s; }
+}
+@keyframes coach-greet {
+  0%,35%,100% { transform:rotate(0); }
+  7%,22% { transform:rotate(21deg); }
+  15%,29% { transform:rotate(-9deg); }
+}
+@keyframes coach-point {
+  0%,52%,100% { transform:rotate(0); }
+  12%,32% { transform:rotate(14deg); }
+  23% { transform:rotate(3deg); }
+}
+@keyframes coach-listen {
+  0%,100% { transform:rotate(0); }
+  20%,70% { transform:rotate(8deg); }
+  39% { transform:rotate(6deg) translateY(3px); }
+}
+@keyframes coach-say {
+  0%,100% { transform:translateY(0); }
+  35% { transform:translateY(-5px) rotate(3deg); }
+  70% { transform:translateY(-2px) rotate(-2deg); }
+}
+@keyframes coach-beak {
+  0%,34%,66%,100% { transform:translateY(0); }
+  16%,78% { transform:translateY(-6px); }
+  51% { transform:translateY(-3px); }
+}
+@keyframes coach-rest { 0%,55%,100% { transform:rotate(0); } 25% { transform:rotate(-9deg); } }
+@keyframes coach-ears { 0%,19%,100% { transform:rotate(0); } 8% { transform:rotate(-14deg); } 14% { transform:rotate(5deg); } }
+
+.studio-box { display:none; }
+.studio-box.loaded {
+  display:grid;
+  place-items:center;
+  container-type:size;
+  height:100%;
+  width:100%;
+}
+.studio-frame {
+  position:relative;
+  display:block;
+  width:min(100cqw,100cqh);
+  aspect-ratio:1;
+  overflow:hidden;
+}
+.studio-wave { --row:0%; --cycle:2.5s; }
+.studio-speak { --row:-100%; --cycle:1.2s; }
+.studio-idle { --row:-200%; --cycle:3.4s; }
+.studio-listen { --row:-300%; --cycle:2.7s; }
+.studio-joy { --row:-400%; --cycle:1.1s; }
+.rig .studio-frame img {
+  position:absolute;
+  left:0;
+  top:var(--row);
+  border-radius:0;
+  width:1200%;
+  height:500%;
+  max-width:none;
+  object-fit:fill;
+  pointer-events:none;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .rig .studio-frame img { animation:studio-frames var(--cycle) steps(12,end) infinite; }
+  .rig .studio-joy img { animation-iteration-count:2; }
+}
+@keyframes studio-frames { to { transform:translateX(-100%); } }

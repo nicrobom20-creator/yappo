@@ -96,4 +96,5 @@ def finish_daily(session: Session, user, answers: dict | None, now: datetime | N
     session.commit()
     return dict(correct=correct, total=len(tasks), xp=gained, counted_for_streak=passed or already is not None,
                 lessons_today=lessons or 0, used_free_lesson=False, review=review,
+                next_topic=TOPICS[(today.toordinal() + 1) % len(TOPICS)][1],
                 scene=tasks[-1]["scene"], user=serialize_user(session, user, now_n))

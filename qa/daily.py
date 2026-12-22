@@ -31,9 +31,14 @@ def run(browser, language, mascot):
             page.screenshot(path=str(Path(folder) / (mascot + "-" + name + ".png")))
 
     page.goto(BASE + "/")
+    if mascot == "parrot":
+        page.locator(".nw-parrot .studio-frame").wait_for()
+        check("map")
     page.get_by_text("Практика дня", exact=True).click()
-    rig = page.locator(".rig-" + mascot)
+    rig = page.locator(".journey-daily .rig-" + mascot)
     rig.wait_for()
+    if mascot == "parrot":
+        rig.locator(".studio-frame").wait_for()
     check("daily")
     assert rig.evaluate("(e) => e.getAnimations({subtree:true}).length > 0") == (mascot != "cat")
     for i in range(3):
@@ -53,6 +58,8 @@ def run(browser, language, mascot):
     page.get_by_text("Разрешить голос в настройках", exact=True).wait_for()
     page.locator('button[aria-pressed="true"]').wait_for()
     assert result["scene"] in page.url
+    if mascot == "parrot":
+        page.locator(".call-face .studio-frame").wait_for()
     check("call")
     assert not errors, errors
     print("PASS daily", language, mascot, result["scene"], flush=True)

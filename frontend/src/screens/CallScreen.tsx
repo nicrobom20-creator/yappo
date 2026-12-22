@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, api } from "../api";
+import { ArrowLeft, Keyboard, Lightbulb, PhoneDisconnect, SpeakerHigh, GearSix, Sparkle } from "../components/icons";
 import { CallFace } from "../components/CallFace";
 import { GoldButton, MicButton } from "../components/World";
 import { clock, speakAloud, startCapture, stopSpeech, type Capture } from "../lib/speech";
@@ -26,6 +27,10 @@ export function CallScreen() {
   const [feedback, setFeedback] = useState<CallResult>();
   const [exhausted, setExhausted] = useState(false);
   const [reload, setReload] = useState(0);
+  const [level, setLevel] = useState<number>();
+  const [hint, setHint] = useState(false);
+  const [samples, setSamples] = useState<number[]>([]);
+  const typing = useRef<HTMLInputElement>(null);
   const liveCapture = useRef<Capture | null>(null);
   const request = useRef<AbortController | null>(null);
   const playback = useRef(0);
@@ -55,6 +60,7 @@ export function CallScreen() {
 
   function choose(item: Scene) {
     setScene(item);
+    setHint(false);
     setLines([{ role: "assistant", text: item.opening }]);
     setFeedback(undefined);
     setNote("");
@@ -143,6 +149,7 @@ export function CallScreen() {
       setUser(result.user);
       setLines([...lines.slice(-6), { role: "user", text: heard }, { role: "assistant", text: result.reply }]);
       setFeedback(result);
+      setHint(Boolean(result.hint_ru));
       setNote("");
       setDraft("");
       void play(result.reply);
@@ -164,11 +171,15 @@ export function CallScreen() {
     if (liveCapture.current) return liveCapture.current.stop();
     if (busy || disabled || !user?.consent_voice) return;
     silence();
+    setSamples([]);
+    setLevel(undefined);
     setPhase("opening");
     setNote("Включаю микрофон…");
-    const capture = startCapture(language, ms => {
+    const capture = startCapture(language, (ms, amplitude) => {
+      setLevel(amplitude);
+      if (amplitude != null) setSamples(previous => [...previous.slice(-40), amplitude]);
       setPhase("recording");
-      setNote(`Запись ${clock(ms)} / 0:10. Нажми ещё раз, чтобы закончить.`);
+      setNote(`Слушаю… · ${clock(ms)} / 0:10`);
     }, () => {
       setPhase("processing");
       setNote("Распознаю речь…");
@@ -189,45 +200,52 @@ export function CallScreen() {
     }
   }
 
+  const leaveScene = () => {
+    request.current?.abort();
+    request.current = null;
+    liveCapture.current?.cancel();
+    liveCapture.current = null;
+    silence();
+    navigate("/chat?scene=" + encodeURIComponent(scene?.id || ""));
+  };
   return (
-    <div className="relative min-h-dvh bg-ink px-4 pb-8 pt-[max(16px,env(safe-area-inset-top))]">
-      <button type="button" className="text-sm text-cream/70" onClick={() => navigate("/chat?scene=" + encodeURIComponent(scene?.id || ""))}>← разговор</button>
-      <div className="mt-2 flex flex-wrap items-end justify-between gap-3">
-        <h1 className="font-display text-4xl">Позвонить</h1>
-        <div className="text-right text-xs text-cream/70">
-          {left === 0 || exhausted ? "Продолжим завтра" : left == null ? "Без лимита" : `Ответов сегодня осталось — ${left}`}
-        </div>
+    <main className="journey-call">
+      <div className="journey-header">
+        <button className="journey-round" aria-label="Назад в разговор" onClick={leaveScene}><ArrowLeft size={20}/></button>
+        <div><h1>{scene?.title || "Разговор"}</h1><small>Разговор · {user.language_name}</small></div>
+        <button className="journey-round" aria-label="Настройки голоса" disabled={busy} onClick={() => navigate("/settings")}><GearSix size={20}/></button>
       </div>
-      <p className="mt-2 text-sm text-cream/70">Говорим по очереди · до 10 секунд на запись</p>
-      <div className="mt-3 flex gap-2 overflow-x-auto pb-2">
-        {scenes.map(item => (
-          <button key={item.id} type="button" disabled={busy} ref={scene?.id === item.id ? selected : undefined} aria-pressed={scene?.id === item.id}
-            className={`choice-btn !w-auto min-h-11 shrink-0 whitespace-nowrap px-3 py-2 text-xs ${scene?.id === item.id ? "choice-on" : ""}`}
-            onClick={() => choose(item)}>{item.title}</button>
-        ))}
-      </div>
-      <div className="relative mx-auto mt-3 w-44">
-        <CallFace outfits={user?.outfits} mascot={user.mascot || "parrot"} talking={talking} listening={busy} />
+      <div className="call-orbit">
+        <CallFace outfits={user.outfits} mascot={user.mascot || "parrot"} talking={talking} listening={phase === "recording"} />
+        <div><Sparkle weight="fill" color="#ffda80" size={16}/> {user.mascot_name || "Яппо"}</div>
       </div>
       {scene && last && (
-        <div className="glass mt-4 w-full p-4 text-left">
+        <section className="journey-line">
           {said && <p className="mb-2 break-words text-sm text-cream/80">Ты · {said.text}</p>}
-          <button type="button" disabled={busy} className="w-full break-words text-left" onClick={() => void play(last.text)}>
-            <div className="text-xs text-gold2">▶ {feedback?.source === "llm" ? "ИИ-собеседник" : "Учебная сцена"}</div>
-            <div className="mt-1 font-display text-2xl leading-tight">{last.text}</div>
+          <button type="button" disabled={busy} onClick={() => void play(last.text)}>
+            <span lang={language}>{last.text}</span><SpeakerHigh size={20}/>
           </button>
-          <button type="button" disabled={busy} className="mt-2 text-sm text-gold2" onClick={() => void play(last.text, 0.75)}>медленно</button>
+          {scene.id === "takeaway" && !said && <p>Здесь или с собой?</p>}
+          <div className="text-xs text-cream/80 mt-2">{feedback?.source === "llm" ? "ИИ-собеседник" : "Учебная сцена"} · <button type="button" disabled={busy} className="text-gold2" onClick={() => void play(last.text, 0.75)}>медленно</button></div>
           {correction && <p className="mt-2 break-words text-sm">Можно сказать «{correction.fixed}». {correction.note_ru}</p>}
-          {feedback?.hint_ru && <div className="mt-2 text-sm text-cream/70">{feedback.hint_ru}</div>}
-        </div>
+          {hint && <p className="mt-2 text-sm text-gold2">{feedback?.hint_ru || scene.blurb}</p>}
+        </section>
       )}
-      <div className="mt-4 flex flex-col items-center">
-        {!scene ? <button className="text-gold2" onClick={() => setReload(n => n + 1)}>Обновить</button>
-          : user.consent_voice ? <MicButton live={phase === "recording"} disabled={disabled || (busy && phase !== "recording")} onClick={() => void talk()} />
-          : <button className="text-gold2 underline" onClick={() => navigate("/settings")}>Разрешить голос в настройках</button>}
-        <p role="status" className="mt-2 text-center text-sm text-cream/80">
-          {talking ? "Спутник говорит…" : note || (disabled ? "Тренировка завершена" : user.consent_voice ? "Скажи фразу на языке урока" : "Можно продолжить текстом")}
-        </p>
+      <div className="call-control">
+        <div className="call-meter">
+          {phase === "recording" && level != null && <div className="call-signal" aria-hidden="true">
+            {Array.from({ length: 41 }, (_, i) =>
+              <i key={i} style={{height: 4 + 36 * (samples[samples.length - 41 + i] || 0)}}/>)}
+          </div>}
+          <p role="status">{talking ? "Спутник говорит…" : note || (disabled ? "Тренировка завершена" : user.consent_voice ? "Скажи фразу на языке урока" : "Можно продолжить текстом")}</p>
+        </div>
+        <div className="call-keys">
+          <button type="button" disabled={busy || disabled} onClick={() => typing.current?.focus()}><Keyboard size={22}/>Текст</button>
+          {!scene ? <button className="text-gold2" onClick={() => setReload(n => n + 1)}>Обновить</button>
+            : user.consent_voice ? <MicButton level={level} live={phase === "recording"} disabled={disabled || (busy && phase !== "recording")} onClick={() => void talk()} />
+            : <button className="text-gold2 underline" onClick={() => navigate("/settings")}>Разрешить голос в настройках</button>}
+          <button type="button" disabled={!scene} aria-pressed={hint} onClick={() => setHint(!hint)}><Lightbulb size={22}/>Подсказка</button>
+        </div>
         {phase === "reply" && <button type="button" className="mt-2 text-sm text-gold2 underline"
           onClick={() => {
             request.current?.abort();
@@ -237,12 +255,24 @@ export function CallScreen() {
           }}>Остановить ожидание</button>}
         {capturing && <button className="mt-2 text-sm text-gold2 underline" onClick={() => liveCapture.current?.cancel()}>Отменить запись</button>}
       </div>
+      <button className="hang-up" onClick={leaveScene}><PhoneDisconnect weight="fill" size={20}/>Завершить разговор</button>
+      <p className="text-center text-xs text-cream/80">
+        Говорим по очереди · до 10 секунд на запись<br/>
+        {left === 0 || exhausted ? "Продолжим завтра" : left == null ? "Без лимита" : `Ответов сегодня осталось — ${left}`}
+      </p>
+      <div aria-label="Сценарии" className="mt-3 flex gap-2 overflow-x-auto pb-2">
+        {scenes.map(item => (
+          <button key={item.id} type="button" disabled={busy} ref={scene?.id === item.id ? selected : undefined} aria-pressed={scene?.id === item.id}
+            className={`choice-btn !w-auto min-h-11 shrink-0 whitespace-nowrap px-3 py-2 text-xs ${scene?.id === item.id ? "choice-on" : ""}`}
+            onClick={() => choose(item)}>{item.title}</button>
+        ))}
+      </div>
       <form className="mt-4 grid gap-2" onSubmit={event => { event.preventDefault(); void replyTo(draft); }}>
         <label className="text-xs text-cream/60" htmlFor="call-line">Или напиши</label>
-        <input id="call-line" name="reply" className="field" value={draft} maxLength={400} disabled={busy}
+        <input ref={typing} id="call-line" name="reply" className="field" value={draft} maxLength={400} disabled={busy}
           autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="send" onChange={event => setDraft(event.target.value)} />
         <GoldButton type="submit" disabled={!draft.trim() || busy || disabled}>Ответить</GoldButton>
       </form>
-    </div>
+    </main>
   );
 }

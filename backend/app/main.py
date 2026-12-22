@@ -900,7 +900,7 @@ def create_app() -> FastAPI:
         try:
             mime = audio_mime(audio.content_type or "", audio.filename or "")
             filename = "phrase." + mime.split("/")[-1]
-            text = await asyncio.wait_for(transcribe(raw, filename, mime, lang[:16]), timeout=9 if mode == "call" else 30)
+            text = await asyncio.wait_for(transcribe(raw, filename, mime, lang[:16]), timeout=9 if mode == "call" else 12)
         except asyncio.TimeoutError:
             raise HTTPException(504, "Распознавание заняло слишком много времени. Ответь текстом.")
         except ServiceError as error:

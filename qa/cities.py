@@ -40,6 +40,7 @@ def run(browser, code, mascot, city, name):
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
     p.goto(BASE + "/")
+    p.get_by_label("Выбрать город").click()
     p.get_by_role("button", name=name, exact=True).click()
     p.locator("h1").get_by_text(name, exact=True).wait_for()
     p.wait_for_function("key=>document.querySelector('.nw-bg')?.src.includes('/'+key+'-720.webp') && document.querySelector('.nw-bg').naturalWidth===720", arg=city)

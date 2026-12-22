@@ -1,3 +1,4 @@
+import { StudioBird } from "./StudioBird";
 import type { MascotId, Pose } from "../types";
 import { Parrot } from "./Parrot";
 import "./character.css";
@@ -44,14 +45,17 @@ function FriendArt({ id, raised, both, items }: { items: string[]; id: Friend; r
   </svg>;
 }
 
-export function Character({ mascot, pose = "idle", talking = false, className = "", outfits = [] }: {
-  outfits?: string[]; mascot: MascotId; pose?: Pose; talking?: boolean; className?: string;
+export function Character({ mascot, pose = "idle", studio = false, talking = false, className = "", outfits = [] }: {
+  studio?: boolean; outfits?: string[]; mascot: MascotId; pose?: Pose; talking?: boolean; className?: string;
 }) {
   const items = outfits.filter(Boolean);
   const both = pose === "jump" || pose === "celebrate";
   const raised = pose === "wave" || pose === "point" || pose === "run";
+  const useStudio = studio && mascot === "parrot" && !items.length && globalThis.CSS?.supports?.("width", "1cqh");
   return <span aria-hidden className={`rig rig-${mascot} rig-${pose} ${talking ? "rig-speaking" : ""} ${className}`}>
-    {mascot === "parrot"
+    {useStudio
+      ? <StudioBird pose={pose} talking={talking} fallback={<Parrot pose={raised ? "point" : "idle"} className="h-full w-full" />} />
+      : mascot === "parrot"
       ? <span className={`relative block h-full w-full ${items.length ? "dressed-bird" : ""}`}><Parrot pose={both ? "celebrate" : raised ? "point" : "idle"} className="h-full w-full" />
         {items.length > 0 && <svg viewBox="-16 8 280 282" className="absolute inset-0 h-full w-full">
           <Outfit items={items} bird head={false} /><Outfit items={items} bird head />

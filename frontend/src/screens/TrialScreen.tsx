@@ -1,3 +1,4 @@
+import { useLessonVoice } from "../lib/lessonVoice";
 import { StudyCheck, type Completion } from "../components/StudyCheck";
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -5,6 +6,7 @@ import { Fire, Lightbulb, Play, Star } from "../components/icons";
 import { useNavigate, useParams } from "react-router-dom";
 import { ApiError, api, haptic } from "../api";
 import { CityScene } from "../components/CityScene";
+import { Character } from "../components/Character";
 import { Companion } from "../components/Companion";
 import { GoalRing, TopStats } from "../components/Shell";
 import { SentenceGame } from "../components/SentenceGame";
@@ -23,6 +25,7 @@ import type { Lesson, MascotId, Step } from "../types";
 export function TrialScreen() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
+  const talking = useLessonVoice();
   const { user, setUser, notify } = useApp();
   const [lesson, setLesson] = useState<Lesson | null>(null);
   const [blocked, setBlocked] = useState("");
@@ -99,6 +102,7 @@ export function TrialScreen() {
   const rightOrder = useMemo(() => (step?.type === "match" ? shuffle(step.pairs?.map((_, i) => i) || []) : []), [step]);
 
   useEffect(() => {
+    setPraise("");
     setPicked(null);
     setChecked(false);
     setMatched([]);
@@ -182,11 +186,8 @@ export function TrialScreen() {
   }
 
   function right(line?: string) {
-    setCombo((value) => {
-      const next = value + 1;
-      setPraise(line || praiseLine(next, learner.name));
-      return next;
-    });
+    setCombo(value => value + 1);
+    setPraise(line || praiseLine(combo + 1, learner.name));
     setBurst((value) => value + 1);
     chime("ok");
     haptic("success");
@@ -383,7 +384,9 @@ export function TrialScreen() {
     );
   }
 
-  const pose = done || (praise && combo > 0) ? "celebrate" : praise && combo === 0 ? "think" : step.type === "speak" ? "wave" : "idle";
+  const pose = done || (praise && combo > 0) ? "celebrate" : praise ? "think"
+    : picked !== null || leftPick !== null || typed.length ? "listen"
+    : hintText || talking ? "point" : index === 0 ? "wave" : "idle";
   const hintsRemain = hintsLeft ?? Math.max(0, (user.usage.hints_limit ?? 5) - (user.usage.hints ?? 0));
 
   return (
@@ -410,7 +413,7 @@ export function TrialScreen() {
             animate={{ x: 0, y: 0 }}
             transition={{ type: "spring", stiffness: 70, damping: 14 }}
           >
-            <Companion outfits={user.outfits} mascot={mascot} pose="celebrate" />
+            <Companion studio outfits={user.outfits} mascot={mascot} pose="celebrate" />
           </motion.div>
           <p className="complete-bubble">{completeBubble(learner.streak)}</p>
           <div className="flat-card complete-card">
@@ -468,13 +471,10 @@ export function TrialScreen() {
             {combo > 1 && !done && (
               <div className="combo-pop mb-2 text-center text-sm text-gold2">Серия {combo}</div>
             )}
-            {praise && !done && <div className={combo > 0 ? "result-ok" : "result-bad"}>{praise}</div>}
-            <div className="mb-3 flex items-center gap-3">
-              <div className="h-14 w-14 shrink-0">
-                <Companion outfits={user.outfits} mascot={mascot} pose={pose} className="h-full w-full" />
-              </div>
-              <div className="text-xs leading-snug text-cream/70">
-                {praise || (done ? "Готово. Тропа открыта." : stepHelp(step.type))}
+            <div className="lesson-coach">
+              <Character studio outfits={user.outfits} mascot={mascot} pose={pose} talking={talking} className="lesson-actor" />
+              <div className={praise ? (combo > 0 ? "result-ok" : "result-bad") : "text-sm text-cream/80"} aria-live="polite">
+                {praise || stepHelp(step.type)}
               </div>
             </div>
             {done ? (
@@ -647,7 +647,7 @@ export function TrialScreen() {
         <div className="lesson-progress mb-2 w-full">
           <div
             className="lesson-progress-fill"
-            style={{ width: `${((done ? lesson.steps.length : index) / lesson.steps.length) * 100}%` }}
+            style={{ width: `${((done ? lesson.steps.length : index + Number(checked)) / lesson.steps.length) * 100}%` }}
           />
         </div>
         <div className="mb-2 text-[11px] font-extrabold text-cream/70">
@@ -725,6 +725,8 @@ function StepBody(props: {
               >
                 <span className="choice-key">{String.fromCharCode(65 + optionIndex)}</span>
                 {option}
+                {good && <span className="float-right ml-2" aria-label="Верный ответ">✓</span>}
+                {bad && <span className="float-right ml-2" aria-label="Ошибочный ответ">✕</span>}
               </button>
             );
           })}
@@ -846,7 +848,7 @@ function LimitNote({ text, onBack, onPaid }: { text: string; onBack: () => void;
       <CityScene language={user?.language || "world"} />
       <div className="relative z-10 w-full max-w-sm">
         <div className="pointer-events-none absolute -top-28 left-1 h-36 w-32 -rotate-6">
-          <Companion mascot={(user?.mascot || "parrot") as MascotId} pose="idle" className="h-full w-full" />
+          <Companion studio mascot={(user?.mascot || "parrot") as MascotId} pose="idle" className="h-full w-full" />
         </div>
         <div className="flat-card p-5 text-center">
           <h1 className="font-display text-3xl leading-tight">На сегодня уроки кончились</h1>

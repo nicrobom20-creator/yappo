@@ -71,8 +71,13 @@ def exercise(browser):
     cancel = p.get_by_text("Отменить запись", exact=True)
     p.locator(".rig-speaking").wait_for()
     assert not calls
+    mic.scroll_into_view_if_needed()
+    before = mic.bounding_box()
     mic.click()
     stop.wait_for()
+    p.locator(".call-signal").wait_for()
+    after = stop.bounding_box()
+    assert abs(before["y"] - after["y"]) <= 2, (before, after)
     assert not p.locator(".rig-speaking").count()
     cancel.click()
     expect(status).to_contain_text("отменена")

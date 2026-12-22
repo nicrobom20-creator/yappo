@@ -113,7 +113,7 @@ export function SentenceGame({
       </div>
       <div className="flex items-start gap-2">
         <div className="h-16 w-14 shrink-0">
-          <Companion mascot={mascot} pose={sheet?.ok ? "celebrate" : "point"} className="h-full w-full" />
+          <Companion studio mascot={mascot} pose={sheet?.ok ? "celebrate" : "point"} className="h-full w-full" />
         </div>
         <button type="button" className="choice-btn flex-1 px-3 py-2 text-left" onClick={() => speakAloud(phrase, tts)}>
           <div className="text-[11px] text-gold2">▶ {step.ru}</div>

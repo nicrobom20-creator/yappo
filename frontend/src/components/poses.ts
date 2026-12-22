@@ -13,6 +13,7 @@ export const POSE_INDEX: Record<Pose, number> = {
   jump: 4,
   celebrate: 5,
   think: 6,
+  listen: 6,
 };
 
 export const RIV_STATE_MACHINE = "Mascot";

@@ -6,7 +6,7 @@ export function CallFace({ mascot, talking, listening, outfits }: {
 }) {
   return (
     <div className={`call-face ${talking ? "is-talking" : listening ? "is-happy" : ""}`} aria-hidden>
-      <Character outfits={outfits} mascot={mascot} pose={listening ? "think" : "idle"} talking={talking} className="call-face-art" />
+      <Character studio outfits={outfits} mascot={mascot} pose={listening ? "listen" : "idle"} talking={talking} className="call-face-art" />
     </div>
   );
 }

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.clock import naive_utc
 from app.config import get_settings
-from app.models import Mistake, Payment, UsageDay, User, WordCard
+from app.models import Mistake, Payment, UsageDay, User, WordCard, XpEvent
 from app.reminders import local_today
 
 SHIELD_COST = 30
@@ -278,21 +278,21 @@ def grade_mistake(session: Session, user: User, phrase: str, ok: bool) -> None:
     session.commit()
 
 
-def week_dots(session: Session, user: User, today) -> list[dict]:
+def week_dots(session: Session, user: User, today) -> dict:
     start = today - timedelta(days=6)
-    rows = session.scalars(
-        select(UsageDay).where(UsageDay.user_id == user.id, UsageDay.day >= start, UsageDay.day <= today)
-    ).all()
-    by_day = {row.day: int(row.lessons or 0) for row in rows}
-    dots = []
-    done = 0
-    for offset in range(6, -1, -1):
-        day = today - timedelta(days=offset)
-        studied = by_day.get(day, 0) > 0 or user.last_study_date == day
-        if studied:
-            done += 1
-        dots.append({"label": _WEEK[day.weekday()], "done": studied, "today": day == today})
-    return {"days": dots, "done": done, "total": 7}
+    # XP events use the learner's local day, including practice without a paid lesson.
+    dates = [start + timedelta(days=offset) for offset in range(7)]
+    reasons = {f"daily:{day.isoformat()}": day for day in dates}
+    practiced = {reasons[reason] for reason in session.scalars(
+        select(XpEvent.reason).where(XpEvent.user_id == user.id, XpEvent.reason.in_(list(reasons)))
+    )}
+    studied = set(session.scalars(select(UsageDay.day).where(
+        UsageDay.user_id == user.id, UsageDay.day.between(start, today), UsageDay.lessons > 0
+    ))) | practiced
+    if user.last_study_date in dates:
+        studied.add(user.last_study_date)
+    dots = [{"label": _WEEK[day.weekday()], "done": day in studied, "today": day == today} for day in dates]
+    return {"days": dots, "done": len(studied), "total": 7, "daily_done": today in practiced}
 
 
 def words_learned(session: Session, user: User) -> int:

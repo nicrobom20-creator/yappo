@@ -1,6 +1,7 @@
 """User-facing operations shared by the API and the bot."""
 
 import asyncio
+import random
 import re
 import zlib
 from datetime import datetime, time, timedelta, timezone
@@ -699,6 +700,38 @@ def lesson_payload(session: Session, user: User, lesson_id: str) -> dict:
     }
 
 
+# This practice question has no reward of its own. Completion still requires
+# the server-issued comprehension check for this exact scene and learner.
+_CAFE_REPLIES = {
+    "Hello! What can I get you?": (
+        "Привет! Что вам принести?", "Как попросить кофе с собой?",
+        "A coffee to go, please.", "A coffee for here, please.",
+        "To go — с собой. For here — чтобы выпить здесь.", "Кофе с собой, пожалуйста.",
+    ),
+    "Could I get you anything else, or shall I bring the bill?": (
+        "Вам что-нибудь ещё или принести счёт?", "Как вежливо попросить счёт?",
+        "Just the bill, please.", "Another coffee, please.",
+        "The bill — счёт. Another coffee — ещё один кофе.", "Только счёт, пожалуйста.",
+    ),
+    "I'm easy either way, but that last pot really hit the spot.": (
+        "Мне оба варианта подходят, но тот чай был как раз кстати.",
+        "Как поддержать похвалу чаю?", "Exactly what I needed!", "It wasn’t my cup of tea.",
+        "Hit the spot — попасть в точку. Not my cup of tea — не в моём вкусе.", "Именно то, что мне было нужно!",
+    ),
+}
+
+
+def _cafe_practice(lines: list[dict]) -> dict | None:
+    phrase = next((line["text"] for line in lines if line["speaker"] == "npc"), "")
+    if phrase not in _CAFE_REPLIES:
+        return None
+    translation, prompt, answer, alternative, hint, meaning = _CAFE_REPLIES[phrase]
+    options = [{"id": "a", "text": answer}, {"id": "b", "text": alternative}]
+    random.shuffle(options)
+    return dict(phrase=phrase, translation=translation, prompt=prompt, options=options,
+                answer="a", hint=hint, meaning=meaning)
+
+
 def story_payload(session: Session, user: User, story_id: str) -> dict:
     node = get_node(story_id)
     if node is None or node["kind"] != "story" or node["language"] != user.language:
@@ -714,6 +747,7 @@ def story_payload(session: Session, user: User, story_id: str) -> dict:
         "title": node["title"],
         **_node_place(chapter),
         "lines": lines,
+        "practice": _cafe_practice(lines) if story_id == "en-1-story" else None,
         "xp": node["xp"],
         "band": effective_band(user, chapter["index"] if chapter else 1),
     }

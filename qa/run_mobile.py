@@ -7,7 +7,7 @@ import sys
 import traceback
 
 QA = Path(__file__).resolve().parent
-JOURNEYS = ("checkout", "mobile", "placement", "daily", "cities", "voice", "call_latency", "lesson_states", "load")
+JOURNEYS = ("checkout", "companions", "quiet_voice", "mobile", "placement", "daily", "cities", "voice", "call_latency", "lesson_states", "load")
 
 
 def main():

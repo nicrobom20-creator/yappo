@@ -1,0 +1,85 @@
+"""Artwork, voice and feedback checks. Only the local demo and a generated test tone."""
+import os
+import uuid
+from pathlib import Path
+from shutil import which
+
+from playwright.sync_api import sync_playwright, expect
+from voice import BASE, tone
+
+
+def run(browser):
+    p = browser.new_page(viewport={"width": 392, "height": 724}, has_touch=True, is_mobile=True,
+                         reduced_motion="no-preference")
+    errors = []
+    p.set_default_timeout(10000)
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    p.route("https://**", lambda r: r.abort())
+    sound = tone(1)
+    p.route("**/api/tts*", lambda r: r.fulfill(content_type="audio/wav", body=sound))
+    token = p.request.post(BASE + "/api/auth/demo", data={"device_id": uuid.uuid4().hex}).json()["token"]
+    auth = {"Authorization": "Bearer " + token}
+    data = dict(language="en", mascot="parrot", daily_goal=10, timezone="UTC", consent_voice=True,
+                age_band="teen", consent_terms=True)
+    assert p.request.post(BASE + "/api/onboarding", data=data, headers=auth).ok
+    p.add_init_script(f'localStorage.setItem("yappo_token", "{token}")')
+    p.goto(BASE + "/story/en-1-story")
+    expect(p.locator(".story-avatar.rig-speaking")).to_be_visible()
+    p.get_by_text("Дальше", exact=True).click()
+    p.get_by_text("Повторить за Оливером", exact=True).click()
+    expect(p.locator(".story-avatar.rig-point.rig-speaking")).to_be_visible()
+    expect(p.locator(".mic")).to_be_enabled()
+    expect(p.locator(".studio-speak")).to_be_visible()
+    expect(p.locator(".story-avatar.rig-speaking")).to_have_count(0)
+    expect(p.locator(".story-card")).to_contain_text("Hello! What can I get you?")
+    assert p.locator(".studio-wave img").evaluate("el => el.getAnimations().some(a => a.playState === 'running')")
+    for width, height in ((320, 530), (375, 640), (390, 844), (392, 724)):
+        p.set_viewport_size({"width": width, "height": height})
+        p.evaluate("() => document.fonts.ready")
+        p.wait_for_timeout(150)
+        header, bird, card, mic = [p.locator(css).bounding_box() for css in
+                                   ("header", ".story-avatar .studio-frame", ".story-card", ".mic")]
+        assert header["y"] + header["height"] <= bird["y"], (width, header, bird)
+        assert bird["height"] >= 75 and bird["y"] + bird["height"] <= card["y"], (width, bird, card)
+        assert mic["y"] + mic["height"] <= height, (height, mic)
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    if folder := os.getenv("YAPPO_SHOTS"):
+        p.screenshot(path=str(Path(folder) / "Story.png"))
+    p.emulate_media(reduced_motion="reduce")
+    assert not p.locator(".story-avatar").evaluate("e => e.getAnimations({subtree:true}).length")
+    p.emulate_media(reduced_motion="no-preference")
+    steps = [dict(type="choice", prompt=word, options=["Tea", "Coffee", "Water"], answer=answer)
+             for word, answer in (("Чай", 0), ("Вода", 2))]
+    p.route("**/api/lessons/en-life-1", lambda r: r.fulfill(json=dict(
+        id="en-life-1", title="В кафе", city="london", xp=20, tts="en-US", steps=steps)))
+    p.goto(BASE + "/trial/en-life-1")
+    expect(p.locator(".lesson-actor.rig-wave")).to_be_visible()
+    p.locator("button.choice-btn").filter(has_text="Tea").first.click()
+    expect(p.locator(".lesson-actor.rig-listen")).to_be_visible()
+    p.get_by_text("Проверить", exact=True).click()
+    expect(p.locator(".lesson-actor.rig-celebrate")).to_be_visible()
+    expect(p.locator(".choice-good")).to_contain_text("Tea")
+    expect(p.locator(".studio-joy")).to_be_visible()
+    if folder := os.getenv("YAPPO_SHOTS"):
+        p.wait_for_timeout(450)
+        p.screenshot(path=str(Path(folder) / "Feedback.png"))
+    p.get_by_text("Дальше", exact=True).click()
+    expect(p.locator(".lesson-actor.rig-idle")).to_be_visible()
+    p.locator("button.choice-btn").filter(has_text="Coffee").first.click()
+    p.get_by_text("Проверить", exact=True).click()
+    expect(p.locator(".lesson-actor.rig-think")).to_be_visible()
+    expect(p.locator(".choice-bad")).to_contain_text("Coffee")
+    expect(p.locator(".choice-good")).to_contain_text("Water")
+    p.route("**/mascots/yappo-studio.webp", lambda route: route.abort())
+    p.goto(BASE + "/story/en-1-story")
+    expect(p.locator(".story-avatar svg")).to_be_visible()
+    assert not errors, errors
+    print("PASS story character, audio sync, four sizes, reduced motion and lesson feedback")
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=which("google-chrome") or which("chromium"),
+                                     args=["--autoplay-policy=no-user-gesture-required"])
+        run(browser)
+        browser.close()
