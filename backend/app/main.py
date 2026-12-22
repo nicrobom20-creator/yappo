@@ -12,7 +12,7 @@ from typing import Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import StreamingResponse, FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field, StrictInt, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -156,7 +156,20 @@ class WordIn(BaseModel):
     back: str
 
 
+class TripIn(BaseModel):
+    action: Literal["open", "easier", "harder", "text", "answer", "restart"]
+    token: str = Field(default="", max_length=32)
+    answer: str = Field(default="", max_length=160)
+
+
+class CallAudioIn(BaseModel):
+    text: str = Field(min_length=1, max_length=400)
+    lang: str = Field(default="en", max_length=16)
+
+
 class WordGradeIn(BaseModel):
+    grade: str | None = None
+    version: int | None = Field(default=None, ge=0)
     ok: bool = True
 
 
@@ -178,6 +191,7 @@ class LessonNextIn(BaseModel):
 
 
 class LessonAnswerIn(BaseModel):
+    hinted: bool = False
     lesson_id: str = Field(min_length=1, max_length=64)
     step_id: str = Field(min_length=1, max_length=64)
     answer: str | list[str] = Field(max_length=400)
@@ -590,6 +604,22 @@ def create_app() -> FastAPI:
         return {"ok": True, "release": revision[:12] if re.fullmatch(r"[a-f0-9]{40}", revision) else "",
                 "webhook_verified": getattr(app.state, "webhook_verified", False)}
 
+    @app.post("/api/tts")
+    async def stream_call_audio(request: Request, body: CallAudioIn, user: User = Depends(current_user)):
+        from app import ratelimit
+        from app.llm import _clean
+        from app.tts import call_audio
+
+        clean = _clean(" ".join(body.text.split()))
+        if not clean:
+            raise HTTPException(400, "Пустая фраза")
+        ip = ratelimit.client_ip(request)
+        for key in (f"tts-new:{ip}", f"tts-new-user:{user.id}"):
+            if not ratelimit.limiter.allow(key, ratelimit.TTS_NEW_PER_MINUTE, 60):
+                raise ratelimit.too_many(ratelimit.TOO_MANY_TTS)
+        return StreamingResponse(call_audio(clean, body.lang), media_type="audio/mpeg",
+                                 headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"})
+
     @app.get("/api/tts")
     async def tts_audio(request: Request, text: str = "", lang: str = "en"):
         from app import ratelimit
@@ -805,7 +835,7 @@ def create_app() -> FastAPI:
     def lesson_answer(body: LessonAnswerIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
         from app.adaptive_practice import grade
         try:
-            return grade(session, user, body.lesson_id, body.step_id, body.answer)
+            return grade(session, user, body.lesson_id, body.step_id, body.answer, body.hinted)
         except ServiceError as error:
             _raise(error)
 
@@ -914,7 +944,7 @@ def create_app() -> FastAPI:
         session: Session = Depends(get_session),
     ):
         try:
-            card = grade_word(session, user, card_id, body.ok)
+            card = grade_word(session, user, card_id, body.ok, grade=body.grade, version=body.version)
             session.commit()
         except ServiceError as error:
             _raise(error)
@@ -1381,12 +1411,25 @@ def create_app() -> FastAPI:
             _raise(error)
         return {"invoice_link": link, "order_id": order_id}
 
+    @app.post("/api/trip")
+    def london(body: TripIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+        from app.studio import trip
+        try:
+            return trip(session, user, **body.model_dump())
+        except ServiceError as error:
+            _raise(error)
+
+    @app.get("/api/journal")
+    def weekly_journal(user: User = Depends(current_user), session: Session = Depends(get_session)):
+        from app.studio import journal
+        return journal(session, user)
+
     @app.get("/api/daily")
-    def daily_get(user: User = Depends(current_user)):
+    def daily_get(user: User = Depends(current_user), session: Session = Depends(get_session)):
         from app.daily import daily_payload
 
         try:
-            return daily_payload(user)
+            return daily_payload(user, session=session)
         except ServiceError as error:
             _raise(error)
 

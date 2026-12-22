@@ -1059,6 +1059,23 @@ def quests_payload(session: Session, user: User, now: datetime | None = None) ->
     return {"daily": daily, "story": story, "plan": plan, "usage": usage_view(session, user, now_n)}
 
 
+def _tutor_skill(session: Session, user: User) -> str:
+    """Only a course skill name leaves the database, never learner answers."""
+    from app.models import StudyCheck
+
+    recent = session.execute(select(Progress.node_id, Progress.mistakes, StudyCheck.mistakes,
+                                    StudyCheck.completed_at).outerjoin(StudyCheck,
+        (StudyCheck.user_id == Progress.user_id) & (StudyCheck.node_id == Progress.node_id)
+    ).where(Progress.user_id == user.id, Progress.node_id.startswith(user.language + "-"))
+        .order_by(Progress.completed_at.desc(), Progress.id.desc()).limit(6))
+    for node_id, first, latest, finished in recent:
+        if (latest if finished else first):
+            skill = (get_node(node_id) or {}).get("skill")
+            if skill:
+                return skill
+    return ""
+
+
 async def send_chat(
     session: Session,
     user: User,
@@ -1103,10 +1120,7 @@ async def send_chat(
         })
     row.chats += 1
     # Reserve quota before awaiting a provider. No DB lock across a network request.
-    recent = session.scalar(select(Progress.node_id).where(
-        Progress.user_id == user.id, Progress.mistakes > 0,
-        Progress.node_id.startswith(user.language + "-")).order_by(Progress.completed_at.desc()).limit(1))
-    weak_skill = (get_node(recent) or {}).get("skill", "") if recent else ""
+    weak_skill = _tutor_skill(session, user)
     course_band = resolve_band(course_pace.route(session, user))
     session.commit()
     result = await chat_reply(
@@ -1197,6 +1211,7 @@ async def voice_turn(
             "call_limit": limit,
         })
     row.call_seconds = used + 12 if limit is None else min(limit, used + 12)
+    weak_skill = _tutor_skill(session, user)
     course_band = resolve_band(course_pace.route(session, user))
     session.commit()
     mascot_name = MASCOTS.get(user.mascot, MASCOTS["parrot"])["name"]
@@ -1210,14 +1225,17 @@ async def voice_turn(
                 user_text=text.strip(),
                 mascot_name=mascot_name,
                 mascot_id=user.mascot or "parrot",
-                band=course_band,
+                band=course_band, weak_skill=weak_skill,
                 local_only=user.kids_mode or user.age_band != "adult",
             ),
             timeout=1.7,
         )
     except (asyncio.TimeoutError, KeyError):
         result = demo_reply(user.language, scene, clean_history, text.strip())
+    from app.call_coach import translation
     return {
+        "translation": result.get("translation") or translation(user.language, result.get("reply")),
+        "study": result.get("study"),
         "reply": result.get("reply") or "",
         "correction": result.get("correction"),
         "hint_ru": result.get("hint_ru") or "",

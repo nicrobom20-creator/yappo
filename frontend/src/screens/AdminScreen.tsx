@@ -15,6 +15,7 @@ interface Stats {
   stars_received: number;
   invalid_payments: number;
   completed_lessons: number;
+  pilot?: { opened:number; first:number; finished:number; daily:number; passed:number };
   first_lesson_percent: number | null;
   campaigns?: { source: string; label: string; registered: number; onboarded: number; learned: number }[];
   retention: Record<string, { cohort: number; returned: number; percent: number | null }>;
@@ -192,6 +193,16 @@ export function AdminScreen() {
             <Stat label="Premium" value={stats.premium} />
             <Stat label="Выручка ₽" value={stats.revenue_rub} />
           </div>
+          {stats.pilot && <section>
+            <h2 className="mt-5 font-display text-xl">Как проходят практику</h2>
+            <p className="my-2 text-sm">Уникальные ученики за всё время, без демо-аккаунтов</p>
+            <article className="admin-card my-2 p-3 text-sm">
+              <strong>Лондон</strong>
+              <p>Открыли поездку · {stats.pilot.opened} / Прошли первую остановку · {stats.pilot.first} / Завершили · {stats.pilot.finished}</p>
+              <strong>Диалог дня</strong>
+              <p>Ответили · {stats.pilot.daily} / Прошли хотя бы раз · {stats.pilot.passed}</p>
+            </article>
+          </section>}
           <h2 className="mt-5 font-display text-xl">Откуда пришли ученики</h2>
           <p className="my-2 text-sm">Первый запуск бота по рекламной ссылке · за всё время</p>
           {!stats.campaigns?.length && <p className="text-sm">Пока нет регистраций с меткой</p>}

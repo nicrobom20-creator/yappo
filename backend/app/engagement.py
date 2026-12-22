@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.clock import naive_utc
 from app.config import get_settings
 from app.locking import locked_row
-from app.models import Mistake, Payment, UsageDay, User, WordCard, XpEvent
+from app.models import Mistake, Payment, TripStop, UsageDay, User, WordCard, XpEvent
 from app.reminders import local_today
 
 SHIELD_COST = 30
@@ -290,6 +290,9 @@ def week_dots(session: Session, user: User, today) -> dict:
     studied = set(session.scalars(select(UsageDay.day).where(
         UsageDay.user_id == user.id, UsageDay.day.between(start, today), UsageDay.lessons > 0
     ))) | practiced
+    studied.update(session.scalars(select(TripStop.day).where(
+        TripStop.user_id == user.id, TripStop.day.between(start, today)
+    )))
     if user.last_study_date in dates:
         studied.add(user.last_study_date)
     dots = [{"label": _WEEK[day.weekday()], "done": day in studied, "today": day == today} for day in dates]

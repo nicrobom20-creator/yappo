@@ -9,13 +9,13 @@ import { speakAloud, stopSpeech } from "../lib/speech";
 import { useApp } from "../state";
 import type { User } from "../types";
 
-type Task = { id: string; context: string; prompt: string } & (
+type Task = { repeat?: boolean; source?: string; id: string; context: string; prompt: string } & (
   { kind: "choice"; options: string[] } | { kind: "build"; parts: string[] }
 );
 interface Practice { language: string; topic: string; tasks: Task[] }
 interface Review {
   user: User; correct: number; total: number; xp: number; scene: string; next_topic?: string;
-  review: { prompt: string; answer: string; given: string; ok: boolean; hint: string }[];
+  review: { audio?: string; prompt: string; answer: string; given: string; ok: boolean; hint: string }[];
 }
 
 export function DailyScreen() {
@@ -100,7 +100,7 @@ export function DailyScreen() {
       {practice && task && !review && (
         <section className="glass-card grid gap-3" key={task.id}>
           <div className="journey-steps" aria-live="polite">{practice.tasks.map((item, i) => <i key={item.id} className={index >= i ? "filled" : ""}/>)}<b>{index + 1} / {practice.tasks.length}</b></div>
-          <div className="text-sm text-cream/80">{task.kind === "choice" ? "Выбери перевод" : "Собери ответ"}</div>
+          <div className="text-sm text-cream/80">{task.repeat ? "Из твоих ошибок · вспомни ответ" : task.kind === "choice" ? "Выбери перевод" : "Собери ответ"}</div>
           {task.context && <button className="text-left text-gold2" onClick={() => void speakAloud(task.context, practice.language)}>▶ {task.context}</button>}
           <h2 className="mb-1 text-xl font-bold">{task.prompt}</h2>
           {task.kind === "choice" ? task.options.map((value,i) => (
@@ -123,10 +123,12 @@ export function DailyScreen() {
         {review.review.map((row, i) => <article key={i} className="glass-card">
           <div className="text-sm text-cream/80">{row.ok ? "Верно" : "Повтори"} · {row.prompt}</div>
           {!row.ok && <div className="my-1 text-sm">Твой ответ · {row.given}</div>}
-          <button className="my-1 text-left text-lg font-bold text-gold2" onClick={() => void speakAloud(row.answer, practice.language)}>▶ {row.answer}</button>
+          {row.audio ? <button className="my-1 text-left text-lg font-bold text-gold2" onClick={() => void speakAloud(row.audio!, practice.language)}>▶ {row.answer}</button>
+            : <b className="text-gold2">{row.answer}</b>}
           {row.hint && <p className="text-sm">{row.hint}</p>}
         </article>)}
         <button className="nw-go" onClick={() => navigate("/chat?scene=" + encodeURIComponent(review.scene))}>Продолжить разговор</button>
+        <button className="py-2 text-gold2" onClick={() => navigate("/journal")}>Мой дневник</button>
         <button className="py-2 text-gold2" onClick={() => setVersion(version + 1)}>Пройти ещё раз</button>
       </section>}
     </main>

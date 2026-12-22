@@ -77,6 +77,10 @@ def demo_reply(language: str, scene_id: str, history: list[dict], user_text: str
             "opening": script["opening"] if not history else "",
             "source": "demo",
         }
+    from app.call_coach import PRACTICE
+    model = beat["model"]
+    meaning = PRACTICE.get((language, model))
+    study = {"front": model, "back": meaning} if meaning else None
     if _matches(beat, user_text):
         last = index >= len(beats) - 1
         reply = beat.get("done") if last else beat["ok"]
@@ -85,6 +89,7 @@ def demo_reply(language: str, scene_id: str, history: list[dict], user_text: str
         nxt = beats[min(index + 1, len(beats) - 1)]
         return {
             "reply": reply,
+            "study": study,
             "correction": None,
             "hint_ru": tip(beat if last or focus != "dialogue" else nxt),
             "npc": script["npc"],
@@ -93,6 +98,7 @@ def demo_reply(language: str, scene_id: str, history: list[dict], user_text: str
         }
     return {
         "reply": beat["nudge"],
+        "study": study,
         "correction": {
             "was": user_text.strip(),
             "fixed": beat["model"],
@@ -132,10 +138,11 @@ def _system_prompt(language: str, scene: dict, mascot_name: str, mascot_id: str 
         "Спутника не изображай и от его имени не говори. "
         "Если фраза с ошибкой или не на нужном языке, мягко дай правильный вариант в reply и заполни correction. "
         "correction.note_ru и hint_ru всегда по-русски, коротко и без стыда. Если ошибки нет, correction = null. "
+        "В translation дай точный перевод reply на русский без комментариев. "
         "Не упоминай, что ты модель. Не выходи из сцены.\n"
         f"Опора сцены:\n{beats}\n"
-        'Ответ строго JSON: {"reply":"","correction":null,"hint_ru":""} '
-        'или {"reply":"","correction":{"was":"","fixed":"","note_ru":""},"hint_ru":""}.'
+        'Ответ строго JSON: {"reply":"","translation":"","correction":null,"hint_ru":""} '
+        'или {"reply":"","translation":"","correction":{"was":"","fixed":"","note_ru":""},"hint_ru":""}.'
     )
 
 
@@ -165,7 +172,9 @@ def _parse_model_json(text: str) -> dict | None:
         correction = {k: _clean(correction[k]) for k in fields}
     else:
         correction = None
+    translated = data.get("translation")
     return {
+        **({"translation": _clean(translated)} if isinstance(translated, str) and translated.strip() else {}),
         "reply": _clean(data["reply"]),
         "correction": correction,
         "hint_ru": _clean(str(data.get("hint_ru") or "")),
@@ -191,7 +200,12 @@ async def chat_reply(
         raise KeyError(scene_id)
     history = [{"role": m.get("role"), "text": _clean(str(m.get("text", "")))} for m in history[-6:]]
     user_text = _clean(user_text)
+    # Scripted lessons can also give targeted help without an external provider.
     fallback = demo_reply(language, scene_id, history, user_text, focus)
+    if focus == "dialogue" and weak_skill and fallback.get("correction"):
+        guide = {"build":"writing", "choice":"grammar", "match":"words", "vocabulary":"words"}.get(weak_skill)
+        if guide:
+            fallback["hint_ru"] = demo_reply(language, scene_id, history, user_text, guide)["hint_ru"]
     if local_only or "[скрыто]" in user_text:
         return fallback
     if not user_text.strip():
@@ -211,6 +225,7 @@ async def chat_reply(
         fallback["source"] = "fallback"
         return fallback
     parsed["npc"] = script["npc"]
+    parsed["study"] = fallback.get("study")
     parsed["opening"] = ""
     parsed["source"] = "llm"
     if not parsed["hint_ru"]:

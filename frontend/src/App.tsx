@@ -28,6 +28,8 @@ const AdminScreen = lazy(() => import("./screens/AdminScreen").then((m) => ({ de
 const ShopScreen = lazy(() => import("./screens/ShopScreen").then((m) => ({ default: m.ShopScreen })));
 const CallScreen = lazy(() => import("./screens/CallScreen").then((m) => ({ default: m.CallScreen })));
 const DailyScreen = lazy(() => import("./screens/DailyScreen").then((m) => ({ default: m.DailyScreen })));
+const TripScreen = lazy(() => import("./screens/TripScreen").then(m=>({default:m.TripScreen})));
+const JournalScreen = lazy(() => import("./screens/JournalScreen").then(m=>({default:m.JournalScreen})));
 const WordsScreen = lazy(() => import("./screens/WordsScreen").then((m) => ({ default: m.WordsScreen })));
 const LeagueScreen = lazy(() => import("./screens/LeagueScreen").then((m) => ({ default: m.LeagueScreen })));
 const DuelScreen = lazy(() => import("./screens/DuelScreen").then((m) => ({ default: m.DuelScreen })));
@@ -54,7 +56,7 @@ export function App() {
   useLayoutEffect(() => {
     setMusicScene(ready && user?.onboarded ? location.pathname : "");
   }, [location.pathname, ready, user?.onboarded]);
-  const hideNav = /^\/(trial|story|premium|friends|settings|board|admin|daily|call|subscription|pet|postcard|gift|mistakes|rescue)/.test(location.pathname);
+  const hideNav = /^\/(trial|story|premium|friends|settings|board|admin|daily|call|journal|trip|words|subscription|pet|postcard|gift|mistakes|rescue)/.test(location.pathname);
 
   useEffect(() => {
     const start = readStartParam();
@@ -77,6 +79,8 @@ export function App() {
     { path: "/shop", element: <ShopScreen /> },
     { path: "/call", element: <CallScreen /> },
     { path: "/daily", element: <DailyScreen /> },
+    { path: "/trip", element: <TripScreen /> },
+    { path: "/journal", element: <JournalScreen /> },
     { path: "/words", element: <WordsScreen /> },
     { path: "/league", element: <LeagueScreen /> },
     { path: "/duel", element: <DuelScreen /> },

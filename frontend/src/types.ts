@@ -267,6 +267,7 @@ export interface Story {
 }
 
 export interface Scene {
+  translation?: string;
   id: string;
   title: string;
   blurb: string;

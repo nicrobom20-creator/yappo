@@ -1,0 +1,73 @@
+.journey-daily.london-trip,.journey-daily.journal {
+  background:radial-gradient(ellipse at 70% 8%,#263462 1%,transparent 53%),var(--journey-bg);
+}
+.journey-daily.journal { background:linear-gradient(#0b133473,#090f2636 165px,#090f26 375px),radial-gradient(ellipse at 77% 153px,#090f26ab,transparent 220px),url(/journey/london-window.webp) center top / 100% 420px no-repeat,var(--journey-bg); }
+.london-trip .journey-header,.journal .journey-header { margin-bottom:20px; }
+.trip-cover { position:relative; margin:4px -19px 0; aspect-ratio:640/352; }
+.trip-cover :is(video,img):first-child { width:100%; height:100%; object-fit:cover; }
+.trip-cover::after { content:""; position:absolute; inset:0; pointer-events:none; background:linear-gradient(#10193e38,transparent 36%,transparent 65%,#0d1533b8); }
+.trip-cover>.trip-host { position:absolute; z-index:1; right:1%; bottom:-14%; width:36%; aspect-ratio:1; }
+.trip-intro { padding-top:24px; }
+.london-trip :is(.trip-intro,.trip-scene,.trip-task,.trip-review) small,.journal small {
+  font-size:12px; font-weight:740; letter-spacing:1.45px; text-transform:uppercase; color:var(--journey-gold);
+}
+.trip-intro h2,.trip-scene h2,.journal h2 {
+  font:700 clamp(21px,6.35vw,30px)/1.16 var(--journey-title); letter-spacing:-.8px; margin:7px 0 11px;
+}
+.trip-intro h2 { max-width:15ch; }
+.trip-intro p,.trip-scene p,.journal p,.trip-review p { font:470 16px/1.43 Onest,sans-serif; color:#c9d6ec; }
+.trip-intro ol,.journal-collection { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; position:relative; margin:18px 0; }
+.trip-intro li,.journal-collection>div { text-align:center; font-size:13px; font-weight:600; color:#c5d0e3; }
+.trip-intro li div,.journal-collection img { display:grid; place-items:center; width:clamp(62px,19vw,84px); aspect-ratio:1; background:#243152; border:var(--journey-line); border-radius:50%; margin:0 auto 6px; }
+.trip-intro li img { width:84%; height:84%; object-fit:contain; }
+.trip-link { display:block; min-height:44px; margin:6px auto; color:var(--journey-mint); }
+.trip-error { text-align:center; margin:15px 0; }
+.trip-scene { display:flex; align-items:center; gap:9px; margin:23px 0 16px; }
+.trip-scene .trip-friend { width:30%; aspect-ratio:1; flex-shrink:0; }
+.trip-scene p { font-size:14px; }
+.trip-scene h2 { margin:5px 0; font-size:21px; }
+.trip-task h2 { font-size:21px; font-weight:720; line-height:1.23; }
+.trip-task,.trip-review { display:grid; gap:12px; }
+.trip-task .trip-quote { font-size:20px; font-weight:630; color:var(--journey-gold); }
+.trip-task .field { font-size:18px; width:100%; min-width:0; }
+.trip-pace { display:flex; justify-content:space-around; margin-top:9px; font-weight:600; font-size:15px; color:#a0dfff; }
+.trip-pace button { min-height:46px; }
+.trip-pace button:disabled { opacity:.43; }
+.trip-sound { display:flex; align-items:center; gap:4px; justify-content:space-between; flex-wrap:wrap; }
+.trip-sound button { min-height:44px; font-weight:660; font-size:14px; color:#a0dfff; display:flex; align-items:center; gap:5px; }
+.trip-sound button:first-child { padding:0 12px; border-radius:15px; background:#83cfff1a; }
+.trip-review img { width:112px; margin:auto; }
+.trip-review .trip-link { text-align:left; margin:0; }
+.journal .journal-home { display:flex; align-items:center; min-height:176px; text-shadow:0 2px 6px #000; gap:13px; }
+.journal-home>.journal-host { width:44%; aspect-ratio:1; }
+.journal-home h2 { font:680 23px/1.3 Onest,sans-serif; }
+.journal-home h2 strong { font:720 clamp(30px,8.5vw,41px)/1.35 var(--journey-title); }
+.journal .glass-card { margin-bottom:14px; }
+.journal .glass-card h2 { font-size:21px; margin-bottom:5px; }
+.journal .glass-card p { margin:8px 0; font-size:14px; }
+.journal-score { display:grid; grid-template-columns:repeat(3,1fr); text-align:center; font-size:13px; line-height:1.2; color:#c4cfe4; gap:6px; }
+.journal-score b { display:block; color:#fff; font-size:26px; margin-bottom:4px; }
+.journal-next { padding-top:13px; margin-top:15px; display:flex; text-align:left; width:100%; align-items:center; justify-content:space-between; gap:12px; border-top:var(--journey-line); }
+.journal-next svg { flex:none; }
+.journal-next small { display:block; margin-bottom:4px; color:var(--journey-mint); }
+.journal-collection img { padding:7px; object-fit:contain; }
+.journal-collection div:not(.earned) img { opacity:.64; filter:grayscale(.85); }
+.journal-collection .earned img,.trip-intro li.earned div { background:#295751; border-color:#83edc8; }
+.journal-skill { display:flex; justify-content:space-between; align-items:center; gap:6px; border-top:var(--journey-line); padding:10px 0; }
+.journal-skill small { font-size:13px; font-weight:470; letter-spacing:0; text-transform:none; color:#c4cfe4; display:block; }
+.journal-skill b { color:var(--journey-mint); flex:none; }
+.journal-calendar { display:flex; justify-content:space-between; margin:17px 0; }
+.journal-calendar span { display:grid; place-items:center; aspect-ratio:1; width:12%; border-radius:50%; background:#091634; color:#c4cee3; font-size:14px; }
+.journal-calendar .earned { background:var(--journey-mint); color:#092c27; }
+.journal nav { display:grid; gap:10px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.journal nav button { padding:12px; border:var(--journey-line); border-radius:15px; }
+.minimal .journey-daily:is(.journal,.london-trip),.minimal .trip-task .field { background:var(--paper); }
+.minimal .trip-cover { display:none; }
+.minimal .trip-intro { padding-top:5px; }
+.minimal .trip-intro li div,.minimal .journal-collection img { background:var(--raised); border-color:var(--rule); }
+@media(max-height:650px) {
+  .trip-scene { margin:8px 0; }
+  .trip-scene .trip-friend { width:23%; }
+  .journey-daily .trip-task { padding:13px; gap:9px; }
+  .trip-intro ol { margin:9px 0; }
+}

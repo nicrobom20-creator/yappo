@@ -365,3 +365,7 @@ html:has(.partners),body:has(.partners) {background:#080710}
   .p-orb canvas {display:none}
   .p-live .p-orb img {visibility:visible}
 }
+.p-short { display:flex; flex-wrap:wrap; gap:24px; align-items:center; }
+.p-short video { width:min(172px,100%); aspect-ratio:9/16; border-radius:14px; margin-inline:auto; background:#0b0e24; }
+.p-short>div { flex:1 1 232px; min-width:0; }
+.p-short :is(.p-btn,.p-ghost) { display:flex; width:100%; margin-top:10px; white-space:normal; padding-inline:12px; }

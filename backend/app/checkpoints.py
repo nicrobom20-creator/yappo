@@ -178,7 +178,7 @@ def submit(session: Session, user: User, node_id: str, kind: str, token: str, an
     # Remember which questions need practice. Retries and old review
     # cards neither inflate a strong streak nor penalise a learner twice.
     meta = questions[0]
-    if errors and not row.completed_at and "_band" in meta and "_missed" not in meta:
+    if errors and not row.completed_at and "_missed" not in meta:
         for error in errors:
             questions[error["index"]]["_needs_review"] = True
         meta["_missed"] = sum(not questions[e["index"]].get("_review") for e in errors)

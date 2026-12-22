@@ -581,3 +581,42 @@ class CefrCertificate(Base):
     level: Mapped[str] = mapped_column(String(8))
     scores: Mapped[str] = mapped_column(Text, default="{}")
     issued_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class WordMemory(Base):
+    """Existing word IDs and due dates remain valid while a card awaits its first review."""
+    __tablename__ = "word_memory"
+    term: Mapped[str | None] = mapped_column(String(180))
+    card_id: Mapped[int] = mapped_column(ForeignKey("word_cards.id", ondelete="CASCADE"), primary_key=True)
+    state: Mapped[str | None] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(default=0)
+    language: Mapped[str | None] = mapped_column(String(8))
+
+
+class DailyPractice(Base):
+    """One private answer key per learner, language and local day."""
+    __tablename__ = "daily_practice"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    language: Mapped[str] = mapped_column(String(8), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    tasks: Mapped[str] = mapped_column(Text)
+    first_result: Mapped[str | None] = mapped_column(String(8))
+    passed: Mapped[bool] = mapped_column(default=False)
+
+
+class CityTrip(Base):
+    """Bounded course state. Holds exercise IDs, grades and difficulty only."""
+    __tablename__ = "city_trips"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    city: Mapped[str] = mapped_column(String(24), primary_key=True)
+    state: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class TripStop(Base):
+    """First verified completion per stop. Replays never increase the count."""
+    __tablename__ = "trip_stops"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    city: Mapped[str] = mapped_column(String(24), primary_key=True)
+    stop: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(Date)

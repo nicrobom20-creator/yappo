@@ -210,6 +210,17 @@ export function Materials({links,codesEnabled,pending}:{links:LinkRow[];codesEna
       <div className="p-seg">{templates.map(([name],i)=><button key={i} aria-pressed={i===index} onClick={()=>setIndex(i)}>{name}</button>)}</div>
       <p className="p-template">{text}</p><Copy text={text} title="Скопировать текст" />
     </div>
+    <section className="p-card p-short">
+      <video controls playsInline preload="none" poster="/partners-art/london-quiz.webp" src="/partners-art/london-quiz.mp4"
+        aria-label="Мини-урок в автобусе"/>
+      <div>
+        <h2>Где мне выйти?</h2>
+        <p>Вертикальное видео · 12 секунд · 720 × 1280</p>
+        <p className="p-muted">Предложите подписчикам выбрать между get on и get off. Ответ появится через четыре секунды.</p>
+        <a className="p-btn" href="/partners-art/london-quiz.mp4" download="Yappo-London.mp4">Скачать видео</a>
+        {!!link && <Copy title="Скопировать подпись" text={["Как по-английски спросить в автобусе, где выйти? Выберите ответ в ролике и попробуйте пройти три остановки в Лондоне вместе с Яппо.", link, code && "Промокод "+code].filter(Boolean).join("\n")}/>}
+      </div>
+    </section>
     {link && <Banners link={link} code={code} />}
   </>;
 }

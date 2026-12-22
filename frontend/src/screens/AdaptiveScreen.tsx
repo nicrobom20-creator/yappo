@@ -6,7 +6,7 @@ import type { CefrCertificate } from "../types";
 import { Character } from "../components/Character";
 import { useApp } from "../state";
 
-type Task = { id: string; type: string; prompt: string; choices: string[]; audio?: string };
+type Task = { level?:string; skill?:string; id: string; type: string; prompt: string; choices: string[]; audio?: string };
 type Pack = { id: string; steps: Task[]; total: number; cefr: string };
 type Check = { correct: boolean; explanation: string; phrase: string; badge: string; finished: boolean };
 type Archive = { items: CefrCertificate[]; eligible: string[] };
@@ -22,6 +22,7 @@ export default function AdaptiveScreen() {
   const [indices, setIndices] = useState<number[]>([]);
   const [index, setIndex] = useState(0);
   const [result, setResult] = useState<Check>();
+  const [hinted,setHinted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const focus = useRef<HTMLHeadingElement>(null);
@@ -51,7 +52,7 @@ export default function AdaptiveScreen() {
     if (!pack || !step) return;
     stopSpeech();
     const response = await api<Check>("/api/lesson/answer", {method:"POST",
-      body:JSON.stringify({lesson_id:pack.id, step_id:step.id, answer})});
+      body:JSON.stringify({lesson_id:pack.id, step_id:step.id, answer, hinted})});
     setResult(response);
     haptic(response.correct ? "success" : "light");
   });
@@ -59,6 +60,7 @@ export default function AdaptiveScreen() {
     stopSpeech();
     setResult(undefined);
     setIndices([]);
+    setHinted(false);
     if (result?.finished) setPack(undefined);
     else setIndex(index+1);
   }
@@ -76,9 +78,9 @@ export default function AdaptiveScreen() {
     <section className="glass-card grid gap-3">
       {error && <p role="alert">{error}</p>}
       {step && pack ? <>
-        <p className="fine">{pack.total-pack.steps.length+index+1} / {pack.total} · {labels[step.type] || "Выбери перевод"}</p>
+        <p className="fine">{pack.total-pack.steps.length+index+1} / {pack.total} · {step.level && step.level+" · "}{labels[step.type] || "Выбери перевод"}</p>
         {step.audio && <button className="nw-ghost" onClick={() => void speakAloud(step.audio!, "en")}>▶ Послушать</button>}
-        {step.audio ? <details><summary>Подсказка на русском</summary>{step.prompt}</details>
+        {step.audio ? <details key={step.id} onToggle={e=>{ if(e.currentTarget.open) setHinted(true); }}><summary>Подсказка на русском</summary>{step.prompt}</details>
           : <h2 className="text-xl font-semibold">{step.prompt}</h2>}
         {result ? <div role="status" className="grid gap-3">
           <b className="text-gold2">{result.correct ? "Верно" : "Разберём фразу"} · {result.badge}</b>

@@ -1,5 +1,6 @@
 """Daily review and a short dialogue. Only the server scores the complete set."""
-from datetime import datetime, timezone
+import json
+from datetime import datetime, timedelta, timezone
 from itertools import permutations
 from random import Random, SystemRandom
 
@@ -9,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.clock import naive_utc
 from app.course_workshop import DIALOGUES, TOPICS
 from app.locking import locked_row
-from app.models import UsageDay, User, XpEvent
+from app.models import DailyPractice, StudyCheck, UsageDay, User, XpEvent
 from app.phrase_bank import BANK
 from app.services import ServiceError, _add_xp, _mark_studied, _today, serialize_user
 
@@ -47,13 +48,72 @@ def daily_tasks(language: str, today) -> list[dict]:
     return tasks
 
 
-def daily_payload(user, now: datetime | None = None) -> dict:
+def _personal_tasks(session, user, today):
+    """Reuse only authored questions. Never import free text from the learner's word list."""
+    tasks = daily_tasks(user.language, today)
+    used = {task["prompt"] for task in tasks}
+    history = session.scalars(select(DailyPractice).filter_by(user_id=user.id, language=user.language)
+                              .where(DailyPractice.day < today, DailyPractice.day >= today - timedelta(days=14))
+                              .order_by(DailyPractice.day.desc()))
+    # Retire successful repeats. A later miss in a course check gets another chance.
+    retired = {}
+    pending = []
+    for day in history:
+        for task, result in zip(json.loads(day.tasks)[:2], day.first_result or ""):
+            if result == "1":
+                retired.setdefault(task["prompt"], day.day)
+            elif task["prompt"] not in retired:
+                pending.append(task)
+    rows = session.execute(select(StudyCheck.questions, StudyCheck.started_at).where(
+        StudyCheck.user_id == user.id, StudyCheck.node_id.startswith(user.language + "-"),
+        StudyCheck.mistakes > 0).order_by(StudyCheck.started_at.desc()).limit(16))
+    for raw, started in rows:
+        for q in json.loads(raw):
+            if not q.get("_needs_review") or q.get("_review"):
+                continue
+            if q["prompt"] in retired and retired[q["prompt"]] >= _today(user, started.replace(tzinfo=timezone.utc)):
+                continue
+            pending.append(dict(prompt=q["prompt"], options=q["options"], context="",
+                                answer=q["options"][q["key"]], hint=q["explanation"],
+                                audio=q["card"][0] if q.get("card") else None, source="lesson"))
+    slot = 0
+    for task in pending:
+        if task["prompt"] in used:
+            continue
+        tasks[slot] = {**task, "kind": "choice", "id": tasks[slot]["id"], "repeat": True}
+        used.add(task["prompt"])
+        slot += 1
+        if slot == 2:
+            break
+    return tasks
+
+
+def _snapshot(session, user, today):
+    # Caller holds the user lock. Connections, retries and newly completed lessons
+    # cannot change the answer key for a set that has already been opened.
+    row = session.get(DailyPractice, (user.id, user.language, today))
+    if row is None:
+        tasks = _personal_tasks(session, user, today)
+        row = DailyPractice(user_id=user.id, language=user.language, day=today,
+                            tasks=json.dumps(tasks, ensure_ascii=False))
+        session.add(row)
+        session.flush()
+    return row
+
+
+def daily_payload(user, now: datetime | None = None, *, session: Session | None = None) -> dict:
+    if session is not None:
+        user = locked_row(session, User, User.id == user.id)
     if not user.onboarded or not user.language:
         raise ServiceError(400, "Сначала выбери язык")
     today = _today(user, now or datetime.now(timezone.utc))
-    tasks = daily_tasks(user.language, today)
+    if session is None:
+        tasks = daily_tasks(user.language, today)
+    else:
+        tasks = json.loads(_snapshot(session, user, today).tasks)
+        session.commit()
     for task in tasks:
-        for field in ("answer", "hint", "closing"):
+        for field in ("answer", "hint", "closing", "audio"):
             task.pop(field, None)
         SystemRandom().shuffle(task.get("options") or task["parts"])
     return dict(minutes=2, counts_toward_streak=True, uses_free_limit=False, tasks=tasks,
@@ -67,7 +127,8 @@ def finish_daily(session: Session, user, answers: dict | None, now: datetime | N
     moment = now or datetime.now(timezone.utc)
     now_n = naive_utc(moment)
     today = _today(user, moment)
-    tasks = daily_tasks(user.language, today)
+    snapshot = _snapshot(session, user, today)
+    tasks = json.loads(snapshot.tasks)
     if not answers or set(answers) != {task["id"] for task in tasks}:
         raise ServiceError(409, "Нужны все ответы за сегодня. Обнови тренировку.")
     review = []
@@ -82,9 +143,13 @@ def finish_daily(session: Session, user, answers: dict | None, now: datetime | N
         if not valid:
             raise ServiceError(400, "Выбери вариант из задания")
         review.append(dict(prompt=task["prompt"], answer=task["answer"], given=given, hint=task["hint"],
-                           ok=given == task["answer"]))
+                           ok=given == task["answer"], source=task.get("source"),
+                           audio=task.get("audio") if task.get("source") else task["answer"]))
     correct = sum(row["ok"] for row in review)
     passed = correct >= 3
+    if snapshot.first_result is None:
+        snapshot.first_result = "".join("1" if item["ok"] else "0" for item in review)
+    snapshot.passed = snapshot.passed or passed
     reason = f"daily:{today.isoformat()}"
     already = session.scalar(select(XpEvent.id).where(XpEvent.user_id == user.id, XpEvent.reason == reason))
     gained = 0

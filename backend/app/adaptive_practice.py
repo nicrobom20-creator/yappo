@@ -6,7 +6,7 @@ import secrets
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.adaptive import assemble_lesson, mark_lesson_seen, record_answer
+from app.adaptive import SKILL_RU, assemble_lesson, mark_lesson_seen, record_answer
 from app.content_bank import BANK, BY_ID
 from app.locking import locked_row
 from app.models import LessonRun, User
@@ -56,7 +56,7 @@ def _tasks(steps: list[dict]) -> list[dict]:
         random.shuffle(choices)
         tasks.append(dict(id=secrets.token_urlsafe(12), type=kind, prompt=prompt,
                           choices=choices, answer=answer, step=step["id"], phrase=item["en"],
-                          explanation=item["explain"], skill=step["skill"]))
+                          explanation=item["explain"], skill=step["skill"], level=item["cefr"]))
     return tasks
 
 
@@ -79,6 +79,8 @@ def next_practice(session: Session, user: User) -> dict:
         if "graded" in task:
             continue
         public = {key: task[key] for key in ("id", "type", "prompt", "choices")}
+        public["skill"] = SKILL_RU.get(task.get("skill"),"Практика")
+        public["level"] = task.get("level",data["cefr"])
         if task["type"] == "listen":
             public["audio"] = task["phrase"]
         steps.append(public)
@@ -87,7 +89,7 @@ def next_practice(session: Session, user: User) -> dict:
                 language="en", adaptive=True, xp=0)
 
 
-def grade(session: Session, user: User, attempt: str, step_id: str, answer: str | list[str]) -> dict:
+def grade(session: Session, user: User, attempt: str, step_id: str, answer: str | list[str], hinted: bool = False) -> dict:
     _english(session, user)
     run = session.scalar(select(LessonRun).where(LessonRun.user_id == user.id, LessonRun.lesson_key == PRACTICE))
     data = json.loads(run.payload) if run and run.payload else {}
@@ -108,7 +110,7 @@ def grade(session: Session, user: User, attempt: str, step_id: str, answer: str 
         raise ServiceError(400, "Выбери один из вариантов")
     correct = answer == task["answer"]
     outcome = record_answer(session, user, lesson_key=PRACTICE, step_id=task["step"],
-                            result=int(correct), error_type=task["skill"])
+                            result=int(correct), error_type=task["skill"], hinted=hinted and task["type"] == "listen")
     done = tasks[-1] is task
     response = dict(correct=correct, phrase=task["phrase"], explanation=task["explanation"],
                     badge=outcome["badge"], finished=done)

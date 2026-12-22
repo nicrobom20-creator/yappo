@@ -1,74 +1,105 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
-import { Atmosphere, GoldButton } from "../components/World";
+import { ArrowLeft, SpeakerHigh } from "../components/icons";
+import { Character } from "../components/Character";
 import { useApp } from "../state";
+import { speakAloud, stopSpeech } from "../lib/speech";
+import { useLessonVoice } from "../lib/lessonVoice";
 
+const grades = { again: "Снова", hard: "Трудно", good: "Знаю", easy: "Легко" };
+type Grade = keyof typeof grades;
 interface Card {
   id: number;
   front: string;
   back: string;
-  box: number;
+  version: number; box: number;
+  language?: string;
+  intervals: Record<Grade, number>;
 }
 
 export function WordsScreen() {
-  const { notify } = useApp();
+  const { user, notify } = useApp();
   const navigate = useNavigate();
-  const [cards, setCards] = useState<Card[] | null>(null);
+  const [cards, setCards] = useState<Card[]>();
   const [open, setOpen] = useState(false);
-
-  function load() {
-    api<{ words: Card[] }>("/api/words").then((data) => {
-      setCards(data.words);
-      setOpen(false);
-    }).catch((error: Error) => notify(error.message));
-  }
-
-  useEffect(() => {
-    load();
-  }, []);
-
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const request = useRef<AbortController>();
+  const talking = useLessonVoice();
   const card = cards?.[0];
 
-  async function grade(ok: boolean) {
-    if (!card) return;
-    await api(`/api/words/${card.id}/grade`, { method: "POST", body: JSON.stringify({ ok }) });
-    setCards((items) => {
-      if (!items || items[0]?.id !== card.id) return items;
-      return ok ? items.slice(1) : [...items.slice(1), card];
-    });
-    setOpen(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    request.current = controller;
+    setFailed(false);
+    api<{words:Card[]}>("/api/words", {signal:controller.signal}).then(({words}) => {
+      if (controller.signal.aborted) return;
+      setCards(words);
+      setTotal(words.length);
+      setOpen(false);
+    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => { controller.abort(); stopSpeech(); };
+  }, [page]);
+
+  async function grade(choice: Grade) {
+    if (!card || busy) return;
+    stopSpeech();
+    setBusy(true);
+    try {
+      const updated = await api<Card>(`/api/words/${card.id}/grade`, {
+        method:"POST", signal:request.current?.signal,
+        body: JSON.stringify({ grade:choice, version:card.version })
+      });
+      if (updated.version !== card.version + 1 || (choice === "again") !== (updated.box === 1)) {
+        setPage(n => n+1);
+      } else {
+        const rest = cards!.slice(1);
+        setCards(choice === "again" ? [...rest,updated] : rest);
+        if (!rest.length && choice !== "again" && total === 20) setPage(n => n+1);
+      }
+      setOpen(false);
+    } catch (error) {
+      if (!request.current?.signal.aborted) notify((error as Error).message);
+    } finally { setBusy(false); }
   }
 
-  return (
-    <Atmosphere padNav={false}>
-      <div className="min-h-dvh px-4 pb-8 pt-[max(16px,env(safe-area-inset-top))]">
-        <button type="button" className="text-sm text-cream/70" onClick={() => navigate("/profile")}>← профиль</button>
-        <h1 className="mt-2 font-display text-4xl">Мои слова</h1>
-        <p className="text-sm text-cream/70">Сюда падают промахи. Верный ответ отодвигает слово дальше.</p>
-        {!card && cards && (
-          <div className="glass mt-4 p-4">
-            <p>Сейчас нет слов для повторения. Новые слова появятся после занятий.</p>
-            <button type="button" className="nw-go mt-4" onClick={() => navigate("/")}>К урокам</button>
-          </div>
-        )}
-        {card && (
-          <div className="glass mt-4 p-4">
-            <div className="text-[11px] text-cream/50">коробочка {card.box}</div>
-            <div className="mt-2 font-display text-3xl leading-tight">{card.front}</div>
-            {open && <div className="mt-3 text-lg text-gold2">{card.back}</div>}
-            <div className="mt-4 grid gap-2">
-              {!open && <GoldButton onClick={() => setOpen(true)}>Показать</GoldButton>}
-              {open && (
-                <>
-                  <GoldButton onClick={() => void grade(true).catch((error: Error) => notify(error.message))}>Знаю</GoldButton>
-                  <button type="button" className="choice-btn py-3" onClick={() => void grade(false).catch((error: Error) => notify(error.message))}>Ещё раз</button>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-    </Atmosphere>
-  );
+  if (!user) return null;
+  const language = card?.language || user.language;
+  return <main className="journey-daily recall">
+    <div className="journey-header">
+      <button className="journey-round" aria-label="В профиль" onClick={() => navigate("/profile")}><ArrowLeft size={20}/></button>
+      <h1>Мои слова</h1>
+    </div>
+    <div className="recall-guide">
+      <Character studio outfits={user.outfits} mascot={user.mascot || "parrot"} className="h-36 w-36"
+        talking={talking} pose={!cards?.length ? "celebrate" : open ? "point" : "think"} />
+    </div>
+    {failed ? <button className="nw-go" onClick={() => setPage(n=>n+1)}>Загрузить ещё раз</button>
+     : !cards ? <p role="status">Загружаю слова…</p>
+     : !card ? <section className="glass-card">
+       <h2>{total ? "На сегодня всё!" : "На сегодня нет повторений"}</h2>
+       <p>Яппо предложит слова, когда придёт время их вспомнить.</p>
+       <button className="nw-go" onClick={() => navigate("/daily")}>Диалог дня</button>
+       <button className="mt-4" onClick={() => navigate("/")}>На карту</button>
+     </section> : <section className="glass-card" aria-live="polite">
+       <small>Повторение · {language?.toUpperCase()} · {total - cards.length + 1} из {total}</small>
+       <button className="recall-phrase" lang={language} onClick={() => void speakAloud(card.front,language,1,undefined,"call")}>
+         <SpeakerHigh size={24}/>{card.front}
+       </button>
+       {open ? <>
+         <h2>{card.back}</h2>
+         <p>Как легко удалось вспомнить?</p>
+         <div className="recall-grades">{(Object.keys(grades) as Grade[]).map(key =>
+           <button key={key} disabled={busy} onClick={() => void grade(key)}>
+             {grades[key]}<span>{card.intervals[key] === 0 ? "в конце" : card.intervals[key] === 1 ? "завтра" : `через ${card.intervals[key]} дн.`}</span>
+           </button>)}</div>
+       </> : <>
+         <p>Вспомни перевод, затем проверь себя.</p>
+         <button className="nw-go" onClick={() => setOpen(true)}>Показать перевод</button>
+       </>}
+     </section>}
+  </main>;
 }

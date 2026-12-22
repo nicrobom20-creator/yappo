@@ -6,7 +6,7 @@ from sqlalchemy import case, func, select
 
 from app.content import LANGUAGES, ordered_nodes
 from app.ids import DEMO_ID_BASE
-from app.models import Payment, Progress, User
+from app.models import CityTrip, DailyPractice, Payment, Progress, TripStop, User
 
 
 CAMPAIGNS = {
@@ -51,6 +51,23 @@ def revenue(session):
             "invalid_payments": invalid}
 
 
+def pilot_metrics(session):
+    # No names or identifiers. Exclude synthetic device accounts from pilot counts.
+    real = ((User.telegram_id > 0) & (User.telegram_id < DEMO_ID_BASE)) | ((User.telegram_id < 0) & User.email.is_not(None))
+    series = []
+    for model, condition in (
+        (CityTrip, CityTrip.city == "london"),
+        (TripStop, (TripStop.city == "london") & (TripStop.stop == 1)),
+        (TripStop, (TripStop.city == "london") & (TripStop.stop == 3)),
+        (DailyPractice, DailyPractice.first_result.is_not(None)),
+        (DailyPractice, DailyPractice.passed.is_(True)),
+    ):
+        series.append(select(func.count(func.distinct(model.user_id))).select_from(model)
+                      .join(User, User.id == model.user_id).where(real,condition).scalar_subquery())
+    counts = session.execute(select(*series)).one()
+    return dict(zip(("opened", "first", "finished", "daily", "passed"), counts, strict=True))
+
+
 def learning_metrics(session, now):
     active = session.execute(select(*[
         func.count(case((User.last_study_at >= now - timedelta(days=span), 1)))
@@ -73,6 +90,6 @@ def learning_metrics(session, now):
                                            .where(User.created_at >= start, User.created_at < start + timedelta(days=1))).one()
         retention[f"d{days}"] = {"cohort": cohort, "returned": retained,
                                  "percent": round(100 * retained / cohort, 1) if cohort else None}
-    return dict(dau=active[0], wau=active[1], mau=active[2], completed_lessons=completed,
+    return dict(pilot=pilot_metrics(session), dau=active[0], wau=active[1], mau=active[2], completed_lessons=completed,
                 first_lesson_percent=round(100 * learners / total, 1) if total else None,
                 campaigns=campaign_funnel(session, lessons), retention=retention)

@@ -349,6 +349,7 @@ def chapter_by_id(chapter_id: str) -> dict | None:
 
 
 def scenes_for(code: str) -> list[dict]:
+    from app.call_coach import translation
     raw = CATALOG[code]["scenes"]
     items = []
     seen = set()
@@ -362,6 +363,7 @@ def scenes_for(code: str) -> list[dict]:
             "blurb": scene["blurb"],
             "npc": scene["npc"],
             "opening": scene["opening"],
+            "translation": translation(code, scene["opening"]),
             "group": ("Практика · " if key.startswith("practice-") else "") + SCENE_META.get(key, scene["title"]),
         })
     return items

@@ -13,13 +13,19 @@ type CallResult = VoiceReply & { user: User };
 type Phase = "idle" | "opening" | "recording" | "processing" | "reply";
 
 export function CallScreen() {
-  const { user, setUser } = useApp();
+  const { user, setUser, notify } = useApp();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const requested = params.get("scene");
   const [scenes, setScenes] = useState<Scene[]>([]);
   const [scene, setScene] = useState<Scene>();
+  const [translation, setTranslation] = useState(false);
+  const [turns, setTurns] = useState<VoiceReply[]>([]);
+  const [saved, setSaved] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
+  const summary = useRef<HTMLDialogElement>(null);
   const [lines, setLines] = useState<Line[]>([]);
+  const [caption,setCaption] = useState("");
   const [draft, setDraft] = useState("");
   const [phase, setPhase] = useState<Phase>("idle");
   const [note, setNote] = useState("");
@@ -60,6 +66,8 @@ export function CallScreen() {
 
   function choose(item: Scene) {
     setScene(item);
+    setTurns([]);
+    setTranslation(item.id === "takeaway");
     setHint(false);
     setLines([{ role: "assistant", text: item.opening }]);
     setFeedback(undefined);
@@ -130,7 +138,22 @@ export function CallScreen() {
   const said = lines.at(-2);
   const correction = feedback?.correction;
 
+  const meaning = feedback ? feedback.translation : scene?.translation;
+  const cards = [...new Map(turns.flatMap(t => t.study ? [[t.study.front, t.study] as const] : [])).values()];
+  const fixes = [...new Map(turns.flatMap(t => t.correction ? [[t.correction.fixed, t.correction] as const] : [])).values()];
+  async function save(front: string, back: string) {
+    if (saving || saved.includes(front)) return;
+    setSaving(true);
+    try {
+      await api("/api/words", { method:"POST", body:JSON.stringify({front, back}) });
+      setSaved(previous => [...previous, front]);
+    } catch { notify("Не удалось сохранить фразу. Проверь связь и попробуй ещё раз."); }
+    finally { setSaving(false); }
+  }
+
   function showTurn(heard: string, result: VoiceReply) {
+    setTranslation(false);
+    setTurns(previous => [...previous.slice(-19), result]);
     setLines([...lines.slice(-6), { role: "user", text: heard }, { role: "assistant", text: result.reply }]);
     setFeedback(result);
     setHint(Boolean(result.hint_ru));
@@ -179,6 +202,7 @@ export function CallScreen() {
     if (liveCapture.current) return liveCapture.current.stop();
     if (busy || disabled || !scene || !user?.consent_voice) return;
     silence();
+    setCaption("");
     setSamples([]);
     setLevel(undefined);
     setPhase("opening");
@@ -191,7 +215,7 @@ export function CallScreen() {
     }, () => {
       setPhase("processing");
       setNote("Распознаю речь и готовлю ответ…");
-    });
+    }, setCaption);
     liveCapture.current = capture;
     try {
       const { text, turn, error } = await capture.result;
@@ -227,8 +251,40 @@ export function CallScreen() {
     silence();
     navigate("/chat?scene=" + encodeURIComponent(scene?.id || ""));
   };
+  function finish() {
+    if (!turns.length || busy || !summary.current?.showModal) return leaveScene();
+    silence();
+    setNote("");
+    summary.current.showModal();
+  }
   return (
     <main className="journey-call">
+      <dialog ref={summary} className="pace-sheet call-summary" aria-labelledby="call-summary-title" onClose={silence}>
+        <div className="pace-title">
+          <h2 id="call-summary-title">После разговора</h2>
+          <button type="button" aria-label="Продолжить разговор" onClick={() => summary.current?.close()}>×</button>
+        </div>
+        <p>{scene?.title} · {turns.length === 20 ? "Последние 20 ответов" : "Ответов — " + turns.length}</p>
+        {cards.length > 0 && <b>Фразы для повторения</b>}
+        {cards.map(({front, back}) => <article key={front}>
+          <button onClick={() => void play(front)}><SpeakerHigh size={19}/><span lang={language}>{front}</span></button>
+          <small>{back}</small>
+          <button disabled={saving || saved.includes(front)} onClick={() => void save(front,back)}>
+            {saved.includes(front) ? "В словаре ✓" : "+ В словарь"}
+          </button>
+        </article>)}
+        {fixes.length > 0 && <b>Как сказать точнее</b>}
+        {fixes.slice(-3).map(fix => <article key={fix.fixed}>
+          <button onClick={() => void play(fix.fixed)}><SpeakerHigh size={19}/>{fix.fixed}</button>
+          <small>{fix.note_ru}</small>
+        </article>)}
+        {cards.length === 0 && fixes.length === 0 && <article>
+          <b>Попробуй ответить без подсказки</b>
+          <button onClick={() => scene && void play(scene.opening)}><SpeakerHigh size={19}/>{scene?.opening}</button>
+        </article>}
+        <div role="status">{talking ? "Слушай фразу…" : note}</div>
+        <button className="nw-go" onClick={leaveScene}>К диалогам</button>
+      </dialog>
       <div className="journey-header">
         <button className="journey-round" aria-label="Назад в разговор" onClick={leaveScene}><ArrowLeft size={20}/></button>
         <div><h1>{scene?.title || "Разговор"}</h1><small>Разговор · {user.language_name}</small></div>
@@ -244,19 +300,22 @@ export function CallScreen() {
           <button type="button" disabled={busy} onClick={() => void play(last.text)}>
             <span lang={language}>{last.text}</span><SpeakerHigh size={20}/>
           </button>
-          {scene.id === "takeaway" && !said && <p>Здесь или с собой?</p>}
-          <div className="text-xs text-cream/80 mt-2">{feedback?.source === "llm" ? "ИИ-собеседник" : "Учебная сцена"} · <button type="button" disabled={busy} className="text-gold2" onClick={() => void play(last.text, 0.75)}>медленно</button></div>
+          {translation && meaning && <p className="text-sm">{meaning}</p>}
+          <div className="text-xs text-cream/80 mt-2">{feedback?.source === "llm" ? "ИИ-собеседник" : "Учебная сцена"} · <button type="button" disabled={busy} className="text-gold2" onClick={() => void play(last.text, 0.75)}>медленно</button>
+            {meaning && <> · <button type="button" aria-pressed={translation} className="text-gold2 py-2"
+              onClick={() => setTranslation(!translation)}>{translation ? "скрыть перевод" : "перевод"}</button></>}</div>
           {correction && <p className="mt-2 break-words text-sm">Можно сказать «{correction.fixed}». {correction.note_ru}</p>}
           {hint && <p className="mt-2 text-sm text-gold2">{feedback?.hint_ru || scene.blurb}</p>}
         </section>
       )}
       <div className="call-control">
         <div className="call-meter">
+          {phase === "recording" && caption && <div lang={language} className="text-sm break-words max-w-full">{caption}</div>}
           {phase === "recording" && level != null && <div className="call-signal" aria-hidden="true">
             {Array.from({ length: 41 }, (_, i) =>
               <i key={i} style={{height: 4 + 36 * (samples[samples.length - 41 + i] || 0)}}/>)}
           </div>}
-          <p role="status">{talking ? "Спутник говорит…" : note || (disabled ? "Тренировка завершена" : user.consent_voice ? "Скажи фразу на языке урока" : "Можно продолжить текстом")}</p>
+          <p role="status">{talking ? <button className="text-gold2 px-4 py-2" onClick={() => { silence(); setNote(""); }}>Ⅱ Остановить голос</button> : note || (disabled ? "Тренировка завершена" : user.consent_voice ? "Скажи фразу на языке урока" : "Можно продолжить текстом")}</p>
         </div>
         <div className="call-keys">
           <button type="button" disabled={busy || disabled} onClick={() => typing.current?.focus()}><Keyboard size={22}/>Текст</button>
@@ -274,7 +333,7 @@ export function CallScreen() {
           }}>Остановить ожидание</button>}
         {capturing && <button className="mt-2 text-sm text-gold2 underline" onClick={() => liveCapture.current?.cancel()}>Отменить запись</button>}
       </div>
-      <button className="hang-up" onClick={leaveScene}><PhoneDisconnect weight="fill" size={20}/>Завершить разговор</button>
+      <button className="hang-up" onClick={finish}><PhoneDisconnect weight="fill" size={20}/>Завершить разговор</button>
       <p className="text-center text-xs text-cream/80">
         Говорим по очереди · до 10 секунд на запись<br/>
         {left === 0 || exhausted ? "Продолжим завтра" : left == null ? "Без лимита" : `Ответов сегодня осталось — ${left}`}

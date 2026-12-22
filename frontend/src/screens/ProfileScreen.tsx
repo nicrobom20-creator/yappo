@@ -60,6 +60,7 @@ export function ProfileScreen() {
             <div key={day.label} className={`week-day ${day.done ? "is-on" : ""} ${day.today ? "today" : ""}`}><i>{day.done ? "✓" : ""}</i>{day.label}</div>
           ))}
         </div>
+        <button className="journal-door" onClick={()=>navigate("/journal")}>Дневник и рекомендации <span>→</span></button>
       </div>
       <section className="glass-card">
         <div className="journey-inline"><b>Мои сувениры</b><button onClick={() => navigate("/shop")}>Гардероб →</button></div>

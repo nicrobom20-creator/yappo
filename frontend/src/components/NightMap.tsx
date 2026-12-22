@@ -86,6 +86,10 @@ export function NightMap({
   const card = artKey === "rome" && user.language === "it" ? italianRome : cityPhrases[artKey];
   const land = card?.[0].toUpperCase() || LAND[user.language] || user.language_name;
   const [now, setNow] = useState(Date.now);
+  const hour = new Date(now).getHours();
+  const light = hour < 6 || hour >= 21 ? "night" : hour < 10 ? "morning" : hour < 17 ? "day" : "dusk";
+  // Decorative city weather. No location or external weather requests.
+  const rain = ["london","paris","edinburgh","hamburg"].includes(artKey) && new Date(now).getDay()%3===0;
   const cityTab = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30000);
@@ -103,14 +107,14 @@ export function NightMap({
   } catch { /* Older WebViews may not ship all time zones. */ }
 
   return (
-    <div className="nw journey-map">
+    <div className="nw journey-map" data-light={minimal ? undefined : light}>
       {!minimal && <img
         className="nw-bg"
         src={art}
         alt=""
         onError={() => setBroken(artKey)}
       />}
-      <div className="nw-shade" />
+      <div className="nw-shade" aria-hidden="true">{!minimal && <i className={rain ? "light-rain" : "city-glow"}/>}</div>
       <header className="nw-top">
         <div className="nw-brand"><Character mascot="parrot" pose="wave" className="h-10 w-10" /><b>Yappo</b></div>
         <button type="button" className="nw-pill" onClick={() => navigate("/settings")} aria-label="Язык обучения">

@@ -265,13 +265,25 @@ def _fix_payload(item: dict) -> dict:
     }
 
 
+def _practice_level(fmt, scores, cefr):
+    # A weaker listening score need not make vocabulary tasks easier.
+    skill = {"listen":"listening", "dialogue":"speaking", "fix":"grammar", "cloze":"grammar",
+             "build":"grammar", "blitz":"vocab"}.get(fmt)
+    if not skill:
+        return cefr
+    measured = apply_hysteresis(scores[skill], cefr)
+    base = CEFR_LEVELS.index(cefr)
+    rank = max(base-1, min(base+1, CEFR_LEVELS.index(measured)))
+    return CEFR_LEVELS[rank]
+
+
 def build_step(item: dict, fmt: str, *, harder: bool, hide_ru: bool, index: int) -> dict:
     skill = item["skill"]
     if fmt == "listen":
         skill = "listening"
     elif fmt == "dialogue":
         skill = "speaking"
-    elif fmt == "fix":
+    elif fmt in {"fix", "build", "cloze"}:
         skill = "grammar"
     elif fmt == "blitz":
         skill = "vocab"
@@ -476,7 +488,18 @@ def assemble_lesson(
     steps = []
     for index, ((item, bucket), fmt) in enumerate(zip(chosen, formats)):
         harder = bucket == "stretch"
-        steps.append(build_step(item, fmt, harder=harder, hide_ru=hide_ru and fmt in {"listen", "fix", "dialogue"}, index=index))
+        if not user.level_override and user.adaptive_answers >= 6 and bucket != "review":
+            local = _practice_level(fmt, scores, cefr)
+            if local != cefr:
+                # A remedial item never doubles as a stretch question.
+                pool = [row for row in _level_pool(local) if row["id"] not in blocked | used]
+                if pool:
+                    item = rng.choice(pool)
+                    used.add(item["id"])
+                    harder = False
+        subtitles_off = CEFR_LEVELS.index(item["cefr"]) >= CEFR_LEVELS.index("B1")
+        steps.append(build_step(item, fmt, harder=harder,
+                                hide_ru=subtitles_off and fmt in {"listen", "fix", "dialogue"}, index=index))
 
     # Guarantee no two identical formats in a row.
     for i in range(1, len(steps)):
@@ -529,15 +552,13 @@ def assemble_lesson(
 
 def _mark_seen(session: Session, user: User, lesson_key: str, item_ids: list[str]) -> None:
     now = naive_utc()
-    for item_id in item_ids:
-        exists = session.scalar(
-            select(SeenItem.id).where(
-                SeenItem.user_id == user.id,
-                SeenItem.item_id == item_id,
-                SeenItem.lesson_key == lesson_key,
-            )
-        )
-        if exists is None:
+    # Reuse a single query for the entire lesson, including replays.
+    rows = {r.item_id:r for r in session.scalars(select(SeenItem).where(
+        SeenItem.user_id == user.id, SeenItem.lesson_key == lesson_key, SeenItem.item_id.in_(item_ids)))}
+    for item_id in dict.fromkeys(item_ids):
+        if item_id in rows:
+            rows[item_id].seen_at = now
+        else:
             session.add(SeenItem(user_id=user.id, item_id=item_id, lesson_key=lesson_key, seen_at=now))
     user.last_lesson_key = lesson_key
 
@@ -654,7 +675,7 @@ def record_answer(
             run.error_count = 0
         run.updated_at = naive_utc()
 
-    if scored < 1 and step:
+    if result < 1 and step:
         schedule_mistake(session, user, step.get("phrase") or "", step.get("translation") or "", error_type or skill)
 
     session.flush()

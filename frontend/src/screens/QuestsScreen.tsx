@@ -8,7 +8,7 @@ import type { QuestDaily, QuestStory } from "../types";
 interface Suggestion { title: string; reason: string; url: string }
 
 export function QuestsScreen() {
-  const { notify } = useApp();
+  const { notify, user } = useApp();
   const navigate = useNavigate();
   const [plan, setPlan] = useState<Suggestion[]>([]);
   const [daily, setDaily] = useState<QuestDaily[]>([]);
@@ -39,6 +39,10 @@ export function QuestsScreen() {
               <div className="text-xs text-cream/75">{item.reason}</div>
             </button>)}
           </section>}
+          {user?.language === "en" && <button className="glass p-3 flex items-center gap-3 text-left" onClick={()=>navigate("/trip")}>
+            <img src="/journey/bus.webp" className="w-16 h-16 object-contain" alt=""/>
+            <span><b>Первый день в Лондоне →</b><br/><small>3 остановки · 9 заданий</small></span>
+          </button>}
           {daily.map((quest) => (
             <article key={quest.id} className="glass flex items-center gap-3 p-3">
               <div className={`grid h-12 w-12 place-items-center rounded-full border ${quest.done ? "border-gold text-gold2" : "border-white/15 text-cream/50"}`}>

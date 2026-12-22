@@ -192,3 +192,18 @@ async def ensure_audio(text: str, lang: str) -> Path:
             task.add_done_callback(lambda finished: _finished(key, finished))
     # A user switching scenes must not cancel another learner's audio.
     return await asyncio.shield(task)
+
+
+async def call_audio(text: str, lang: str):
+    """Private, non-persistent stream. No transcript in URLs, files or exception logs."""
+    import edge_tts
+
+    voice = edge_tts.Communicate(text, voice_for(lang), rate=LEARNER_RATE)
+    try:
+        async with asyncio.timeout(12):
+            async for event in voice.stream():
+                if event["type"] == "audio" and event["data"]:
+                    yield event["data"]
+    except Exception as error:
+        # The response may already be playing. Do not retry partway through a sentence.
+        logger.info("call audio unavailable: %s", type(error).__name__)

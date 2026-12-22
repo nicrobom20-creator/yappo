@@ -106,6 +106,12 @@ def test_portal(browser, telegram):
     layout()
     page.locator(".p-tabs a[href$=materials]").click()
     expect(page.locator(".p-banners a")).to_have_count(3)
+    expect(page.locator(".p-short video")).to_be_visible()
+    with page.expect_download() as clip:
+        page.get_by_role("link", name="Скачать видео").click()
+    assert clip.value.suggested_filename == "Yappo-London.mp4" and clip.value.path().stat().st_size>10000
+    page.get_by_role("button", name="Скопировать подпись").click()
+    assert profile["links"][0]["url"] in page.evaluate("navigator.clipboard.readText()")
     layout()
     page.locator(".p-tabs a[href$=payouts]").click()
     layout()

@@ -1,3 +1,4 @@
+import { callAudio } from "./callAudio";
 import { englishVoice, speechPace } from "./presentation";
 import { voiceActivity } from "./voiceActivity";
 import { lessonVoice } from "./lessonVoice";
@@ -282,13 +283,15 @@ async function downloadVoice(url: string, signal: AbortSignal, exercise: boolean
 }
 
 async function playOnce(text: string, lang: string, rate: number, signal: AbortSignal,
-                        exercise: boolean, playing?: () => void): Promise<void> {
+                        mode: VoiceMode, playing?: () => void): Promise<void> {
+  const exercise = mode === "exercise";
   const url = speechUrl(text,lang);
-  const blob = await downloadVoice(url,signal,exercise);
+  const clip = mode === "call" ? await callAudio(text, voiceTag(lang), signal)
+    : { media: await downloadVoice(url, signal, exercise), close: undefined };
   if (signal.aborted) return;
   const audio = sharedPlayer();
   audio.pause();
-  const objectUrl = URL.createObjectURL(blob);
+  const objectUrl = URL.createObjectURL(clip.media);
   audio.src = objectUrl;
   audio.preservesPitch = true;
   audio.playbackRate = rate;
@@ -301,6 +304,7 @@ async function playOnce(text: string, lang: string, rate: number, signal: AbortS
       signal.removeEventListener("abort", abort);
       audio.onplaying = audio.onended = audio.onerror = null;
       URL.revokeObjectURL(objectUrl);
+      clip.close?.();
       if (error && exercise) clips.delete(url);
       if (error) reject(error);
       else resolve();
@@ -327,7 +331,7 @@ async function playVoice(text: string, lang: string, rate: number, signal: Abort
   const timer = window.setTimeout(cancel, local ? (call ? 450 : 1250) : 6500);
   signal.addEventListener("abort", cancel);
   try {
-    await playOnce(text, lang, rate, network.signal, mode === "exercise", () => {
+    await playOnce(text, lang, rate, network.signal, mode, () => {
       if (network.signal.aborted) return;
       clearTimeout(timer);
       started = true;
@@ -423,7 +427,7 @@ export function clock(ms: number): string {
 export type Capture<T = string> = { cancel: () => void; stop: () => void; result: Promise<T> };
 type TurnContext = { scene: string; history: { role: "user" | "assistant"; text: string }[] };
 export type VoiceReply = Pick<ChatResult, "reply" | "correction" | "hint_ru" | "source">
-  & { call_seconds: number; call_limit: number | null };
+  & { translation?: string; study?: { front: string; back: string }; call_seconds: number; call_limit: number | null };
 export type RecordingResult = { text: string; turn?: VoiceReply; error?: ApiError };
 type Tick = (ms: number, level?: number) => void;
 
@@ -600,12 +604,13 @@ async function uploadClip(blob: Blob, lang: string, controller: AbortController,
   } finally { clearTimeout(timer); }
 }
 
-function browserRecognition(Ctor: new () => Rec, tag: string, tick: Tick, processing: () => void, signal: AbortSignal) {
+function browserRecognition(Ctor: new () => Rec, tag: string, tick: Tick, processing: () => void, signal: AbortSignal, preview?: (text:string)=>void) {
   let stop = () => {};
   const result = new Promise<string>((resolve, reject) => {
     const rec = new Ctor();
     rec.lang = tag;
-    rec.interimResults = rec.continuous = false;
+    rec.interimResults = !!preview;
+    rec.continuous = false;
     let text = "", interval = 0, timer = 0, stopping = false, done = false;
     const finish = (error?: string) => {
       if (done) return;
@@ -639,7 +644,14 @@ function browserRecognition(Ctor: new () => Rec, tag: string, tick: Tick, proces
       interval = window.setInterval(() => tick(Date.now() - started), 200);
       timer = window.setTimeout(stop, RECORD_MS);
     };
-    rec.onresult = event => { text = event.results?.[0]?.[0]?.transcript || ""; };
+    rec.onresult = event => {
+      if (done || signal.aborted) return;
+      const rows = Array.from(event.results || []);
+      const transcript = (row: typeof rows[number]) => row[0]?.transcript || "";
+      // Do not upload a hypothesis if recognition stops without a final result.
+      text = rows.filter(row => row.isFinal !== false).map(transcript).join(" ").slice(0,400);
+      if (preview) preview(rows.map(transcript).join(" ").slice(0,400));
+    };
     rec.onerror = e => finish(e.error === "not-allowed" ? "Разреши доступ к микрофону в браузере." : "Не получилось распознать фразу. Скажи ещё раз.");
     rec.onend = () => finish();
     try { rec.start(); } catch { finish("Не получилось включить распознавание."); }
@@ -648,7 +660,7 @@ function browserRecognition(Ctor: new () => Rec, tag: string, tick: Tick, proces
 }
 
 /** A hidden Mini App must never continue capturing or start a pending upload. */
-function captureAudio(lang: string, tick: Tick, processing: () => void, turn?: TurnContext): Capture<RecordingResult> {
+function captureAudio(lang: string, tick: Tick, processing: () => void, turn?: TurnContext, preview?: (text:string)=>void): Capture<RecordingResult> {
   stopSpeech();
   resumeSharedAudio();
   const controller = new AbortController();
@@ -657,7 +669,7 @@ function captureAudio(lang: string, tick: Tick, processing: () => void, turn?: T
   const Ctor = !inTelegram() && (window.SpeechRecognition || window.webkitSpeechRecognition);
   const tag = languageTag(lang);
   const releaseMusic = holdMusic();
-  const clip = Ctor ? browserRecognition(Ctor, tag, tick, processing, controller.signal)
+  const clip = Ctor ? browserRecognition(Ctor, tag, tick, processing, controller.signal, preview)
     : recordClip(tick, processing, controller.signal, !!turn);
   const result = "blob" in clip ? clip.blob.then(blob => uploadClip(blob, tag, controller, turn))
     : clip.result.then(text => ({ text }));
@@ -670,8 +682,8 @@ function captureAudio(lang: string, tick: Tick, processing: () => void, turn?: T
   }) };
 }
 
-export function startCallCapture(lang: string, turn: TurnContext, tick: Tick, processing: () => void) {
-  return captureAudio(lang, tick, processing, turn);
+export function startCallCapture(lang: string, turn: TurnContext, tick: Tick, processing: () => void, preview?: (text:string)=>void) {
+  return captureAudio(lang, tick, processing, turn, preview);
 }
 
 export function startCapture(lang: string, tick: Tick = () => {}, processing: () => void = () => {}): Capture {
@@ -694,7 +706,7 @@ type Rec = {
   continuous: boolean;
   start: () => void;
   stop: () => void;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal?:boolean }> }) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onstart: (() => void) | null;
   abort?: () => void;
