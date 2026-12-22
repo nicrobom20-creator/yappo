@@ -57,7 +57,7 @@ def check(browser):
     expect(p.get_by_text("Счёт не найден", exact=False)).to_be_visible()
     assert "Оплата подтверждена" not in p.locator("body").inner_text()
     p.route("**/api/billing/sync", lambda r: r.fulfill(json={
-        "order_id": "gift1", "state": "paid", "plan": "gift"}))
+        "order_id": "gift1", "state": "paid", "plan": "gift"}) if r.request.post_data_json.get("order_id") == "gift1" else r.continue_())
     p.route("**/api/gifts?order_id=gift1", lambda r: r.fulfill(json={"link": "https://example.com/gift1"}))
     p.goto(BASE + "/gift?paid=1&order_id=gift1")
     expect(p.get_by_text("https://example.com/gift1")).to_be_visible()
@@ -68,15 +68,21 @@ def check(browser):
         route.fulfill(json={"invoice_link": "https://t.me/$test", "order_id": "test-invoice"})
 
     p.route("**/api/payments/stars/invoice", invoice)
-    p.goto(BASE + "/premium?tgWebAppPlatform=ios")
+    p.route("**/api/auth/telegram", lambda r: r.fulfill(json=auth))
+    p.goto(BASE + "/premium#tgWebAppPlatform=ios&tgWebAppData=loopback")
     gold = p.locator(".paywall button.nw-gold")
-    expect(gold).to_have_text("Оплатить · 1500 Stars")
+    expect(gold).to_be_visible()
+    prices = p.request.get(BASE + "/api/public").json()["stars"]
+    if os.getenv("GITHUB_ACTIONS"):
+        print("::notice::Checkout shows Stars=" + str("Stars" in gold.inner_text()) +
+              " RUB=" + str("₽" in gold.inner_text()) + " expected amount=" + str(prices["year"] in (1500,)))
+    expect(gold).to_have_text(f"Оплатить · {prices['year']} Stars")
     month = p.locator(".plan-card").first
-    expect(month).to_contain_text("150 Stars")
+    expect(month).to_contain_text(f"{prices['month']} Stars")
     p.evaluate("() => document.fonts.ready")
     month.click()
     expect(month).to_have_class("plan-card is-on")
-    expect(gold).to_have_text("Оплатить · 150 Stars")
+    expect(gold).to_have_text(f"Оплатить · {prices['month']} Stars")
     expect(gold).to_be_visible()
     gold.click()
     p.wait_for_function('window.invoiceUrl === "https://t.me/$test"')

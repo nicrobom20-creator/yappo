@@ -67,8 +67,12 @@ async function reauthenticate(): Promise<boolean> {
 }
 
 export function telegramCheckout() {
-  const platform = window.Telegram?.WebApp?.platform?.toLowerCase();
-  return Boolean(readInitData() || (platform && platform !== "unknown"));
+  const platforms = [
+    window.Telegram?.WebApp?.platform,
+    new URLSearchParams(window.location.hash.slice(1)).get("tgWebAppPlatform"),
+    new URLSearchParams(window.location.search).get("tgWebAppPlatform"),
+  ];
+  return Boolean(readInitData()) || platforms.some(value => value && value.toLowerCase() !== "unknown");
 }
 
 export async function followCheckout(
