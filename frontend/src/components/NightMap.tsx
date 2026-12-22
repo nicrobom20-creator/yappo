@@ -1,6 +1,7 @@
+import { Character } from "./Character";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { haptic } from "../api";
+import { haptic, showNotice } from "../api";
 import type { WorldCity, WorldSection, WorldStop } from "../lib/world";
 import type { User } from "../types";
 
@@ -10,6 +11,7 @@ const LAND: Record<string, string> = {
   es: "ИСПАНИЯ",
   de: "ГЕРМАНИЯ",
   zh: "КИТАЙ",
+  it: "ИТАЛИЯ",
 };
 
 export function NightMap({
@@ -94,20 +96,22 @@ export function NightMap({
           Раздел
           <select aria-label="Раздел" value={section.id} onChange={(event) => onSection(event.target.value)}>
             {city.chapters.map((item) => (
-              <option key={item.id} value={item.id}>Раздел {item.index}</option>
+              <option key={item.id} value={item.id}>{item.index} · {item.title}</option>
             ))}
           </select>
         </label>
       )}
-      <ol className="nw-path">
-        {done.map((stop, index) => (
-          <li key={stop.id} className={index % 2 ? "is-right" : ""}>
-            <button type="button" onClick={() => onStart(stop)}>✓ {stop.title}</button>
-          </li>
-        ))}
-      </ol>
-      <img className="nw-parrot" src="/mascots/parrot-idle.webp" alt="" />
-      <p className="nw-bubble">{bubble}</p>
+      <div className="nw-guide">
+        <ol className="nw-path">
+          {done.map((stop, index) => (
+            <li key={stop.id} className={index % 2 ? "is-right" : ""}>
+              <button type="button" onClick={() => onStart(stop)}>✓ {stop.title}</button>
+            </li>
+          ))}
+        </ol>
+        <Character className="nw-parrot aspect-square" mascot={user.mascot || "parrot"} pose="wave" />
+        <p className="nw-bubble">{bubble}</p>
+      </div>
       {city?.state === "locked" ? (
         <article className="nw-now">
           <p>СЕКРЕТНЫЙ ГОРОД</p>
@@ -117,11 +121,11 @@ export function NightMap({
       ) : current ? (
         <article className="nw-now">
           <div>
-            <p>УРОК {current.lessonNumber} · СЕЙЧАС</p>
+            <p>{"story" === current.kind ? "СЦЕНА" : "УРОК"} {current.lessonNumber} · СЕЙЧАС</p>
             <h2>{current.title}</h2>
           </div>
-          <b>★ +20</b>
-          <button type="button" className="nw-go" onClick={() => onStart(current)}>Начать урок</button>
+          <b>+{current.xp} XP</b>
+          <button type="button" className="nw-go" onClick={() => onStart(current)}>{current.kind === "story" ? "Начать сцену" : "Начать урок"}</button>
         </article>
       ) : section?.complete ? (
         <article className="nw-now">
@@ -133,13 +137,16 @@ export function NightMap({
       <p className="nw-free">
         {left == null ? "Premium: уроки без лимита" : `Сегодня бесплатно: осталось ${left} из ${limit} уроков`}
       </p>
+      <button type="button" className="nw-boss" onClick={() => navigate("/daily")}>
+        <span><b>Практика дня</b><small>4 задания без расхода уроков</small></span><em>2 мин</em>
+      </button>
       {section && (
-        <button type="button" className="nw-boss" onClick={() => current && onStart(current)}>
+        <button type="button" className="nw-boss" onClick={() => navigate("/quests")}>
           <span>
-            <b>Босс: {section.rewardTitle}</b>
+            <b>{section.rewardTitle}</b>
             <small>{section.title}</small>
           </span>
-          <em>+{section.rewardXp} ★</em>
+          <em>+{section.rewardXp} XP</em>
         </button>
       )}
       {locked && (
@@ -147,7 +154,8 @@ export function NightMap({
           type="button"
           className="nw-lock"
           onClick={() => {
-            haptic("error");
+            haptic("light");
+            showNotice(current ? `Сначала пройди «${current.title}»` : "Сначала пройди предыдущие разделы.");
           }}
         >
           {locked.title}
@@ -159,10 +167,10 @@ export function NightMap({
         <button type="button" onClick={() => navigate("/gift")}>Подарок</button>
       </div>
       {shieldOpen && user.home?.shield?.open && (
-        <div className="nw-sheet" role="dialog" aria-label="Серия скоро погаснет">
+        <div className="nw-sheet" role="dialog" aria-label="Занятие на сегодня">
           <p className="nw-sheet-fire">🔥</p>
-          <h2>Серия в {user.streak} {user.streak === 1 ? "день" : "дней"} скоро погаснет</h2>
-          <p>Яппо ждёт. Один короткий урок — и огонь горит дальше.</p>
+          <h2>Есть пара минут для практики?</h2>
+          <p>Можно пройти короткий урок или вернуться в другой день.</p>
           <button type="button" className="nw-go" onClick={() => navigate("/rescue")}>
             Быстрый урок <small>2 минуты · бесплатно</small>
           </button>

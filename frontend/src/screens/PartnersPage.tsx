@@ -216,7 +216,7 @@ export function PartnersPage() {
                 }}
               />
             )}
-            {page === "materials" && <Materials link={profile?.links?.[0]?.url || `https://t.me/${bot}?start=p_`} />}
+            {page === "materials" && <Materials link={profile?.links?.[0]?.url || `https://t.me/${bot}`} />}
           </main>
           <nav className="p-bottom">
             <a className={page === "dashboard" ? "on" : ""} href="/partners/dashboard">Обзор</a>
@@ -413,7 +413,9 @@ function Dashboard({ dash, title, onTitle, onCreate }: { dash: Dash; title: stri
             {(dash.links || []).map((link) => (
               <tr key={link.id}>
                 <td>{link.title}</td>
-                <td><button type="button" className="p-link" onClick={() => void navigator.clipboard.writeText(link.url)}>{link.url.replace("https://", "")}</button></td>
+                <td><button type="button" className="p-link" onClick={() => void navigator.clipboard.writeText(link.url)}>{link.url.replace("https://", "")}</button>
+                  <CampaignQR link={link} />
+                </td>
                 <td>{link.clicks}</td>
                 <td>{link.signups}</td>
                 <td>{link.purchases}</td>
@@ -491,12 +493,33 @@ function labelStatus(status: string) {
   return "На проверке";
 }
 
+function CampaignQR({ link }: { link: LinkRow }) {
+  const [failed, setFailed] = useState(false);
+  async function download() {
+    try {
+      const { default: qrcode } = await import("qrcode-generator");
+      const qr = qrcode(0, "M");
+      qr.addData(link.url);
+      qr.make();
+      const anchor = document.createElement("a");
+      anchor.href = qr.createDataURL(10, 40);
+      anchor.download = `yappo-${link.code}.gif`;
+      anchor.click();
+    } catch {
+      setFailed(true);
+    }
+  }
+  return <button type="button" className="p-link block" onClick={() => void download()}>
+    {failed ? "Повторить загрузку QR" : "Скачать QR"}
+  </button>;
+}
+
 function Materials({ link }: { link: string }) {
   const text = `Яппо — английский в Telegram, с попугаем, который отвечает вслух.\nМесяц Premium 199 ₽, год 1 999 ₽.\n${link}`;
   return (
     <article className="p-card">
       <h2 className="h">Материалы для поста</h2>
-      <p className="p-muted">Картинка попугая уже в приложении. Текст можно скопировать и поставить свою ссылку.</p>
+      <p className="p-muted">Создай отдельную ссылку для каждой площадки. В разделе «Мои ссылки» скачай QR для печати или скопируй адрес кампании в пост.</p>
       <img src="/mascots/parrot-point.webp" alt="" width={160} />
       <pre style={{ whiteSpace: "pre-wrap" }}>{text}</pre>
       <button type="button" className="p-btn green" onClick={() => void navigator.clipboard.writeText(text)}>Скопировать текст</button>

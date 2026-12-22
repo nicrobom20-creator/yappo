@@ -1,5 +1,6 @@
 """Mascots, languages and the playable course."""
 
+from app import course_it
 from app.course_de import chapters as de_chapters
 from app.course_de import scenes as de_scenes
 from app.course_en import chapters as en_chapters
@@ -100,6 +101,8 @@ LANGUAGES = {
         "tts": "fr-FR",
         "place": "парижском кафе",
     },
+    "it": dict(code="it", name="Итальянский", native="Italiano", city="Рим",
+               country="Италия", tts="it-IT", place="римском кафе"),
 }
 
 SCENE_META = {
@@ -191,6 +194,7 @@ CALL_SCENES = {
 }
 
 _CHAPTERS = {
+    "it": course_it.chapters,
     "en": en_chapters,
     "zh": zh_chapters,
     "es": es_chapters,
@@ -198,6 +202,7 @@ _CHAPTERS = {
     "fr": fr_chapters,
 }
 _SCENES = {
+    "it": course_it.scenes,
     "en": en_scenes,
     "zh": zh_scenes,
     "es": es_scenes,
@@ -254,8 +259,12 @@ def build_catalog() -> dict:
     catalog = {}
     nodes = {}
     for code, factory in _CHAPTERS.items():
-        chapters = _with_life_lessons(code, factory())
-        scenes = _SCENES[code]()
+        chapters = factory() if code == "it" else _with_life_lessons(code, factory())
+        from app.course_workshop import workshop
+
+        extra, dialogues = workshop(code, len(chapters) + 1)
+        chapters.insert(-1 if chapters[-1].get("premium") else len(chapters), extra)
+        scenes = {**_SCENES[code](), **dialogues}
         catalog[code] = {
             "language": LANGUAGES[code],
             "chapters": chapters,
@@ -331,7 +340,7 @@ def scenes_for(code: str) -> list[dict]:
     raw = CATALOG[code]["scenes"]
     items = []
     seen = set()
-    for key, scene in list(raw.items()) + list(CALL_SCENES.items()):
+    for key, scene in list(raw.items()) + (list(CALL_SCENES.items()) if code == "en" else []):
         if key in seen:
             continue
         seen.add(key)
@@ -341,7 +350,7 @@ def scenes_for(code: str) -> list[dict]:
             "blurb": scene["blurb"],
             "npc": scene["npc"],
             "opening": scene["opening"],
-            "group": SCENE_META.get(key, scene["title"]),
+            "group": ("Практика · " if key.startswith("practice-") else "") + SCENE_META.get(key, scene["title"]),
         })
     return items
 
@@ -350,14 +359,22 @@ def scene_script(code: str, scene_id: str) -> dict | None:
     found = CATALOG[code]["scenes"].get(scene_id)
     if found is not None:
         return found
-    return CALL_SCENES.get(scene_id)
+    if code == "en":
+        return CALL_SCENES.get(scene_id)
+    alias = {"hotel": "practice-room", "restaurant": "practice-menu"}.get(scene_id)
+    return CATALOG[code]["scenes"].get(alias)
 
 
 def node_status(nodes: list[dict], index: int, done: set[str]) -> str:
     node = nodes[index]
     if node["id"] in done:
         return "done"
-    if all(nodes[i]["id"] in done for i in range(index)):
+    # Optional workshops have their own sequence and cannot relock the main route.
+    cid = node["chapter_id"]
+    workshop = cid.endswith("-workshop")
+    required = (item for item in nodes[:index] if
+                (item["chapter_id"] == cid if workshop else not item["chapter_id"].endswith("-workshop")))
+    if all(item["id"] in done for item in required):
         return "current"
     return "locked"
 

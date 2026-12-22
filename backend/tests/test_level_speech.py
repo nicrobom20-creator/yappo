@@ -234,7 +234,7 @@ def test_speech_refuses_without_a_key():
         raise AssertionError("missing key should fail")
     except ServiceError as error:
         assert error.status == 503
-        assert "STT_API_KEY" in str(error.detail)
+        assert "недоступно" in str(error.detail) and "API_KEY" not in str(error.detail)
 
 
 def test_silence_answer_gives_an_empty_transcript():

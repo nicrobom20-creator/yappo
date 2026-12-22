@@ -1,17 +1,12 @@
 import type { MascotId } from "../types";
+import { Character } from "./Character";
 
-export function CallFace({
-  mascot,
-  talking,
-  happy,
-}: {
-  mascot: MascotId;
-  talking: boolean;
-  happy: boolean;
+export function CallFace({ mascot, talking, listening }: {
+  mascot: MascotId; talking: boolean; listening: boolean;
 }) {
   return (
-    <div className={`call-face ${talking ? "is-talking" : ""} ${happy ? "is-happy" : ""}`} aria-hidden>
-      <img src={`/mascots/${mascot}-celebrate.webp`} alt="" className="call-face-art" />
+    <div className={`call-face ${talking ? "is-talking" : listening ? "is-happy" : ""}`} aria-hidden>
+      <Character mascot={mascot} pose={listening ? "think" : "idle"} talking={talking} className="call-face-art" />
     </div>
   );
 }

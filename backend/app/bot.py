@@ -187,6 +187,21 @@ async def cmd_start(message: Message, command: CommandObject) -> None:
         )
         session.commit()
         payload = (command.args or "").strip()
+        from app.analytics import CAMPAIGNS
+
+        if payload in CAMPAIGNS:
+            url = get_settings().webapp_url.strip()
+            keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="Начать занятие", web_app=WebAppInfo(url=url))
+            ]]) if url.startswith("https://") else open_keyboard()
+            await message.answer(
+                "☕ For here or to go?\n"
+                "В кофейне так спрашивают, останешься ты или возьмёшь заказ с собой.\n\n"
+                "С собой — To go, please.\nЗдесь — For here, please.\n\n"
+                "В Yappo можно потренироваться в коротких разговорах. Начни с выбора языка.",
+                reply_markup=keyboard,
+            )
+            return
         if payload in {"paid", "fail"}:
             from app.services import sync_checkout
 

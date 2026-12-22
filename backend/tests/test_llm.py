@@ -86,3 +86,36 @@ def test_gemini_http_error_falls_back_to_demo(monkeypatch):
     ))
     assert result["source"] == "fallback"
     assert result["reply"]
+
+
+def test_private_input_stays_local_and_history_is_scrubbed(monkeypatch):
+    monkeypatch.setattr(httpx, "AsyncClient", _Client)
+    settings = Settings(llm_provider="gemini", gemini_api_key="test-key")
+    args = dict(language="en", scene_id="cafe", mascot_name="Яппо",
+                history=[{"role": "user", "text": "test@example.org"}])
+    _Client.payload = None
+    for extra in (dict(user_text="Hello", local_only=True), dict(user_text="4111 1111 1111 1111")):
+        assert asyncio.run(chat_reply(settings, **args, **extra))["source"] == "demo"
+        assert _Client.payload is None
+    asyncio.run(chat_reply(settings, **args, user_text="Hello", band="mid"))
+    assert "test@example.org" not in str(_Client.payload)
+    assert "средний" in str(_Client.payload)
+    assert _Client.payload["generationConfig"]["maxOutputTokens"] == 512
+
+
+def test_coach_focus_uses_only_trusted_course_context(monkeypatch):
+    from app.llm import demo_reply
+    from app.content import scene_script
+    script = scene_script("it", "practice-gate")
+    first = script["beats"][0]
+    wrong = [{"role": "user", "text": "Scusi?"}]
+    result = demo_reply("it", "practice-gate", wrong, first["model"], "words")
+    assert result["correction"] is None
+    assert result["reply"] == first["ok"]
+    assert first["model"] in result["hint_ru"]
+    monkeypatch.setattr(httpx, "AsyncClient", _Client)
+    settings = Settings(llm_provider="gemini", gemini_api_key="test-key")
+    asyncio.run(chat_reply(settings, language="it", scene_id="cafe", history=[],
+                          user_text="Salve", mascot_name="Яппо", focus="writing", weak_skill="build"))
+    prompt = _Client.payload["systemInstruction"]["parts"][0]["text"]
+    assert "пунктуацию" in prompt and "build" in prompt

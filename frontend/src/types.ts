@@ -77,6 +77,7 @@ export interface User {
   is_guest?: boolean;
   timezone: string;
   reminder_time: string;
+  reminders: boolean;
   daily_goal: number;
   onboarded: boolean;
   referral_code: string;
@@ -92,6 +93,8 @@ export interface User {
   outfit: string;
   pet: { code: string; title: string };
   kids_mode: boolean;
+  private_profile: boolean;
+  consent_voice: boolean;
   look: { name: string; tint: string };
   boosts: { freeze: number; double: number };
   access: StaffAccess | null;
@@ -208,6 +211,7 @@ export interface Step {
 }
 
 export interface Lesson {
+  replay: boolean;
   id: string;
   title: string;
   skill: string;

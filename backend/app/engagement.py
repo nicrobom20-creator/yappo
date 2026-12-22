@@ -90,7 +90,7 @@ def _stage(days: int) -> tuple[int, str, str, str, int]:
     if index + 1 < len(STAGES):
         nxt = STAGES[index + 1]
         left = max(0, nxt[0] - days)
-        nxt_name = nxt[3]
+        nxt_name = current[3]
     else:
         left = 0
         nxt_name = ""
@@ -302,8 +302,13 @@ def words_learned(session: Session, user: User) -> int:
 def home_extra(session: Session, user: User, now: datetime | None = None) -> dict:
     moment = now or datetime.now(ZoneInfo("UTC"))
     today = local_today(user.timezone, moment)
+    # pet_view advances the clock. A read of /me or a response after commit
+    # must not dirty the ORM user and trigger an UPDATE during later queries.
+    snapshot = User(pet_since=user.pet_since, pet_tick=user.pet_tick, pet_full=user.pet_full,
+                    pet_joy=user.pet_joy, pet_energy=user.pet_energy, crackers=user.crackers,
+                    last_study_date=user.last_study_date)
     return {
-        "pet": pet_view(user, today),
+        "pet": pet_view(snapshot, today),
         "shield": shield_snapshot(session, user, moment),
         "week": week_dots(session, user, today),
         "words": words_learned(session, user),

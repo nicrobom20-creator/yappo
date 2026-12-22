@@ -30,7 +30,7 @@ export function ChestScreen() {
         <button type="button" className="text-sm text-cream/70" onClick={() => navigate("/profile")}>← профиль</button>
         <h1 className="mt-2 font-display text-4xl">Сундук</h1>
         <p className="text-sm text-cream/70">Один раз в день. Внутри монеты для гардероба.</p>
-        <div className={`mx-auto mt-8 grid h-40 w-40 place-items-center rounded-3xl border border-gold/50 bg-[#3a2a16] text-6xl ${burst ? "chest-pop" : ""}`}>▣</div>
+        <div className={`mx-auto mt-8 grid h-40 w-40 place-items-center rounded-3xl border border-gold/50 bg-[#3a2a16] text-6xl ${burst ? "chest-pop" : ""}`}><span role="img" aria-label="Подарок">🎁</span></div>
         {prize != null && <p className="mt-4 text-center text-gold2">+{prize} монет</p>}
         <div className="mt-6">
           <GoldButton disabled={opened} onClick={() => void open().catch((error: Error) => notify(error.message))}>

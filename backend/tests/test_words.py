@@ -18,3 +18,14 @@ def test_missed_word_comes_back_until_it_is_known(client):
     assert known.json()["box"] == 2
     empty = client.get("/api/words", headers=headers)
     assert empty.json()["words"] == []
+
+
+def test_repeated_grade_and_save_do_not_advance_or_reset_schedule(session):
+    from app.services import get_or_create_user
+    from app.words import save_word, grade_word
+
+    user, _ = get_or_create_user(session, 7311, "", "Ученик", "")
+    card = save_word(session, user, "Hola", "Привет")
+    known = grade_word(session, user, card["id"], True)
+    assert grade_word(session, user, card["id"], True) == known
+    assert save_word(session, user, "Hola", "Привет") == known

@@ -160,7 +160,11 @@ _ZH = [
     _p("祝你今天顺利", "хорошего дня", "祝你今天", "顺利", reading="zhù nǐ jīntiān shùnlì"),
 ]
 
+from app.course_it import UNITS
+
 BANK = {
+    "it": [_p(parts.replace("|", " "), ru, *parts.split("|"), hint=note)
+           for *_, rows in UNITS for parts, ru, note in rows],
     "en": _grow(_EN),
     "fr": _grow(_FR),
     "es": _grow(_ES),
@@ -168,7 +172,7 @@ BANK = {
     "zh": _grow(_ZH),
 }
 
-NPC = {"en": "Оливер", "fr": "Камиль", "es": "Лусия", "de": "Лена", "zh": "Сяомэй"}
+NPC = {"it": "София", "en": "Оливер", "fr": "Камиль", "es": "Лусия", "de": "Лена", "zh": "Сяомэй"}
 
 
 def window(language: str, rank: int) -> list[dict]:

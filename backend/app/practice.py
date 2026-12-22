@@ -75,10 +75,12 @@ def shuffle_steps(steps: list) -> list:
             index = int(step.get("answer") or 0)
             if not 0 <= index < len(options):
                 continue
-            correct = options[index]
-            random.shuffle(options)
-            step["options"] = options
-            step["answer"] = options.index(correct)
+            order = list(range(len(options)))
+            random.shuffle(order)
+            step["options"] = [options[i] for i in order]
+            step["answer"] = order.index(index)
+        elif kind == "talk" and step.get("beats"):
+            random.shuffle(step["beats"])
         elif kind == "match" and step.get("pairs"):
             random.shuffle(step["pairs"])
         elif kind == "build" and step.get("extra"):

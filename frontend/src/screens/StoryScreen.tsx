@@ -1,3 +1,4 @@
+import { StudyCheck, type Completion } from "../components/StudyCheck";
 import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -10,7 +11,7 @@ import { StarBurst } from "../components/World";
 import { markUnlock } from "../lib/motion";
 import { chime, speakAloud, stopSpeech } from "../lib/speech";
 import { useApp } from "../state";
-import type { MascotId, Story, User } from "../types";
+import type { MascotId, Story } from "../types";
 
 export function StoryScreen() {
   const { id = "" } = useParams();
@@ -21,6 +22,7 @@ export function StoryScreen() {
   const [heardReady, setHeardReady] = useState(false);
   const [burst, setBurst] = useState(0);
   const [error, setError] = useState("");
+  const [checking, setChecking] = useState(false);
   const [done, setDone] = useState<{ xp: number; next: { id: string; kind: string } | null } | null>(null);
 
   useEffect(() => {
@@ -39,19 +41,14 @@ export function StoryScreen() {
   const mascot = (user.mascot || "parrot") as MascotId;
   const gloss = line?.speaker === "npc" ? story?.lines[index + 1] : undefined;
 
-  async function finish() {
-    try {
-      const result = await api<{ user: User; xp_gained: number; next: { id: string; kind: string } | null }>(`/api/stories/${id}/complete`, {
-        method: "POST",
-      });
-      setUser(result.user);
-      markUnlock(id, result.next?.id);
-      haptic("success");
-      chime("win");
-      setDone({ xp: result.xp_gained, next: result.next });
-    } catch (reason) {
-      notify(reason instanceof Error ? reason.message : "Не сохранилось");
-    }
+  function finish(result: Completion) {
+    setChecking(false);
+    setUser(result.user);
+    markUnlock(id, result.next?.id);
+    haptic("success");
+    chime("win");
+    setDone({ xp: result.xp_gained, next: result.next });
+
   }
 
   function next() {
@@ -59,14 +56,13 @@ export function StoryScreen() {
     const glossShown = line.speaker === "npc" && story.lines[index + 1]?.speaker === "mascot";
     const nextIndex = index + (glossShown ? 2 : 1);
     haptic("light");
-    if (nextIndex >= story.lines.length) finish();
+    if (nextIndex >= story.lines.length) setChecking(true);
     else setIndex(nextIndex);
   }
 
   function deferLine() {
     if (!line) return;
-    void api("/api/words", { method: "POST", body: JSON.stringify({ front: line.text, back: gloss?.text || line.text }) }).catch(() => undefined);
-    notify("Фраза ушла в повтор. Это не засчитано как верный ответ.");
+    notify("Произношение пропущено. Сцену можно повторить с карты.");
     next();
   }
 
@@ -82,15 +78,14 @@ export function StoryScreen() {
   }
   if (!story || !line) return <div className="grid min-h-dvh place-items-center text-cream/70">Сцена собирается…</div>;
 
+  if (checking) return <StudyCheck id={id} kind="stories" onDone={finish} />;
+
   const foreign = line.speaker === "npc";
 
   return (
-    <div className="relative min-h-dvh overflow-hidden">
-      <CityScene language={user.language} />
+    <div className="relative flex min-h-dvh flex-col">
+      <CityScene language={user.language} lesson />
       <StarBurst token={burst} />
-      <div className="pointer-events-none absolute bottom-[34%] left-1 z-20 h-44 w-36">
-        <Companion mascot={mascot} pose="point" />
-      </div>
       <TopStats
         title={story.title}
         subtitle={`${user.city} · Уровень ${user.level}`}
@@ -98,7 +93,10 @@ export function StoryScreen() {
         streak={user.streak}
         onBack={() => navigate("/")}
       />
-      <div className="absolute inset-x-0 bottom-0 z-20 flex flex-col items-center px-4 pb-[max(18px,env(safe-area-inset-bottom))]">
+      <div className="relative z-10 mt-auto h-[clamp(88px,19dvh,176px)] w-36 pointer-events-none">
+        <Companion mascot={mascot} pose="point" />
+      </div>
+      <div className="relative z-20 flex flex-col items-center px-4 pb-[max(18px,env(safe-area-inset-bottom))]">
         <motion.div
           key={index}
           initial={{ opacity: 0, y: 10 }}
@@ -116,7 +114,7 @@ export function StoryScreen() {
         {foreign ? (
           <SpeakGate
             phrase={line.text}
-            lang="en-GB"
+            lang={user.language}
             onPass={() => {
               setBurst((value) => value + 1);
               chime("ok");

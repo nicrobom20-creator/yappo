@@ -10,6 +10,7 @@ const VOICE_LANG: Record<string, string> = {
   es: "es-ES",
   de: "de-DE",
   zh: "zh-CN",
+  it: "it-IT",
   ru: "ru-RU",
 };
 
@@ -47,6 +48,7 @@ export function primeLessonAudio() {
   const previous = audio.src;
   audio.src = silent;
   void audio.play().then(() => {
+    if (audio.src !== silent) return;
     audio.pause();
     if (previous) audio.src = previous;
   }).catch(() => undefined);
@@ -137,7 +139,11 @@ if (typeof window !== "undefined") {
   }, { capture: true });
 }
 
+let speechSession: AbortController | undefined;
+
 export function stopSpeech() {
+  speechSession?.abort();
+  speechSession = undefined;
   if (player) {
     player.pause();
     player.currentTime = 0;
@@ -162,45 +168,40 @@ function voiceFor(lang: string): SpeechSynthesisVoice | null {
   return same.find((voice) => voice.lang.toLowerCase().replace("_", "-") === wanted) || same[0];
 }
 
-function speakDevice(text: string, lang: string, rate: number): Promise<void> {
-  return new Promise((resolve) => {
-    if (!("speechSynthesis" in window) || !text) {
-      resolve();
-      return;
-    }
-    let settled = false;
+async function speakDevice(text: string, lang: string, rate: number, signal: AbortSignal, playing?: () => void) {
+  const synth = window.speechSynthesis;
+  if (!synth?.getVoices || !window.SpeechSynthesisUtterance || signal.aborted) return;
+  if (!synth.getVoices().length) {
+    await new Promise<void>((resolve) => {
+      const ready = () => {
+        clearTimeout(timer);
+        synth.removeEventListener?.("voiceschanged", ready);
+        signal.removeEventListener("abort", ready);
+        resolve();
+      };
+      const timer = window.setTimeout(ready, 400);
+      synth.addEventListener?.("voiceschanged", ready);
+      signal.addEventListener("abort", ready);
+    });
+  }
+  const voice = voiceFor(lang);
+  if (!voice || signal.aborted) return;
+  await new Promise<void>((resolve) => {
     const finish = () => {
-      if (settled) return;
-      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
       resolve();
     };
-    const speak = () => {
-      const voice = voiceFor(lang);
-      if (!voice) {
-        finish();
-        return;
-      }
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = voice.lang;
-      utterance.voice = voice;
-      utterance.rate = rate;
-      utterance.onend = finish;
-      utterance.onerror = finish;
-      window.speechSynthesis.cancel();
-      window.speechSynthesis.speak(utterance);
-      window.setTimeout(finish, Math.min(12000, 900 + text.length * 90));
-    };
-    if (window.speechSynthesis.getVoices().length) {
-      speak();
-      return;
-    }
-    const ready = () => {
-      window.speechSynthesis.removeEventListener("voiceschanged", ready);
-      speak();
-    };
-    window.speechSynthesis.addEventListener("voiceschanged", ready);
-    window.speechSynthesis.getVoices();
-    window.setTimeout(speak, 400);
+    const timer = window.setTimeout(finish, Math.min(12000, 900 + text.length * 90));
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = voice.lang;
+    utterance.voice = voice;
+    utterance.rate = rate;
+    utterance.onstart = () => { if (!signal.aborted) playing?.(); };
+    utterance.onend = finish;
+    utterance.onerror = finish;
+    signal.addEventListener("abort", finish);
+    synth.speak(utterance);
   });
 }
 
@@ -213,8 +214,8 @@ class SpeechError extends Error {
   }
 }
 
-async function playOnce(text: string, lang: string, rate: number, attempt: number): Promise<void> {
-  const response = await fetch(speechUrl(text, lang, attempt));
+async function playOnce(text: string, lang: string, rate: number, attempt: number, signal: AbortSignal, playing?: () => void): Promise<void> {
+  const response = await fetch(speechUrl(text, lang, attempt), { signal });
   if (!response.ok) {
     let message = "Озвучка недоступна";
     if (response.status === 429) {
@@ -225,37 +226,57 @@ async function playOnce(text: string, lang: string, rate: number, attempt: numbe
     throw new SpeechError(response.status, message);
   }
   const blob = await response.blob();
+  if (signal.aborted) return;
   const audio = sharedPlayer();
   audio.pause();
   const objectUrl = URL.createObjectURL(blob);
   audio.src = objectUrl;
   audio.playbackRate = rate;
   return new Promise((resolve, reject) => {
+    let done = false;
+    const abort = () => { audio.pause(); finish(); };
     const finish = (error?: Error) => {
+      if (done) return;
+      done = true;
+      signal.removeEventListener("abort", abort);
+      audio.onplaying = audio.onended = audio.onerror = null;
       URL.revokeObjectURL(objectUrl);
       if (error) reject(error);
       else resolve();
     };
+    signal.addEventListener("abort", abort);
+    audio.onplaying = () => playing?.();
     audio.onended = () => finish();
     audio.onerror = () => finish(new Error("audio"));
     void audio.play().catch((error: Error) => finish(error));
   });
 }
 
-async function playNeural(text: string, lang: string, rate: number): Promise<void> {
-  try {
-    await playOnce(text, lang, rate, 0);
-  } catch (error) {
-    if (error instanceof SpeechError && error.status === 429) throw error;
-    await playOnce(text, lang, rate, 1);
-  }
-}
-
-export function speakAloud(text: string, lang: string, rate = 1): Promise<void> {
+export async function speakAloud(text: string, lang: string, rate = 1, playing?: () => void): Promise<void> {
   const clean = (text || "").trim();
-  if (!clean) return Promise.resolve();
+  if (!clean) return;
+  stopSpeech();
+  const controller = new AbortController();
+  speechSession = controller;
   const playback = rate > 0 && rate < 1 ? rate : 1;
-  return playNeural(clean, lang, playback).catch(() => speakDevice(clean, lang, playback === 1 ? 0.9 : playback));
+  const timer = window.setTimeout(() => controller.abort(), 15000);
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await playOnce(clean, lang, playback, attempt, controller.signal, playing);
+        return;
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error instanceof SpeechError && error.status < 500) break;
+      }
+    }
+    await speakDevice(clean, lang, playback === 1 ? 0.9 : playback, controller.signal, playing);
+  } catch {
+    // The written line remains usable in WebViews with partial Web Speech support.
+  } finally {
+    clearTimeout(timer);
+    if (speechSession === controller) speechSession = undefined;
+  }
 }
 
 /** A whole sentence fits. The recorder also stops by itself after the learner goes quiet. */
@@ -303,216 +324,198 @@ export function clock(ms: number): string {
   return `0:${String(seconds).padStart(2, "0")}`;
 }
 
-type Recorder = { stop: () => void; blob: Promise<Blob> };
+export type Capture = { cancel: () => void; stop: () => void; result: Promise<string> };
+type Tick = (ms: number) => void;
 
-function recordClip(onTick: (ms: number) => void): Recorder {
-  let halt = false;
-  let stopRec = () => {
-    halt = true;
-  };
-  resumeSharedAudio();
-  const blob = new Promise<Blob>((resolve, reject) => {
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      reject(new Error("В этом окне нет записи с микрофона. Разреши доступ в Telegram или открой Yappo в Chrome."));
-      return;
-    }
-    openMic().then((stream) => {
-      const meter = holdMic(stream);
-      const stopTracks = () => {
-        meter.release();
-        stream.getTracks().forEach((track) => track.stop());
-      };
-      if (halt) {
-        stopTracks();
-        reject(new Error("abort"));
-        return;
-      }
-      const mime = pickMime();
-      let rec: MediaRecorder;
-      try {
-        rec = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 64000 } : { audioBitsPerSecond: 64000 });
-      } catch {
-        stopTracks();
-        reject(new Error("Это окно не умеет записывать звук. Открой Yappo в Chrome."));
-        return;
-      }
-      const chunks: Blob[] = [];
-      rec.ondataavailable = (event) => {
-        if (event.data.size) chunks.push(event.data);
-      };
-      let tick = 0;
-      let cap = 0;
-      let meterTick = 0;
-      let heardVoice = false;
-      let loudest = 0;
-      let lastVoice = 0;
-      let stopping = false;
-      const clearTimers = () => {
-        window.clearInterval(tick);
-        window.clearInterval(meterTick);
-        window.clearTimeout(cap);
-      };
-      const finish = () => {
-        clearTimers();
-        stopTracks();
-      };
-      const endRec = (delay: number) => {
-        if (stopping) return;
-        stopping = true;
-        halt = true;
-        window.clearInterval(meterTick);
-        const stopNow = () => {
-          if (rec.state !== "inactive") rec.stop();
-          else finish();
-        };
-        if (delay > 0) window.setTimeout(stopNow, delay);
-        else stopNow();
-      };
-      rec.onerror = () => {
-        finish();
-        reject(new Error("Запись оборвалась. Попробуй ещё раз."));
-      };
-      rec.onstop = () => {
-        finish();
-        const type = rec.mimeType || mime || "audio/webm";
-        const out = new Blob(chunks, { type });
-        if (out.size < 200) reject(new Error("Запись слишком тихая. Скажи чуть громче и ещё раз."));
-        else if (meter.trusted() && !heardVoice && loudest < DEAD_LEVEL) {
-          reject(new Error("Не слышу голос. Поднеси телефон ближе и скажи ещё раз."));
-        } else resolve(out);
-      };
-      const started = Date.now();
-      onTick(0);
-      tick = window.setInterval(() => onTick(Date.now() - started), 200);
-      meterTick = window.setInterval(() => {
-        if (!meter.trusted()) return;
-        const level = meter.level();
-        const now = Date.now();
-        loudest = Math.max(loudest, level);
-        if (level >= SPEECH_LEVEL) {
-          heardVoice = true;
-          lastVoice = now;
-        } else if (heardVoice && now - lastVoice > QUIET_AFTER_SPEECH_MS) {
-          endRec(0);
-        }
-      }, 100);
-      cap = window.setTimeout(() => endRec(0), RECORD_MS);
-      stopRec = () => endRec(STOP_TAIL_MS);
-      try {
-        rec.start(250);
-      } catch {
-        finish();
-        reject(new Error("Это окно не умеет записывать звук. Открой Yappo в Chrome."));
-      }
-    }).catch(() => reject(new Error("Нет доступа к микрофону. Разреши его в Telegram.")));
-  });
-  return {
-    stop: () => stopRec(),
-    blob,
-  };
+function micError(error: unknown) {
+  const name = error instanceof DOMException ? error.name : "";
+  if (name === "NotReadableError" || name === "AbortError") return "Микрофон занят. Закрой другие звонки и попробуй снова.";
+  if (name === "NotFoundError") return "Микрофон не найден. Проверь подключение.";
+  return "Нет доступа к микрофону. Проверь разрешения Telegram и браузера.";
 }
 
-const UPLOAD_TRY_MS = 40000;
-const RETRY_STATUS = new Set([502, 503, 504]);
+function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal) {
+  let stop = () => {};
+  const blob = new Promise<Blob>((resolve, reject) => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      reject(new Error("В этом окне нет записи с микрофона. Открой Yappo в браузере или ответь текстом."));
+      return;
+    }
+    let stream: MediaStream | undefined;
+    let meter = NO_METER;
+    let rec: MediaRecorder | undefined;
+    let tick = 0, tail = 0, timeout = 0;
+    let done = false, stopping = false;
+    const finish = (value: Blob | string) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timeout);
+      clearTimeout(tail);
+      clearInterval(tick);
+      signal.removeEventListener("abort", cancel);
+      if (rec) {
+        rec.ondataavailable = rec.onstop = rec.onerror = null;
+        try { if (rec.state !== "inactive") rec.stop(); } catch { /* release tracks below */ }
+      }
+      meter.release();
+      stream?.getTracks().forEach(track => track.stop());
+      if (typeof value === "string") reject(new Error(value));
+      else resolve(value);
+    };
+    const cancel = () => finish("abort");
+    signal.addEventListener("abort", cancel);
+    stop = cancel;
+    timeout = window.setTimeout(() => finish("Не удалось включить микрофон. Проверь разрешения."), 15000);
+    openMic().then(input => {
+      if (done) {
+        input.getTracks().forEach(track => track.stop());
+        return;
+      }
+      stream = input;
+      clearTimeout(timeout);
+      const lost = () => finish("Запись оборвалась. Попробуй ещё раз.");
+      input.getAudioTracks().forEach(t => t.addEventListener("ended", lost, { once: true }));
+      const mime = pickMime();
+      const chunks: Blob[] = [];
+      let lastVoice = 0, peak = 0;
+      const started = Date.now();
+      const end = (delay: number) => {
+        if (stopping || done) return;
+        stopping = true;
+        clearInterval(tick);
+        clearTimeout(timeout);
+        timeout = window.setTimeout(lost, 3000);
+        tail = window.setTimeout(() => {
+          if (done) return;
+          try { rec?.stop(); processing(); } catch { lost(); }
+        }, delay);
+      };
+      try {
+        meter = holdMic(input);
+        rec = new MediaRecorder(input, { ...(mime && { mimeType: mime }), audioBitsPerSecond: 64000 });
+        rec.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+        rec.onerror = lost;
+        rec.onstop = () => {
+          if (!stopping) return lost();
+          const out = new Blob(chunks, { type: rec?.mimeType || mime || "audio/webm" });
+          if (out.size < 200) finish("Запись слишком короткая. Скажи ещё раз.");
+          else if (meter.trusted() && peak < DEAD_LEVEL) finish("Не слышу голос. Поднеси телефон ближе и скажи ещё раз.");
+          else finish(out);
+        };
+        rec.start(250);
+      } catch {
+        finish("Не удалось начать запись. Попробуй ответить текстом.");
+        return;
+      }
+      stop = () => end(Math.max(0, Math.min(STOP_TAIL_MS, RECORD_MS - (Date.now() - started))));
+      onTick(0);
+      tick = window.setInterval(() => {
+        const now = Date.now();
+        onTick(now - started);
+        if (!meter.trusted()) return;
+        const level = meter.level();
+        peak = Math.max(peak, level);
+        if (level >= SPEECH_LEVEL) lastVoice = now;
+        else if (lastVoice && now - lastVoice > QUIET_AFTER_SPEECH_MS) end(0);
+      }, 100);
+      timeout = window.setTimeout(() => end(0), RECORD_MS);
+    }).catch(error => finish(micError(error)));
+  });
+  return { stop: () => stop(), blob };
+}
 
-async function uploadClip(blob: Blob, lang: string): Promise<string> {
-  const type = blob.type || "audio/webm";
+async function uploadClip(blob: Blob, lang: string, controller: AbortController): Promise<string> {
+  const { signal } = controller;
+  if (signal.aborted) throw new Error("abort");
   const body = new FormData();
-  body.append("audio", blob, `phrase.${fileExt(type)}`);
+  body.append("audio", blob, "phrase." + fileExt(blob.type));
   body.append("lang", languageTag(lang));
   const token = localStorage.getItem("yappo_token");
   const headers = new Headers();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (token) headers.set("Authorization", "Bearer " + token);
   const base = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
-  let message = "Не получилось распознать фразу. Проверь интернет и скажи ещё раз.";
-  // Render may be waking up and the speech service may be busy, so one more try is cheap.
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const control = new AbortController();
-    const timer = window.setTimeout(() => control.abort(), UPLOAD_TRY_MS);
-    let retry = true;
-    try {
-      const response = await fetch(`${base}/api/speech`, { method: "POST", headers, body, signal: control.signal });
-      const data = await response.json().catch(() => ({}));
-      if (response.ok) return String(data.text || "").trim();
-      const detail = data?.detail;
-      if (typeof detail === "string") message = detail;
-      retry = RETRY_STATUS.has(response.status);
-    } catch {
-      retry = true;
-    } finally {
-      window.clearTimeout(timer);
-    }
-    if (!retry) break;
-  }
-  throw new Error(message);
+  let expired = false;
+  const timer = window.setTimeout(() => { expired = true; controller.abort(); }, 35000);
+  try {
+    // The backend owns provider retries. Never replay a voice upload automatically.
+    const response = await fetch(base + "/api/speech", { method: "POST", headers, body, signal });
+    const data = await response.json().catch(() => ({}));
+    if (signal.aborted) throw new Error("abort");
+    if (response.ok && typeof data.text === "string") return data.text.trim();
+    throw new Error(typeof data.detail === "string" ? data.detail : "Не удалось распознать фразу. Повтори или ответь текстом.");
+  } catch (error) {
+    if (expired) throw new Error("Распознавание заняло слишком много времени. Попробуй ответить текстом.");
+    if (signal.aborted) throw new Error("abort");
+    if (error instanceof TypeError) throw new Error("Связь прервалась. Проверь интернет и повтори фразу.");
+    throw error;
+  } finally { clearTimeout(timer); }
 }
 
-export type Capture = { stop: () => void; result: Promise<string> };
-
-function uploadRecording(lang: string, onTick: (ms: number) => void): Capture {
-  const clip = recordClip(onTick);
-  return {
-    stop: () => clip.stop(),
-    result: clip.blob.then((blob) => uploadClip(blob, lang)),
-  };
-}
-
-/** Telegram records immediately. A normal Chrome tab may use the browser speech engine. */
-export function startCapture(lang: string, onTick: (ms: number) => void = () => undefined): Capture {
-  const tag = languageTag(lang);
-  if (!inTelegram() && (window.SpeechRecognition || window.webkitSpeechRecognition)) {
-    let halt = false;
-    let stopRec = () => {
-      halt = true;
+function browserRecognition(Ctor: new () => Rec, tag: string, tick: Tick, processing: () => void, signal: AbortSignal) {
+  let stop = () => {};
+  const result = new Promise<string>((resolve, reject) => {
+    const rec = new Ctor();
+    rec.lang = tag;
+    rec.interimResults = rec.continuous = false;
+    let text = "", interval = 0, timer = 0, stopping = false, done = false;
+    const finish = (error?: string) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      clearInterval(interval);
+      signal.removeEventListener("abort", cancel);
+      rec.onstart = rec.onend = rec.onresult = rec.onerror = null;
+      if (error) {
+        try { if (rec.abort) rec.abort(); else rec.stop(); } catch { /* already stopped */ }
+        reject(new Error(error));
+      } else resolve(text.trim());
     };
-    const result = new Promise<string>((resolve, reject) => {
-      const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!Recognition) {
-        reject(new Error("listen"));
-        return;
-      }
-      const rec = new Recognition();
-      rec.lang = tag || "en-GB";
-      rec.interimResults = false;
-      rec.continuous = false;
-      let text = "";
+    const cancel = () => finish("abort");
+    signal.addEventListener("abort", cancel);
+    stop = () => {
+      if (stopping || done) return;
+      stopping = true;
+      clearInterval(interval);
+      clearTimeout(timer);
+      processing();
+      timer = window.setTimeout(() => finish(text ? undefined : "Нет ответа от микрофона. Попробуй ещё раз."), 5000);
+      try { rec.stop(); } catch { cancel(); }
+    };
+    timer = window.setTimeout(() => finish("Проверь разрешение на микрофон в браузере."), 15000);
+    rec.onstart = () => {
+      if (stopping || done) return;
+      clearTimeout(timer);
       const started = Date.now();
-      onTick(0);
-      const tick = window.setInterval(() => onTick(Date.now() - started), 200);
-      const timer = window.setTimeout(() => {
-        try { rec.stop(); } catch { /* already stopped */ }
-      }, RECORD_MS);
-      const clear = () => {
-        window.clearInterval(tick);
-        window.clearTimeout(timer);
-      };
-      stopRec = () => {
-        halt = true;
-        clear();
-        try { rec.stop(); } catch { /* already stopped */ }
-      };
-      rec.onresult = (event) => {
-        text = event.results?.[0]?.[0]?.transcript || "";
-      };
-      rec.onerror = () => {
-        clear();
-        reject(new Error("Не получилось распознать фразу. Скажи ещё раз."));
-      };
-      rec.onend = () => {
-        clear();
-        if (halt && !text.trim()) reject(new Error("abort"));
-        else resolve(text.trim());
-      };
-      try {
-        rec.start();
-      } catch {
-        clear();
-        reject(new Error("Не получилось включить распознавание. Скажи ещё раз."));
-      }
-    });
-    return { stop: () => stopRec(), result };
-  }
-  return uploadRecording(tag, onTick);
+      tick(0);
+      interval = window.setInterval(() => tick(Date.now() - started), 200);
+      timer = window.setTimeout(stop, RECORD_MS);
+    };
+    rec.onresult = event => { text = event.results?.[0]?.[0]?.transcript || ""; };
+    rec.onerror = e => finish(e.error === "not-allowed" ? "Разреши доступ к микрофону в браузере." : "Не получилось распознать фразу. Скажи ещё раз.");
+    rec.onend = () => finish();
+    try { rec.start(); } catch { finish("Не получилось включить распознавание."); }
+  });
+  return { stop: () => stop(), result };
+}
+
+/** A hidden Mini App must never continue capturing or start a pending upload. */
+export function startCapture(lang: string, tick: Tick = () => {}, processing: () => void = () => {}): Capture {
+  stopSpeech();
+  resumeSharedAudio();
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const visibility = () => { if (document.hidden) cancel(); };
+  const Ctor = !inTelegram() && (window.SpeechRecognition || window.webkitSpeechRecognition);
+  const tag = languageTag(lang);
+  const clip = Ctor ? browserRecognition(Ctor, tag, tick, processing, controller.signal)
+    : recordClip(tick, processing, controller.signal);
+  const result = "blob" in clip ? clip.blob.then(blob => uploadClip(blob, tag, controller)) : clip.result;
+  document.addEventListener("visibilitychange", visibility);
+  window.addEventListener("pagehide", cancel);
+  return { stop: clip.stop, cancel, result: result.finally(() => {
+    document.removeEventListener("visibilitychange", visibility);
+    window.removeEventListener("pagehide", cancel);
+  }) };
 }
 
 export function capturePhrase(lang: string): Promise<string> {
@@ -528,51 +531,15 @@ type Rec = {
   start: () => void;
   stop: () => void;
   onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onstart: (() => void) | null;
+  abort?: () => void;
   onend: (() => void) | null;
 };
 
 /** Browser speech engine. Inside Telegram the mic records and uploads instead. */
 export function canListen(): boolean {
   return !inTelegram() && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
-}
-
-function deliverRecording(
-  lang: string,
-  onText: (text: string) => void,
-  onProblem: (problem: MicProblem) => void,
-): { stop: () => void } {
-  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-    onProblem("unsupported");
-    return { stop() {} };
-  }
-  let settled = false;
-  const capture = uploadRecording(languageTag(lang), () => undefined);
-  const fail = (problem: MicProblem) => {
-    if (settled) return;
-    settled = true;
-    onProblem(problem);
-  };
-  capture.result.then((text) => {
-    if (settled) return;
-    settled = true;
-    if (text.trim()) onText(text);
-    else onProblem("error");
-  }).catch((error: Error) => {
-    if (error.message === "abort") {
-      settled = true;
-      return;
-    }
-    if (/доступ|разреши/i.test(error.message)) fail("denied");
-    else if (/нет записи|не умеет|этом окне/i.test(error.message)) fail("unsupported");
-    else fail("error");
-  });
-  return {
-    stop() {
-      settled = true;
-      capture.stop();
-    },
-  };
 }
 
 declare global {
@@ -596,85 +563,18 @@ export async function beginSpeech(
   onText: (text: string) => void,
   onProblem: (problem: MicProblem) => void,
 ): Promise<{ stop: () => void }> {
-  resumeSharedAudio();
-  const Ctor = !inTelegram() ? (window.SpeechRecognition || window.webkitSpeechRecognition) : undefined;
-  if (!Ctor) return deliverRecording(lang, onText, onProblem);
-  if (!navigator.mediaDevices?.getUserMedia) {
-    onProblem("unsupported");
-    return { stop() {} };
-  }
-  let stream: MediaStream;
-  try {
-    stream = await openMic();
-  } catch {
-    onProblem("denied");
-    return { stop() {} };
-  }
-  const rec = new Ctor();
-  rec.lang = lang || "en-GB";
-  rec.interimResults = false;
-  rec.continuous = false;
-  let heard = false;
-  let closed = false;
-  const finish = () => {
-    if (closed) return;
-    closed = true;
-    stream.getTracks().forEach((track) => track.stop());
-  };
-  rec.onresult = (event) => {
-    const text = event.results?.[0]?.[0]?.transcript || "";
-    if (text) {
-      heard = true;
-      onText(text);
-    }
-  };
-  const report = (problem: MicProblem) => {
-    if (heard || closed) return;
-    finish();
-    onProblem(problem);
-  };
-  rec.onerror = () => report("error");
-  rec.onend = () => {
-    if (!heard) report("error");
-    else finish();
-  };
-  try {
-    rec.start();
-  } catch {
-    finish();
-    onProblem("error");
-    return { stop() {} };
-  }
-  return {
-    stop() {
-      try { rec.stop(); } catch { /* already stopped */ }
-      finish();
-    },
-  };
+  const capture = startCapture(lang);
+  capture.result.then(text => text ? onText(text) : onProblem("error"), (error: Error) => {
+    if (error.message !== "abort") onProblem(/разреш|доступ/i.test(error.message) ? "denied" :
+      /нет записи/i.test(error.message) ? "unsupported" : "error");
+  });
+  return { stop: capture.cancel };
 }
 
 export function listenOnce(lang: string, onText: (text: string) => void, onEnd: () => void) {
-  resumeSharedAudio();
-  const Ctor = !inTelegram() ? (window.SpeechRecognition || window.webkitSpeechRecognition) : undefined;
-  if (!Ctor) {
-    const capture = startCapture(lang);
-    capture.result.then((text) => {
-      if (text.trim()) onText(text);
-    }).catch(() => undefined).finally(onEnd);
-    return { stop: () => capture.stop() };
-  }
-  const rec = new Ctor();
-  rec.lang = lang || "en-GB";
-  rec.interimResults = false;
-  rec.continuous = false;
-  rec.onresult = (event) => {
-    const text = event.results?.[0]?.[0]?.transcript || "";
-    if (text) onText(text);
-  };
-  rec.onerror = () => onEnd();
-  rec.onend = () => onEnd();
-  rec.start();
-  return { stop: () => rec.stop() };
+  const capture = startCapture(lang);
+  capture.result.then(text => { if (text) onText(text); }, () => undefined).finally(onEnd);
+  return { stop: capture.stop };
 }
 
 export function chime(kind: "ok" | "bad" | "win" | "level") {

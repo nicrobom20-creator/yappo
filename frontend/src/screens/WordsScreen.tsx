@@ -33,7 +33,10 @@ export function WordsScreen() {
   async function grade(ok: boolean) {
     if (!card) return;
     await api(`/api/words/${card.id}/grade`, { method: "POST", body: JSON.stringify({ ok }) });
-    setCards((items) => (items ? items.slice(1) : items));
+    setCards((items) => {
+      if (!items || items[0]?.id !== card.id) return items;
+      return ok ? items.slice(1) : [...items.slice(1), card];
+    });
     setOpen(false);
   }
 
@@ -43,7 +46,12 @@ export function WordsScreen() {
         <button type="button" className="text-sm text-cream/70" onClick={() => navigate("/profile")}>← профиль</button>
         <h1 className="mt-2 font-display text-4xl">Мои слова</h1>
         <p className="text-sm text-cream/70">Сюда падают промахи. Верный ответ отодвигает слово дальше.</p>
-        {!card && cards && <p className="mt-6 text-sm text-gold2">На сегодня всё повторено.</p>}
+        {!card && cards && (
+          <div className="glass mt-4 p-4">
+            <p>Сейчас нет слов для повторения. Новые слова появятся после занятий.</p>
+            <button type="button" className="nw-go mt-4" onClick={() => navigate("/")}>К урокам</button>
+          </div>
+        )}
         {card && (
           <div className="glass mt-4 p-4">
             <div className="text-[11px] text-cream/50">коробочка {card.box}</div>

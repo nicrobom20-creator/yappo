@@ -176,7 +176,7 @@ async def cmd_find(message: Message, command: CommandObject, session) -> None:
 
 
 @router.message(Command("premium"))
-async def cmd_premium(message: Message, command: CommandObject, session) -> None:
+async def cmd_premium(message: Message, command: CommandObject, session, access: Access) -> None:
     parts = (command.args or "").split()
     if len(parts) != 2 or not parts[1].isdigit():
         await message.answer("Формат: /premium <id> <дни>")
@@ -186,7 +186,7 @@ async def cmd_premium(message: Message, command: CommandObject, session) -> None
         await message.answer("Нужен один пользователь: id, почта или YP-номер.")
         return
     try:
-        grant_premium(session, found[0], int(parts[1]))
+        grant_premium(session, found[0], int(parts[1]), access)
         session.commit()
     except ServiceError as error:
         await message.answer(str(error.detail))

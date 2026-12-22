@@ -10,13 +10,16 @@ import hmac
 import logging
 import re
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import httpx
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
+from app.locking import locked_row
+from app.models import AuditEntry
 
 from app.clock import naive_utc
 from app.config import Settings, get_settings
@@ -242,8 +245,9 @@ def cancel_accrual(session: Session, order_id: str, now: datetime | None = None)
         return "missing"
     if row.status == "cancelled":
         return "duplicate"
+    partner = locked_row(session, Partner, Partner.id == row.partner_id)
     row.status = "cancelled"
-    partner = session.get(Partner, row.partner_id)
+    session.add(AuditEntry(actor=0, action="commission.cancel", target=row.id, detail=row.share))
     if partner is not None:
         _watch_refunds(session, partner)
     return "cancelled"
@@ -337,24 +341,21 @@ def apply_for_program(session: Session, user: User, channel: str, audience: int 
     return row
 
 
-def approve_partner(session: Session, partner_id: int, now: datetime | None = None) -> Partner:
-    partner = session.get(Partner, partner_id)
+def review_partner(session: Session, partner_id: int, *, approve: bool, actor: int,
+                   now: datetime | None = None) -> Partner:
+    partner = locked_row(session, Partner, Partner.id == partner_id)
     if partner is None:
         _fail(404, "Заявка не найдена")
-    partner.status = "active"
+    decision = "active" if approve else "rejected"
+    if partner.status == decision:
+        return partner
+    if partner.status != "pending":
+        _fail(409, "Заявка уже рассмотрена. Обнови список.")
+    partner.status = decision
     partner.reviewed_at = naive_utc(now)
-    if not session.scalar(select(PartnerLink.id).where(PartnerLink.partner_id == partner.id)):
+    if approve and not session.scalar(select(PartnerLink.id).where(PartnerLink.partner_id == partner.id)):
         session.add(PartnerLink(partner_id=partner.id, code=_fresh_code(session), title="Основная"))
-    session.commit()
-    return partner
-
-
-def reject_partner(session: Session, partner_id: int, now: datetime | None = None) -> Partner:
-    partner = session.get(Partner, partner_id)
-    if partner is None:
-        _fail(404, "Заявка не найдена")
-    partner.status = "rejected"
-    partner.reviewed_at = naive_utc(now)
+    session.add(AuditEntry(actor=actor, action="partner." + decision, target=partner.id))
     session.commit()
     return partner
 
@@ -406,7 +407,9 @@ def save_requisites(session: Session, user: User, method: str, requisites: str) 
 
 
 def request_payout(session: Session, user: User, amount: str = "", now: datetime | None = None) -> PartnerPayout:
-    partner = _active(session, user)
+    partner = locked_row(session, Partner, Partner.user_id == user.id)
+    if partner is None or partner.status != "active":
+        _fail(403, "Кабинет откроется после одобрения заявки")
     if partner.payouts_frozen:
         _fail(403, "Выплаты на паузе: мы проверяем переходы. Напишите в поддержку.")
     if not partner.payout_requisites or partner.payout_method not in {"rub", "ton"}:
@@ -416,7 +419,10 @@ def request_payout(session: Session, user: User, amount: str = "", now: datetime
     available = money(box["available"])
     settings = get_settings()
     minimum = money(settings.partner_min_payout_rub)
-    wanted = available if not (amount or "").strip() else money(amount)
+    try:
+        wanted = available if not (amount or "").strip() else money(amount)
+    except ValueError:
+        _fail(400, "Проверь сумму выплаты")
     if wanted < minimum:
         _fail(400, f"Минимальная выплата — {_q(minimum)} ₽")
     if wanted > available:
@@ -430,6 +436,8 @@ def request_payout(session: Session, user: User, amount: str = "", now: datetime
         created_at=moment,
     )
     session.add(row)
+    session.flush()
+    session.add(AuditEntry(actor=user.telegram_id, action="payout.request", target=row.id, detail=row.amount))
     session.commit()
     notify_owner(
         f"Запрос выплаты: {partner.channel}, {_q(wanted)} ₽, { 'TON' if partner.payout_method == 'ton' else 'карта или СБП' }."
@@ -437,14 +445,22 @@ def request_payout(session: Session, user: User, amount: str = "", now: datetime
     return row
 
 
-def set_payout_status(session: Session, payout_id: int, status: str, now: datetime | None = None) -> PartnerPayout:
+def set_payout_status(session: Session, payout_id: int, status: str, now: datetime | None = None, *, actor: int) -> PartnerPayout:
     if status not in {"approved", "rejected", "paid"}:
         _fail(400, "Неизвестный статус")
-    row = session.get(PartnerPayout, payout_id)
+    row = locked_row(session, PartnerPayout, PartnerPayout.id == payout_id)
     if row is None:
         _fail(404, "Заявка не найдена")
     if row.status in {"paid", "rejected"}:
         _fail(400, "Эта заявка уже закрыта")
+    if row.status == status:
+        return row
+    if status != "rejected":
+        partner = locked_row(session, Partner, Partner.id == row.partner_id)
+        if not partner or partner.payouts_frozen or money(balances(session, row.partner_id, naive_utc(now))["debt"]) > 0:
+            _fail(409, "Проверь баланс и статус партнёра перед выплатой")
+    session.add(AuditEntry(actor=actor, action="payout." + status, target=row.id,
+                           detail=f"{row.status} {row.amount}"))
     row.status = status
     if status == "paid":
         row.paid_at = naive_utc(now)
@@ -461,7 +477,7 @@ def issue_login(session: Session, user: User, now: datetime | None = None) -> st
 
 
 def consume_login(session: Session, token: str, now: datetime | None = None) -> User:
-    row = session.scalar(select(PartnerLogin).where(PartnerLogin.token == (token or "").strip()))
+    row = locked_row(session, PartnerLogin, PartnerLogin.token == (token or "").strip())
     moment = naive_utc(now)
     if row is None or row.used_at is not None or row.expires_at < moment:
         _fail(401, "Ссылка для входа уже не действует. Запроси новую командой /partner")
@@ -494,7 +510,7 @@ def verify_login_widget(payload: dict, bot_token: str, *, now: float | None = No
         auth_date = int(payload.get("auth_date") or 0)
     except (TypeError, ValueError):
         return False
-    current = int(now if now is not None else datetime.utcnow().timestamp())
+    current = int(now if now is not None else datetime.now(timezone.utc).timestamp())
     return abs(current - auth_date) <= 86400
 
 

@@ -65,14 +65,13 @@ export function Onboarding() {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Moscow";
 
   function toggleLanguage(code: string, available: boolean) {
-    if (!available && !languages.includes(code) && languages.length >= 3) return;
+    if (!available) return;
     setLanguages((current) => {
-      if (current.includes(code)) {
-        if (code === "en") return current;
+      if (current[0] === code) {
+        if (current.length === 1) return current;
         return current.filter((item) => item !== code);
       }
-      if (current.length >= 3) return current;
-      return [...current, code];
+      return [code, ...current.filter(item => item !== code)].slice(0, 3);
     });
   }
 
@@ -194,7 +193,6 @@ export function Onboarding() {
     setBusy(true);
     try {
       haptic("light");
-    sessionStorage.setItem("yappo_first_lesson", "1");
       if (!localStorage.getItem("yappo_token")) {
         if (readInitData()) {
           const auth = await api<{ token: string; user: User }>("/api/auth/telegram", {
@@ -232,7 +230,7 @@ export function Onboarding() {
       const saved = await api<User>("/api/onboarding", {
         method: "POST",
         body: JSON.stringify({
-          language: "en",
+          language: languages[0],
           mascot,
           daily_goal: minutes,
           reminder_time: "19:00",
@@ -240,13 +238,14 @@ export function Onboarding() {
           english_level: level,
           study_goal: goal,
           languages,
-          placement_level: planLevel,
+          placement_level: Object.keys(answers).length ? planLevel : level,
           age_band: age || "adult",
           consent_terms: termsOk,
           consent_voice: voiceOk,
           reminders: remindersOk,
         }),
       });
+      sessionStorage.setItem("yappo_first_lesson", "1");
       setUser(saved);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Не удалось сохранить");
@@ -257,9 +256,9 @@ export function Onboarding() {
 
   const prompt = {
     age: "Сколько вам лет?",
-    langs: "Какие языки хочешь учить? Можно до трёх. Сейчас открыт английский.",
-    level: "Как сам оценишь английский? Можно не угадывать — есть короткий тест.",
-    goal: "Зачем тебе английский?",
+    langs: "Выбери до трёх языков. Начнём с последнего выбранного.",
+    level: "Как оценишь свой уровень?",
+    goal: "Зачем тебе этот язык?",
     time: "Сколько минут в день отдадим языку?",
     ask: "Короткий тест покажет, с чего начать. Можно пропустить.",
     quiz: questions[quizAt]?.prompt || "",
@@ -272,26 +271,28 @@ export function Onboarding() {
       : "Три дня Premium открываются через Telegram. По почте его можно подключить в профиле.",
   }[phase];
   const plan = LEVEL_COPY[planLevel] || LEVEL_COPY.start;
-  const ageReady = Boolean(age) && termsOk && voiceOk && (age !== "under14" || parentOk);
+  const ageReady = Boolean(age) && termsOk && (age !== "under14" || parentOk);
 
   if (phase === "age") {
     return (
       <div className="age-screen">
-        <img src="/mascots/parrot-point.webp" alt="" style={{ width: 140, display: "block", marginLeft: "auto" }} />
-        <p className="nw-bubble" style={{ position: "relative", top: -80, width: 180 }}>Привет! Я Яппо. Давай познакомимся?</p>
+        <div className="flex items-center gap-2">
+          <p className="nw-bubble">Привет! Я Яппо. Давай познакомимся?</p>
+          <div className="aspect-square w-1/3"><Companion mascot="parrot" pose="wave" /></div>
+        </div>
         <h1>Сколько вам лет?</h1>
         <p className="fine">Подберу уроки и включу нужные настройки безопасности</p>
         <div className="profile-grid" style={{ marginTop: 16 }}>
           {([["under14", "до 14"], ["teen", "14–17"], ["adult", "18+"]] as const).map(([id, label]) => (
-            <button key={id} type="button" className={`age-choice ${age === id ? "is-on" : ""}`} onClick={() => setAge(id)}>{label}</button>
+            <button key={id} type="button" aria-pressed={age === id} className={`age-choice ${age === id ? "is-on" : ""}`} onClick={() => setAge(id)}>{label}</button>
           ))}
         </div>
         <div className="glass-card" style={{ marginTop: 16 }}>
-          <div className="checks"><button type="button" className={termsOk ? "is-on" : ""} onClick={() => setTermsOk((v) => !v)} aria-pressed={termsOk}>{termsOk ? "✓" : ""}</button><span>Принимаю <a href="/terms">Условия использования</a> и <a href="/privacy">Политику конфиденциальности</a></span></div>
-          <div className="checks" style={{ marginTop: 12 }}><button type="button" className={voiceOk ? "is-on" : ""} onClick={() => setVoiceOk((v) => !v)} aria-pressed={voiceOk}>{voiceOk ? "✓" : ""}</button><span>Согласен, что мой голос обрабатывается для проверки произношения. Запись не хранится</span></div>
-          <div className="checks" style={{ marginTop: 12 }}><button type="button" className={remindersOk ? "is-on" : ""} onClick={() => setRemindersOk((v) => !v)} aria-pressed={remindersOk}>{remindersOk ? "✓" : ""}</button><span>Хочу получать напоминания об уроках от Яппо в Telegram</span></div>
+          <div className="checks"><button type="button" className={termsOk ? "is-on" : ""} onClick={() => setTermsOk((v) => !v)} aria-labelledby="termsOk-text" aria-pressed={termsOk}>{termsOk ? "✓" : ""}</button><span id="termsOk-text">Принимаю <a href="/terms">Условия использования</a> и <a href="/privacy">Политику конфиденциальности</a></span></div>
+          <div className="checks" style={{ marginTop: 12 }}><button type="button" className={voiceOk ? "is-on" : ""} onClick={() => setVoiceOk((v) => !v)} aria-labelledby="voiceOk-text" aria-pressed={voiceOk}>{voiceOk ? "✓" : ""}</button><span id="voiceOk-text">Разрешаю обработку голоса для распознавания речи. Можно учиться без микрофона.</span></div>
+          <div className="checks" style={{ marginTop: 12 }}><button type="button" className={remindersOk ? "is-on" : ""} onClick={() => setRemindersOk((v) => !v)} aria-labelledby="remindersOk-text" aria-pressed={remindersOk}>{remindersOk ? "✓" : ""}</button><span id="remindersOk-text">Хочу получать напоминания об уроках от Яппо в Telegram</span></div>
           {age === "under14" && (
-            <div className="checks" style={{ marginTop: 12 }}><button type="button" className={parentOk ? "is-on" : ""} onClick={() => setParentOk((v) => !v)} aria-pressed={parentOk}>{parentOk ? "✓" : ""}</button><span>Рядом взрослый, он согласен. Включим детский режим.</span></div>
+            <div className="checks" style={{ marginTop: 12 }}><button type="button" className={parentOk ? "is-on" : ""} onClick={() => setParentOk((v) => !v)} aria-labelledby="parentOk-text" aria-pressed={parentOk}>{parentOk ? "✓" : ""}</button><span id="parentOk-text">Рядом взрослый, он согласен. Включим детский режим.</span></div>
           )}
         </div>
         <button type="button" className="nw-go" disabled={!ageReady} onClick={() => setPhase("langs")}>Поехали</button>
@@ -302,7 +303,7 @@ export function Onboarding() {
 
   return (
     <div className="relative min-h-dvh overflow-hidden">
-      <CityScene language="en" />
+      <CityScene language={languages[0]} />
       <div className="relative z-10 flex min-h-dvh flex-col px-4 pb-8 pt-[max(16px,env(safe-area-inset-top))]">
         <div className="flex items-end gap-3">
           <div className="h-28 w-24 shrink-0">
@@ -316,12 +317,13 @@ export function Onboarding() {
           {phase === "langs" && (
             <div className="grid gap-2">
               {(config?.languages || [{ code: "en", name: "Английский", native: "English", city: "Лондон", country: "", tts: "en-GB", available: true }]).map((item) => {
-                const available = item.available !== false && item.code === "en" ? true : Boolean(item.available);
+                const available = item.available !== false;
                 const on = languages.includes(item.code);
                 return (
                   <button
                     key={item.code}
                     type="button"
+                    aria-pressed={on}
                     onClick={() => toggleLanguage(item.code, available)}
                     className={`choice-btn flex items-center justify-between px-3 py-3 text-left ${on ? "choice-on" : ""}`}
                   >
@@ -329,7 +331,7 @@ export function Onboarding() {
                       <span className="block font-medium">{item.name}</span>
                       <span className="text-xs text-cream/60">{item.city}</span>
                     </span>
-                    <span className="text-xs text-gold2">{available ? (on ? "выбран" : "") : "скоро"}</span>
+                    <span className="text-xs text-gold2">{available ? (languages[0] === item.code ? "основной" : on ? "выбран" : "") : "скоро"}</span>
                   </button>
                 );
               })}

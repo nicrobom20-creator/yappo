@@ -5,6 +5,7 @@ const CITY: Record<string, string> = {
   es: "madrid",
   de: "berlin",
   zh: "beijing",
+  it: "rome",
   world: "paris",
 };
 
@@ -118,8 +119,13 @@ ${blocks}${LANDMARK[city] || ""}
 const cache = new Map<string, string>();
 
 /** Flat city backdrop (style 1): plain sky, outlined skyline, one landmark. No photos, no gradients. */
-export function CityScene({ language = "fr" }: { language?: string; eager?: boolean }) {
+export function CityScene({ language = "fr", lesson }: { language?: string; eager?: boolean; lesson?: boolean }) {
   const city = cityOf(language);
+  if (lesson) return (
+    <div className="city-backdrop lesson-city" aria-hidden>
+      <img src={`/art/${city}-720.webp`} alt="" />
+    </div>
+  );
   let svg = cache.get(city);
   if (!svg) {
     svg = skyline(city);

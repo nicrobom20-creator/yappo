@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, followCheckout, haptic } from "../api";
+import { cityName } from "../lib/world";
 import { useApp } from "../state";
 import type { PetHome, User } from "../types";
 
@@ -20,14 +21,33 @@ export function PetScreen() {
   const [pet, setPet] = useState<PetHome | null>(user?.home?.pet || null);
   const [note, setNote] = useState("");
 
+  const [attempt, setAttempt] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [feeding, setFeeding] = useState(false);
+
   useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setNote("");
     api<{ pet: PetHome; user: User }>("/api/pet").then((data) => {
+      if (!active) return;
       setPet(data.pet);
       setUser(data.user);
-    }).catch(() => undefined);
-  }, [setUser]);
+    }).catch(() => {
+      if (active) {
+        setPet(null);
+        setNote("Не удалось открыть дом. Проверь подключение.");
+      }
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [setUser, attempt]);
 
   async function feed() {
+    if (feeding || loading) return;
+    setFeeding(true);
+    setNote("");
     try {
       const data = await api<{ pet: PetHome; user: User }>("/api/pet/feed", { method: "POST" });
       setPet(data.pet);
@@ -35,10 +55,18 @@ export function PetScreen() {
       haptic("success");
     } catch (error) {
       setNote(error instanceof Error ? error.message : "Не получилось покормить");
+    } finally {
+      setFeeding(false);
     }
   }
 
-  if (!pet) return <div className="pet-screen">Открываем дом…</div>;
+  if (!pet) return (
+    <div className="pet-screen">
+      <Back title="Дом Яппо" />
+      <p role="status">{loading ? "Открываем дом…" : note || "Дом пока недоступен."}</p>
+      {!loading && <button type="button" className="nw-go" onClick={() => setAttempt(value => value + 1)}>Ещё раз</button>}
+    </div>
+  );
   const stages = [
     ["egg", "Яйцо"],
     ["chick", "Птенец"],
@@ -69,7 +97,7 @@ export function PetScreen() {
         ))}
       </div>
       <div className="row-2" style={{ marginTop: 16 }}>
-        <button type="button" className="nw-go" onClick={() => void feed()}>🍪 Покормить · ×{pet.crackers}</button>
+        <button type="button" className="nw-go" disabled={feeding || loading} onClick={() => void feed()}>🍪 Покормить · ×{pet.crackers}</button>
         <button type="button" className="nw-ghost" onClick={() => navigate("/shop")}>Наряды</button>
       </div>
       {note && <p className="fine">{note}</p>}
@@ -209,8 +237,8 @@ export function MistakesScreen() {
 export function PostcardScreen() {
   const { city = "london" } = useParams();
   const { user } = useApp();
-  const art = `/art/${city}-720.webp`;
-  const name = city === "paris" ? "PARIS" : city === "rome" ? "ROME" : city === "berlin" ? "BERLIN" : "LONDON";
+  const name = cityName(city);
+  const art = `/art/${name === "Город" ? "world" : city}-720.webp`;
   const link = `https://t.me/YappoLang_Bot?startapp=ref_${user?.referral_code || ""}`;
 
   async function save() {
@@ -228,14 +256,14 @@ export function PostcardScreen() {
       ctx.fillStyle = "#1a1440";
       ctx.fillRect(0, 0, 720, 1180);
     }
-    ctx.fillStyle = "rgba(8,10,34,.45)";
+    ctx.fillStyle = "rgba(8,10,34,.76)";
     ctx.fillRect(0, 0, 720, 220);
     ctx.fillRect(0, 900, 720, 280);
     ctx.fillStyle = "#fff";
     ctx.font = "800 64px Unbounded, sans-serif";
-    ctx.fillText(name, 36, 120);
+    ctx.fillText(name, 36, 120, 648);
     ctx.font = "700 28px Onest, sans-serif";
-    ctx.fillText(`${user?.name || "Я"} · серия ${user?.streak || 0}`, 36, 1080);
+    ctx.fillText(`${user?.name || "Я"} · серия ${user?.streak || 0}`, 36, 1080, 648);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!blob) return;
     const url = URL.createObjectURL(blob);
@@ -250,14 +278,14 @@ export function PostcardScreen() {
     const webApp = window.Telegram?.WebApp;
     const media = new URL(art, window.location.origin).href;
     if (webApp?.shareToStory && window.location.protocol === "https:") {
-      webApp.shareToStory(media, { text: `Greetings from ${name}. Я учу английский в Yappo.` });
+      webApp.shareToStory(media, { text: `${name} · Я учу языки в Yappo.` });
       return;
     }
     void save();
   }
 
   function send() {
-    const url = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent("Открытка из Yappo. Пойдём учить английский?")}`;
+    const url = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent("Открытка из Yappo. Пойдём учить языки?")}`;
     const webApp = window.Telegram?.WebApp;
     if (webApp?.openTelegramLink) webApp.openTelegramLink(url);
     else window.open(url, "_blank", "noopener");
@@ -265,12 +293,12 @@ export function PostcardScreen() {
 
   return (
     <div className="post-screen">
-      <Back title={`Открытка из ${name === "LONDON" ? "Лондона" : "города"}`} />
+      <Back title="Открытка" />
       <div className="post-card">
         <img src={art} alt="" />
-        <div className="top"><b style={{ fontFamily: "Unbounded, sans-serif", fontSize: 28 }}>{name}</b><div>GREETINGS FROM</div></div>
+        <div className="top"><b style={{ fontFamily: "Unbounded, sans-serif", fontSize: 28 }}>{name}</b><div>Привет из Yappo</div></div>
         <div className="bot">
-          <b>Я дошёл до конца города — на английском</b>
+          <b>Ещё один город пройден!</b>
           <div>{user?.name} · серия {user?.streak} · Yappo</div>
         </div>
       </div>

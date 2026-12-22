@@ -3,9 +3,12 @@
 import asyncio
 import json
 import logging
+import os
+import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -29,6 +32,7 @@ from app.admin_service import (
     stats as admin_stats,
     user_card,
 )
+from app import checkpoints
 from app.config import get_settings
 from app.db import SessionLocal, get_session, init_db
 from app.models import Payment, User
@@ -53,8 +57,6 @@ from app.games import finish_dialogue, finish_memory, scene_script
 from app.review_games import finish_round, leaderboard as review_leaderboard, list_games, start_round
 from app.services import (
     ServiceError,
-    complete_lesson,
-    complete_story,
     demo_telegram_id,
     get_or_create_user,
     leaderboard,
@@ -77,7 +79,7 @@ from app.services import (
     spend_hint,
     _apply_profile,
 )
-from app.speech import transcribe
+from app.speech import audio_mime, transcribe
 
 logger = logging.getLogger("yappo")
 
@@ -102,6 +104,7 @@ class ProfileIn(BaseModel):
     languages: list[str] | None = None
     placement_level: str | None = None
     kids_mode: bool | None = None
+    private_profile: bool | None = None
     look_name: str | None = None
     look_tint: str | None = None
     age_band: str | None = None
@@ -157,8 +160,8 @@ class DuelJoin(BaseModel):
 
 
 class CompleteIn(BaseModel):
-    mistakes: int = 0
-    combo: int = 0
+    token: str = Field(min_length=32, max_length=32)
+    answers: list[int] = Field(min_length=1, max_length=4)
 
 
 class HintIn(BaseModel):
@@ -167,17 +170,15 @@ class HintIn(BaseModel):
     stage: int = 1
 
 
-class ChatIn(BaseModel):
-    scene: str
-    text: str = ""
-    history: list[dict] = Field(default_factory=list)
-    hint_only: bool = False
-
-
 class CallIn(BaseModel):
-    scene: str
-    text: str = ""
-    history: list[dict] = Field(default_factory=list)
+    scene: str = Field(max_length=64)
+    text: str = Field(default="", max_length=400)
+    history: list[dict] = Field(default_factory=list, max_length=8)
+
+
+class ChatIn(CallIn):
+    focus: Literal["dialogue", "grammar", "words", "writing"] = "dialogue"
+    hint_only: bool = False
 
 
 class CheckoutIn(BaseModel):
@@ -235,36 +236,43 @@ def staff_user(
     return access
 
 
-async def _configure_bot() -> None:
-    """Menu button opens the Mini App. Webhook mode registers /webhooks/telegram."""
+async def _configure_bot(app: FastAPI) -> None:
+    """Set up delivery separately from optional menu and description updates."""
     settings = get_settings()
-    if not settings.bot_token:
-        return
+    from app.bot import BOT_DESCRIPTION, PUBLIC_COMMANDS, get_bot, menu_button
+
     try:
-        from app.bot import get_bot
-
         bot = get_bot()
-        from app.bot import menu_button
-
-        url = settings.webapp_url.strip().rstrip("/")
-        button = menu_button(url)
+    except Exception as exc:
+        logger.error("bot setup failed (%s)", type(exc).__name__)
+        return
+    public = settings.public_base_url.strip().rstrip("/")
+    if settings.bot_mode == "webhook" and public.startswith("https://"):
+        url = f"{public}/webhooks/telegram"
+        token = telegram_webhook_token(settings.app_secret, "bot")
+        if not token:
+            logger.error("telegram webhook left unset: APP_SECRET is missing")
+            return
+        for delay in (0, 3, 10, 30):
+            try:
+                await asyncio.sleep(delay)
+                await bot.set_webhook(url, secret_token=token)
+                info = await bot.get_webhook_info()
+                if info.url == url:
+                    app.state.webhook_verified = True
+                    logger.info("telegram webhook verified")
+                    break
+            except Exception as exc:
+                logger.warning("webhook setup failed (%s)", type(exc).__name__)
+    try:
+        button = menu_button(settings.webapp_url.strip().rstrip("/"))
         if button is not None:
             await bot.set_chat_menu_button(menu_button=button)
-        from app.bot import BOT_DESCRIPTION, PUBLIC_COMMANDS
-
         await bot.set_my_commands(PUBLIC_COMMANDS)
         await bot.set_my_description(description=BOT_DESCRIPTION)
         await bot.set_my_short_description(short_description="Язык в Telegram. Поддержка: @vraelstudio")
-        public = settings.public_base_url.strip().rstrip("/")
-        if settings.bot_mode == "webhook" and public.startswith("https://"):
-            token = telegram_webhook_token(settings.app_secret, "bot")
-            if not token:
-                logger.error("telegram webhook left unset: APP_SECRET is missing")
-            else:
-                await bot.set_webhook(f"{public}/webhooks/telegram", secret_token=token)
-                logger.info("telegram webhook set")
-    except Exception:
-        logger.exception("bot setup")
+    except Exception as exc:
+        logger.warning("bot menu setup failed (%s)", type(exc).__name__)
 
 
 _admin_poll: asyncio.Task | None = None
@@ -344,7 +352,7 @@ async def _payment_loop(stop: asyncio.Event) -> None:
         if database.SessionLocal is not None:
             session = database.SessionLocal()
             try:
-                due = pending_to_reconcile(session, datetime.utcnow())
+                due = pending_to_reconcile(session, datetime.now(timezone.utc).replace(tzinfo=None))
                 logger.info("payment reconcile tick pending=%s", len(due))
                 for payment in due:
                     try:
@@ -374,7 +382,7 @@ async def _premium_reminder_loop(stop: asyncio.Event) -> None:
         if database.SessionLocal is not None:
             session = database.SessionLocal()
             try:
-                now = datetime.utcnow()
+                now = datetime.now(timezone.utc).replace(tzinfo=None)
                 planned = due_reminders(session, now)
                 logger.info("premium reminder tick due=%s", len(planned))
                 for user, kind, text in planned:
@@ -398,24 +406,30 @@ async def _premium_reminder_loop(stop: asyncio.Event) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global _admin_poll
+    settings = get_settings()
+    if not settings.demo_mode and settings.app_secret.strip() in {"", "dev-only-change-me", "change-me"}:
+        raise RuntimeError("Set APP_SECRET before disabling demo mode")
     init_db()
     stop = asyncio.Event()
-    task = None
-    settings = get_settings()
+    tasks = []
     testing = __import__("os").environ.get("YAPPO_TESTING")
+    app.state.webhook_verified = False
     if settings.bot_token and not testing:
-        task = asyncio.create_task(_reminder_loop(stop))
-        asyncio.create_task(_configure_bot())
+        tasks.extend([asyncio.create_task(_reminder_loop(stop)), asyncio.create_task(_configure_bot(app))])
     if not testing:
-        asyncio.create_task(_configure_admin_bot())
-        asyncio.create_task(_payment_loop(stop))
-        asyncio.create_task(_premium_reminder_loop(stop))
-    yield
-    stop.set()
-    if task:
-        task.cancel()
-    if _admin_poll:
-        _admin_poll.cancel()
+        tasks.extend([asyncio.create_task(_configure_admin_bot()), asyncio.create_task(_payment_loop(stop)),
+                      asyncio.create_task(_premium_reminder_loop(stop))])
+    try:
+        yield
+    finally:
+        stop.set()
+        if _admin_poll:
+            tasks.append(_admin_poll)
+            _admin_poll = None
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def _allowed_origins(settings) -> list[str]:
@@ -450,9 +464,40 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.middleware("http")
+    async def request_metrics(request: Request, call_next):
+        from time import perf_counter
+        started = perf_counter()
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            if request.url.path.startswith("/api/") and "cache-control" not in response.headers:
+                response.headers["Cache-Control"] = "no-store"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            return response
+        finally:
+            elapsed = round((perf_counter() - started) * 1000)
+            if status >= 500 or elapsed >= 1000:
+                logger.warning(json.dumps({"event": "request", "status": status, "ms": elapsed,
+                                           "route": getattr(request.scope.get("route"), "path", "unknown")}))
+
     @app.get("/health")
     def health():
         return {"ok": True, "service": "yappo"}
+
+    @app.get("/ready")
+    def readiness(session: Session = Depends(get_session)):
+        from sqlalchemy.exc import SQLAlchemyError
+        try:
+            session.execute(select(User.id, User.private_profile, User.acquisition_source).limit(1))
+        except SQLAlchemyError:
+            raise HTTPException(503, "Хранилище временно недоступно") from None
+        if settings.static_dir and not (Path(settings.static_dir) / "index.html").is_file():
+            raise HTTPException(503, "Клиент ещё не собран")
+        revision = os.getenv("RENDER_GIT_COMMIT", "")
+        return {"ok": True, "release": revision[:12] if re.fullmatch(r"[a-f0-9]{40}", revision) else "",
+                "webhook_verified": getattr(app.state, "webhook_verified", False)}
 
     @app.get("/api/tts")
     async def tts_audio(request: Request, text: str = "", lang: str = "en"):
@@ -478,7 +523,7 @@ def create_app() -> FastAPI:
         try:
             path = await ensure_audio(clean, lang)
         except Exception as error:
-            logger.info("tts unavailable: %s", error)
+            logger.info("tts unavailable: %s", type(error).__name__)
             raise HTTPException(status_code=503, detail="Озвучка недоступна") from error
         return FileResponse(
             path,
@@ -645,13 +690,13 @@ def create_app() -> FastAPI:
 
     @app.get("/api/duels/questions")
     def duel_rounds(user: User = Depends(current_user)):
-        return {"questions": duel_questions()}
+        return {"questions": duel_questions(user.language)}
 
     @app.post("/api/duels")
     def duel_open(user: User = Depends(current_user), session: Session = Depends(get_session)):
         row = create_duel(session, user)
         session.commit()
-        return {"code": row.code, "questions": duel_questions()}
+        return {"code": row.code, "questions": duel_questions(user.language)}
 
     @app.post("/api/duels/join")
     def duel_join(body: DuelJoin, user: User = Depends(current_user), session: Session = Depends(get_session)):
@@ -660,7 +705,7 @@ def create_app() -> FastAPI:
             session.commit()
         except ServiceError as error:
             _raise(error)
-        return {"code": row.code, "questions": duel_questions()}
+        return {"code": row.code, "questions": duel_questions(user.language)}
 
     @app.post("/api/duels/{code}/answers")
     def duel_answers(code: str, body: DuelAnswers, user: User = Depends(current_user), session: Session = Depends(get_session)):
@@ -812,14 +857,30 @@ def create_app() -> FastAPI:
         lang: str = Form(""),
         user: User = Depends(current_user),
     ):
-        raw = await audio.read()
+        from app.ratelimit import limiter
+        if not user.onboarded or not user.consent_voice_at:
+            raise HTTPException(403, "Для записи нужно согласие на обработку голоса")
+        if not limiter.allow(f"speech:{user.id}", 20, 60):
+            raise HTTPException(429, "Слишком много записей. Подожди минуту.")
+        raw = await audio.read(4_000_001)
         if len(raw) < 200 or len(raw) > 4_000_000:
             raise HTTPException(status_code=400, detail="Запись слишком короткая или длинная")
         try:
-            text = await transcribe(raw, audio.filename or "phrase.webm", audio.content_type or "", lang)
+            mime = audio_mime(audio.content_type or "", audio.filename or "")
+            filename = "phrase." + mime.split("/")[-1]
+            text = await asyncio.wait_for(transcribe(raw, filename, mime, lang[:16]), timeout=30)
+        except asyncio.TimeoutError:
+            raise HTTPException(504, "Распознавание заняло слишком много времени. Ответь текстом.")
         except ServiceError as error:
             _raise(error)
         return {"text": text}
+
+    @app.post("/api/study/{node_id}/check")
+    def begin_check(node_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)):
+        try:
+            return checkpoints.begin(session, user, node_id)
+        except ServiceError as error:
+            _raise(error)
 
     @app.get("/api/lessons/{lesson_id}")
     def lesson(lesson_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)):
@@ -836,7 +897,7 @@ def create_app() -> FastAPI:
         session: Session = Depends(get_session),
     ):
         try:
-            return complete_lesson(session, user, lesson_id, body.mistakes, body.combo)
+            return checkpoints.submit(session, user, lesson_id, "lesson", body.token, body.answers)
         except ServiceError as error:
             _raise(error)
 
@@ -848,9 +909,9 @@ def create_app() -> FastAPI:
             _raise(error)
 
     @app.post("/api/stories/{story_id}/complete")
-    def story_complete(story_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    def story_complete(story_id: str, body: CompleteIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
         try:
-            return complete_story(session, user, story_id)
+            return checkpoints.submit(session, user, story_id, "story", body.token, body.answers)
         except ServiceError as error:
             _raise(error)
 
@@ -884,6 +945,7 @@ def create_app() -> FastAPI:
                 text=body.text,
                 history=body.history,
                 hint_only=body.hint_only,
+                focus=body.focus,
             )
         except ServiceError as error:
             _raise(error)
@@ -970,8 +1032,8 @@ def create_app() -> FastAPI:
 
         payload = pet_view(user, local_today(user.timezone, datetime.now(timezone.utc)))
         session.commit()
-        payload["user"] = serialize_user(session, user)
-        return payload
+        # Keep the flat fields for older Mini App clients.
+        return {**payload, "pet": payload, "user": serialize_user(session, user)}
 
     @app.post("/api/pet/feed")
     def pet_feed(user: User = Depends(current_user), session: Session = Depends(get_session)):
@@ -1032,11 +1094,9 @@ def create_app() -> FastAPI:
 
     @app.post("/api/mistakes")
     def mistakes_post(body: MistakeIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
-        from app.engagement import grade_mistake, note_mistake
+        from app.engagement import note_mistake
 
         if body.phrase and body.ok is False:
-            note_mistake(session, user, body.phrase, body.translation)
-        elif body.phrase:
             note_mistake(session, user, body.phrase, body.translation)
         return {"ok": True}
 
@@ -1278,7 +1338,7 @@ def create_app() -> FastAPI:
         if user is None:
             raise HTTPException(status_code=404, detail="Пользователь не найден")
         try:
-            grant_premium(session, user, body.days)
+            grant_premium(session, user, body.days, access)
             session.commit()
         except ServiceError as error:
             _raise(error)
@@ -1416,7 +1476,7 @@ def create_app() -> FastAPI:
     ):
         from app.partners import dashboard, partner_view
 
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
         if period == "month":
             start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         elif now.day <= 15:
@@ -1485,28 +1545,40 @@ def create_app() -> FastAPI:
             _raise(error)
         return {"items": payout_history(session, user), "profile": partner_view(session, user)}
 
+    def owner_only(access: Access = Depends(staff_user)) -> Access:
+        if not access.is_owner:
+            raise HTTPException(403, "Только для владельца")
+        return access
+
+    @app.get("/api/admin/audit")
+    def audit_log(_owner: Access = Depends(owner_only), session: Session = Depends(get_session)):
+        from app.models import AuditEntry
+        rows = session.scalars(select(AuditEntry).order_by(AuditEntry.id.desc()).limit(100))
+        return {"items": [{"id": row.id, "actor": row.actor, "target": row.target,
+                           "action": row.action, "detail": row.detail, "at": row.created_at} for row in rows]}
+
     @app.get("/api/admin/partners")
-    def admin_partners(_staff: Access = Depends(staff_user), session: Session = Depends(get_session)):
+    def admin_partners(_staff: Access = Depends(owner_only), session: Session = Depends(get_session)):
         from app.partners import admin_snapshot
 
         return admin_snapshot(session)
 
     @app.post("/api/admin/partners/{partner_id}/approve")
-    def admin_partner_approve(partner_id: int, _staff: Access = Depends(staff_user), session: Session = Depends(get_session)):
-        from app.partners import admin_snapshot, approve_partner
+    def admin_partner_approve(partner_id: int, _staff: Access = Depends(owner_only), session: Session = Depends(get_session)):
+        from app.partners import admin_snapshot, review_partner
 
         try:
-            approve_partner(session, partner_id)
+            review_partner(session, partner_id, approve=True, actor=_staff.telegram_id)
         except ServiceError as error:
             _raise(error)
         return admin_snapshot(session)
 
     @app.post("/api/admin/partners/{partner_id}/reject")
-    def admin_partner_reject(partner_id: int, _staff: Access = Depends(staff_user), session: Session = Depends(get_session)):
-        from app.partners import admin_snapshot, reject_partner
+    def admin_partner_reject(partner_id: int, _staff: Access = Depends(owner_only), session: Session = Depends(get_session)):
+        from app.partners import admin_snapshot, review_partner
 
         try:
-            reject_partner(session, partner_id)
+            review_partner(session, partner_id, approve=False, actor=_staff.telegram_id)
         except ServiceError as error:
             _raise(error)
         return admin_snapshot(session)
@@ -1515,7 +1587,7 @@ def create_app() -> FastAPI:
     def admin_payout_action(
         payout_id: int,
         action: str,
-        _staff: Access = Depends(staff_user),
+        _staff: Access = Depends(owner_only),
         session: Session = Depends(get_session),
     ):
         from app.partners import admin_snapshot, set_payout_status
@@ -1524,7 +1596,7 @@ def create_app() -> FastAPI:
         if status is None:
             raise HTTPException(status_code=404, detail="Нет такого действия")
         try:
-            set_payout_status(session, payout_id, status)
+            set_payout_status(session, payout_id, status, actor=_staff.telegram_id)
         except ServiceError as error:
             _raise(error)
         return admin_snapshot(session)
@@ -1539,14 +1611,19 @@ def create_app() -> FastAPI:
         def spa(full_path: str):
             candidate = (root / full_path).resolve()
             if candidate.is_file() and (candidate == root or root in candidate.parents):
-                return FileResponse(candidate)
+                cache = "no-cache"
+                if candidate.parent == root / "assets":
+                    cache = "public, max-age=31536000, immutable"
+                elif candidate.suffix == ".webp":
+                    cache = "public, max-age=3600"
+                return FileResponse(candidate, headers={"Cache-Control": cache})
             if full_path.startswith("api/") or full_path.startswith("webhooks/") or full_path.startswith("admin-bot/"):
                 raise HTTPException(status_code=404, detail="Not found")
             if Path(full_path).suffix.lower() in asset_suffixes:
                 raise HTTPException(status_code=404, detail="Not found")
             index = root / "index.html"
             if index.is_file():
-                return FileResponse(index)
+                return FileResponse(index, headers={"Cache-Control": "no-cache"})
             raise HTTPException(status_code=404, detail="Not found")
 
     return app

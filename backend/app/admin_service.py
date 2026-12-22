@@ -6,10 +6,12 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from app.analytics import learning_metrics, revenue
 from app.clock import naive_utc
 from app.config import get_settings
 from app.gamification import level_progress
-from app.models import Achievement, Admin, Payment, PaymentEvent, Progress, ReferralReward, UsageDay, User, XpEvent
+from app.locking import locked_row
+from app.models import Achievement, Admin, AuditEntry, Partner, PartnerAccrual, Payment, Progress, ReferralReward, UsageDay, User, XpEvent
 from app.services import ServiceError, is_premium
 
 
@@ -100,28 +102,17 @@ def stats(session: Session) -> dict:
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     week_start = now - timedelta(days=7)
-    day_ago = now - timedelta(days=1)
     total = session.scalar(select(func.count(User.id))) or 0
     new_today = session.scalar(select(func.count(User.id)).where(User.created_at >= day_start)) or 0
     new_week = session.scalar(select(func.count(User.id)).where(User.created_at >= week_start)) or 0
-    dau = session.scalar(select(func.count(User.id)).where(User.last_study_at.is_not(None), User.last_study_at >= day_ago)) or 0
     premium = session.scalar(select(func.count(User.id)).where(User.premium_until.is_not(None), User.premium_until > now)) or 0
-    amounts = session.scalars(
-        select(Payment.amount).where(Payment.status == "paid", Payment.is_test.is_(False))
-    ).all()
-    revenue = 0.0
-    for amount in amounts:
-        try:
-            revenue += float(amount)
-        except (TypeError, ValueError):
-            continue
     return {
         "users": int(total),
         "new_today": int(new_today),
         "new_7d": int(new_week),
-        "dau": int(dau),
+        **learning_metrics(session, now),
         "premium": int(premium),
-        "revenue_rub": round(revenue, 2),
+        **revenue(session),
     }
 
 
@@ -131,13 +122,14 @@ def signups_by_day(session: Session, days: int = 7, now: datetime | None = None)
     start_today = moment.replace(hour=0, minute=0, second=0, microsecond=0)
     series = []
     span = max(1, min(int(days), 31))
+    day = func.date(User.created_at)
+    rows = session.execute(select(day, func.count()).where(
+        User.created_at >= start_today - timedelta(days=span - 1),
+        User.created_at < start_today + timedelta(days=1)).group_by(day))
+    counts = {str(key): amount for key, amount in rows}
     for offset in range(span - 1, -1, -1):
-        start = start_today - timedelta(days=offset)
-        end = start + timedelta(days=1)
-        count = session.scalar(
-            select(func.count(User.id)).where(User.created_at >= start, User.created_at < end)
-        ) or 0
-        series.append({"date": start.date().isoformat(), "count": int(count)})
+        key = (start_today - timedelta(days=offset)).date().isoformat()
+        series.append({"date": key, "count": counts.get(key, 0)})
     return series
 
 
@@ -183,12 +175,16 @@ def list_payments(session: Session, limit: int = 40) -> list[dict]:
     return cards
 
 
-def grant_premium(session: Session, user: User, days: int) -> User:
+def grant_premium(session: Session, user: User, days: int, access: Access) -> User:
+    require_owner(access)
+    user = locked_row(session, User, User.id == user.id)
     if days < 1 or days > 3650:
         raise ServiceError(400, "Срок от 1 до 3650 дней")
     now = naive_utc()
     base = user.premium_until if user.premium_until and user.premium_until > now else now
     user.premium_until = base + timedelta(days=days)
+    session.add(AuditEntry(actor=access.telegram_id, action="premium.grant", target=user.id,
+                           detail=f"{days} days until {user.premium_until.isoformat()}"))
     return user
 
 
@@ -228,6 +224,7 @@ def add_admin(session: Session, access: Access, telegram_id: int, username: str 
             row.username = username[:64]
         if access.is_owner:
             row.can_invite = bool(can_invite)
+    session.add(AuditEntry(actor=access.telegram_id, action="admin.set", target=telegram_id, detail=f"invite={row.can_invite}"))
     session.flush()
     return row
 
@@ -237,6 +234,7 @@ def remove_admin(session: Session, access: Access, telegram_id: int) -> None:
     row = session.scalar(select(Admin).where(Admin.telegram_id == telegram_id))
     if row is None:
         raise ServiceError(404, "Такого администратора нет")
+    session.add(AuditEntry(actor=access.telegram_id, action="admin.remove", target=telegram_id))
     session.delete(row)
 
 
@@ -246,6 +244,7 @@ def set_can_invite(session: Session, access: Access, telegram_id: int, allowed: 
     if row is None:
         raise ServiceError(404, "Сначала добавь администратора")
     row.can_invite = bool(allowed)
+    session.add(AuditEntry(actor=access.telegram_id, action="admin.set", target=telegram_id, detail=f"invite={row.can_invite}"))
     session.flush()
     return row
 
@@ -258,18 +257,16 @@ def delete_user(session: Session, access: Access, user_id: int) -> None:
     owner = get_settings().owner_telegram_id
     if owner and user.telegram_id == owner:
         raise ServiceError(400, "Аккаунт владельца не удаляется")
-    order_ids = list(session.scalars(select(Payment.order_id).where(Payment.user_id == user.id)))
-    if order_ids:
-        session.execute(delete(PaymentEvent).where(PaymentEvent.order_id.in_(order_ids)))
-    session.execute(delete(Payment).where(Payment.user_id == user.id))
+    if (session.scalar(select(Payment.id).where(or_(Payment.user_id == user_id, Payment.gift_claimed_by == user_id)))
+            or session.scalar(select(Partner.id).where(Partner.user_id == user_id))
+            or session.scalar(select(PartnerAccrual.id).where(PartnerAccrual.user_id == user_id))
+            or session.scalar(select(ReferralReward.id).where(or_(
+                ReferralReward.referrer_id == user_id, ReferralReward.referee_id == user_id)))):
+        raise ServiceError(409, "У аккаунта есть финансовая история. Удаление недоступно.")
+    session.add(AuditEntry(actor=access.telegram_id, action="user.delete", target=user_id))
     session.execute(delete(Progress).where(Progress.user_id == user.id))
     session.execute(delete(UsageDay).where(UsageDay.user_id == user.id))
     session.execute(delete(XpEvent).where(XpEvent.user_id == user.id))
     session.execute(delete(Achievement).where(Achievement.user_id == user.id))
-    session.execute(
-        delete(ReferralReward).where(
-            or_(ReferralReward.referrer_id == user.id, ReferralReward.referee_id == user.id)
-        )
-    )
     session.execute(update(User).where(User.referred_by_id == user.id).values(referred_by_id=None))
     session.delete(user)

@@ -344,3 +344,24 @@ def test_webhook_rejects_bad_signature_and_activates_on_valid_one(client):
     assert again.status_code == 200
     assert again.json()["status"] == "duplicate"
     db.close()
+
+
+def test_refund_before_paid_is_terminal(session):
+    user = _user(session)
+    payment = _payment(session, user)
+    assert apply_payment_event(session, _event(event_type="payment.refunded"), now=NOW) == "ok"
+    session.commit()
+    assert apply_payment_event(session, _event(), now=NOW) == "ignored"
+    session.commit()
+    assert payment.status == "refunded"
+    assert user.premium_until is None
+
+
+def test_wrong_payment_reference_or_mode_cannot_activate(session):
+    user = _user(session)
+    payment = _payment(session, user)
+    payment.payment_id = "pay_1"
+    session.commit()
+    assert apply_payment_event(session, _event(payment_id="other"), now=NOW) == "ignored"
+    assert apply_payment_event(session, _event(test="false"), now=NOW) == "test_mismatch"
+    assert not payment.premium_applied

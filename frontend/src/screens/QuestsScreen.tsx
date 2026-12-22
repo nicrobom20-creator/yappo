@@ -5,15 +5,19 @@ import { Atmosphere } from "../components/World";
 import { useApp } from "../state";
 import type { QuestDaily, QuestStory } from "../types";
 
+interface Suggestion { title: string; reason: string; url: string }
+
 export function QuestsScreen() {
   const { notify } = useApp();
   const navigate = useNavigate();
+  const [plan, setPlan] = useState<Suggestion[]>([]);
   const [daily, setDaily] = useState<QuestDaily[]>([]);
   const [story, setStory] = useState<QuestStory[]>([]);
 
   useEffect(() => {
-    api<{ daily: QuestDaily[]; story: QuestStory[] }>("/api/quests")
+    api<{ plan: Suggestion[]; daily: QuestDaily[]; story: QuestStory[] }>("/api/quests")
       .then((data) => {
+        setPlan(data.plan || []);
         setDaily(data.daily);
         setStory(data.story);
       })
@@ -27,6 +31,14 @@ export function QuestsScreen() {
         <h1 className="font-display text-4xl">Испытания</h1>
         <p className="mt-1 max-w-sm text-sm text-cream/70">Короткие дела на сегодня и главы, которые открывают дорогу дальше.</p>
         <div className="mt-4 grid gap-2">
+          {plan.length > 0 && <section className="glass p-3">
+            <h2 className="font-display text-xl">Твой план на сегодня</h2>
+            {plan.map(item => <button type="button" className="mt-2 block w-full break-words py-2 text-left"
+              key={item.url} onClick={() => navigate(item.url)}>
+              <div className="font-medium text-gold2">{item.title} →</div>
+              <div className="text-xs text-cream/75">{item.reason}</div>
+            </button>)}
+          </section>}
           {daily.map((quest) => (
             <article key={quest.id} className="glass flex items-center gap-3 p-3">
               <div className={`grid h-12 w-12 place-items-center rounded-full border ${quest.done ? "border-gold text-gold2" : "border-white/15 text-cream/50"}`}>

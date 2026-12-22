@@ -17,6 +17,7 @@ VOICES = {
     "es": "es-ES-ElviraNeural",
     "de": "de-DE-KatjaNeural",
     "zh": "zh-CN-XiaoxiaoNeural",
+    "it": "it-IT-ElsaNeural",
     "ru": "ru-RU-SvetlanaNeural",
 }
 

@@ -56,6 +56,7 @@ _SPEECH_LANG = {
     "es": "Spanish",
     "de": "German",
     "zh": "Mandarin Chinese",
+    "it": "Italian",
     "cmn": "Mandarin Chinese",
     "ru": "Russian",
 }
@@ -69,7 +70,7 @@ def speech_language(lang: str) -> str:
     prefix = raw.split("-", 1)[0]
     if prefix == "cmn":
         prefix = "zh"
-    if prefix in {"en", "fr", "es", "de", "zh", "ru"}:
+    if prefix in {"en", "fr", "es", "de", "zh", "it", "ru"}:
         return prefix
     return ""
 
@@ -249,5 +250,5 @@ async def transcribe(data: bytes, filename: str, content_type: str, lang: str = 
         return await _whisper(data, filename, content_type, openai_key, lang)
     raise ServiceError(
         503,
-        "Распознавание речи выключено: задай STT_API_KEY или GEMINI_API_KEY.",
+        "Распознавание речи сейчас недоступно. Можно ответить текстом.",
     )

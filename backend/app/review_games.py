@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.clock import naive_utc
+from app.locking import locked_row
 from app.content import chapters_for, ordered_nodes
 from app.models import GameResult, GameRound, Progress, User
 from app.services import ServiceError, _mark_studied, _today
@@ -320,7 +321,8 @@ def finish_round(
     spec = _BY_ID.get(game)
     if spec is None:
         raise ServiceError(404, "Нет такой игры")
-    row = session.get(GameRound, round_id)
+    user = locked_row(session, User, User.id == user.id)
+    row = locked_row(session, GameRound, GameRound.id == round_id)
     if row is None or row.user_id != user.id or row.game != game:
         raise ServiceError(404, "Раунд не найден")
     moment = now or datetime.now(timezone.utc)
@@ -395,11 +397,11 @@ def leaderboard(session: Session, user: User, now: datetime | None = None) -> di
     ).all())
     board = [
         {
-            "name": person.first_name or "Ученик",
+            "name": "Вы" if person.id == user.id else "Участник",
             "score": int(totals.get(person.id) or 0),
             "you": person.id == user.id,
         }
-        for person in people
+        for person in people if person.id == user.id or not (person.private_profile or person.kids_mode or person.age_band in {"under14", "teen"})
     ]
     board.sort(key=lambda item: item["score"], reverse=True)
     solo = len(ids) == 1

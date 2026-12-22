@@ -6,6 +6,7 @@ export interface WorldStop {
   kind: PathNode["kind"];
   status: PathNode["status"];
   lessonNumber: number;
+  xp: number;
 }
 
 export interface WorldSection {
@@ -65,6 +66,7 @@ export const CITY_TABLE: Record<string, CityDef[]> = {
     { key: "vienna", name: "Вена", tz: "Europe/Vienna", chapters: ["de-5"] },
     { key: "salzburg", name: "Зальцбург", tz: "Europe/Vienna", secret: true, chapters: ["de-6"] },
   ],
+  it: [{ key: "rome", name: "Рим", tz: "Europe/Rome", chapters: ["it-1", "it-2", "it-3"] }],
   zh: [
     { key: "beijing", name: "Пекин", tz: "Asia/Shanghai", chapters: ["zh-1", "zh-2", "zh-3"] },
     { key: "shanghai", name: "Шанхай", tz: "Asia/Shanghai", chapters: ["zh-4"] },
@@ -197,6 +199,7 @@ function stopsOf(chapter: Chapter): WorldStop[] {
     kind: node.kind,
     status: node.status,
     lessonNumber: index + 1,
+    xp: node.xp,
   }));
 }
 
@@ -222,6 +225,7 @@ export function viewSection(chapter: Chapter, language: string): WorldSection {
 }
 
 export function pickSectionId(chapters: Chapter[]): string {
-  const open = chapters.find((chapter) => chapter.unlocked && !chapter.complete);
+  const open = chapters.find(ch => ch.unlocked && !ch.complete && !ch.id.endsWith("-workshop"))
+    || chapters.find(ch => ch.unlocked && !ch.complete);
   return (open || chapters[chapters.length - 1] || chapters[0])?.id || "";
 }

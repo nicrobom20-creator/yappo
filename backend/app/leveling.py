@@ -85,18 +85,13 @@ def _choice_count(rank: int) -> int:
 
 
 def _say_options(correct: str, phrases: list[dict], count: int) -> list[str]:
-    rest = [item["say"] for item in phrases if item["say"] != correct]
-    fillers = ["…", "?", "—"]
-    while len(rest) < count - 1:
-        rest.append(fillers[len(rest) % len(fillers)])
-    return [correct, *rest[: count - 1]]
+    rest = dict.fromkeys(item["say"] for item in phrases if item["say"] != correct)
+    return [correct, *list(rest)[:count - 1]]
 
 
 def _ru_options(correct: str, phrases: list[dict], count: int) -> list[str]:
-    rest = [item["ru"] for item in phrases if item["ru"] != correct]
-    while len(rest) < count - 1:
-        rest.append("не то")
-    return [correct, *rest[: count - 1]]
+    rest = dict.fromkeys(item["ru"] for item in phrases if item["ru"] != correct)
+    return [correct, *list(rest)[:count - 1]]
 
 
 def _steps_from(node: dict, phrases: list[dict], rank: int) -> list[dict]:
@@ -224,7 +219,7 @@ def steps_for(node_id: str, user) -> list[dict]:
     chapter = _chapter(node)
     index = chapter["index"] if chapter else 1
     band = effective_band(user, index)
-    if "-life-" in node_id and node.get("steps"):
+    if (node_id.startswith("it-") or "-life-" in node_id or "-workshop-" in node_id) and node.get("steps"):
         return [dict(step) for step in node["steps"]]
     custom = EXTRA.get(node_id, {}).get(band)
     if custom:
@@ -236,7 +231,7 @@ def steps_for(node_id: str, user) -> list[dict]:
 
 def is_city_boss(node: dict) -> bool:
     chapter = chapter_by_id(node.get("chapter_id", ""))
-    if not chapter:
+    if not chapter or chapter.get("optional"):
         return False
     lessons = [item for item in chapter["nodes"] if item.get("kind") == "lesson"]
     return bool(lessons) and lessons[-1]["id"] == node.get("id")
@@ -312,6 +307,8 @@ def story_lines(node_id: str, user) -> list[dict] | None:
     chapter = _chapter(node)
     index = chapter["index"] if chapter else 1
     band = effective_band(user, index)
+    if node_id.startswith("it-") or "-workshop-" in node_id:
+        return node["lines"]
     custom = STORIES.get(node_id, {}).get(band)
     if custom:
         return custom

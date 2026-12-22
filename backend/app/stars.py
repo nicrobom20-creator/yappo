@@ -3,6 +3,7 @@
 import contextvars
 import hashlib
 import logging
+from decimal import Decimal, InvalidOperation
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -10,6 +11,8 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
+from app.locking import locked_row
 
 from app.clock import naive_utc
 from app.config import Settings, get_settings
@@ -142,6 +145,14 @@ async def create_stars_invoice(session: Session, user: User, plan: str) -> str:
     return link
 
 
+def _matches_stars(payment: Payment, amount: int) -> bool:
+    try:
+        return (payment.currency == "XTR" and type(amount) is int and amount > 0
+                and Decimal(payment.amount) == amount)
+    except (InvalidOperation, ValueError, TypeError):
+        return False
+
+
 def validate_stars_pre_checkout(
     session: Session,
     *,
@@ -163,11 +174,7 @@ def validate_stars_pre_checkout(
     owner = session.get(User, payment.user_id)
     if owner is None or int(owner.telegram_id or 0) != int(telegram_id):
         return False, "Этот счёт выставлен другому аккаунту"
-    try:
-        expected = int(float(payment.amount))
-    except (TypeError, ValueError):
-        return False, "Сумма не сходится"
-    if int(total_amount) != expected:
+    if not _matches_stars(payment, total_amount):
         return False, "Сумма не сходится"
     return True, ""
 
@@ -204,25 +211,21 @@ def apply_stars_success(
     if not charge_id:
         return "rejected"
     now_n = naive_utc(now)
-    prior = session.scalar(select(Payment).where(Payment.charge_id == charge_id))
-    if prior is not None and prior.premium_applied:
-        return "duplicate"
     if str(currency or "").upper() != "XTR":
         logger.error("stars currency rejected charge=%s", charge_id)
         return "rejected"
-    original = session.scalar(select(Payment).where(Payment.order_id == str(payload or "")))
+    original = locked_row(session, Payment, Payment.order_id == str(payload or ""))
+    prior = session.scalar(select(Payment).where(Payment.charge_id == charge_id))
+    if prior and (prior.premium_applied or prior.status in {"refunded", "chargeback"}):
+        return "duplicate"
     if original is None or (original.method or "") != "stars":
         logger.error("stars payload rejected charge=%s", charge_id)
         return "rejected"
-    owner = session.get(User, original.user_id)
+    owner = locked_row(session, User, User.id == original.user_id)
     if owner is None or int(owner.telegram_id or 0) != int(telegram_id):
         logger.error("stars user rejected charge=%s", charge_id)
         return "rejected"
-    try:
-        expected = int(float(original.amount))
-    except (TypeError, ValueError):
-        return "rejected"
-    if int(total_amount) != expected:
+    if not _matches_stars(original, total_amount):
         logger.error("stars amount rejected charge=%s", charge_id)
         return "rejected"
 
@@ -271,10 +274,10 @@ def apply_stars_success(
 def apply_stars_refund(session: Session, *, charge_id: str, telegram_id: int, now: datetime | None = None) -> str:
     """Take back the days from one Stars charge. A second refund of the same charge does nothing."""
     charge_id = str(charge_id or "").strip()
-    payment = session.scalar(select(Payment).where(Payment.charge_id == charge_id))
+    payment = locked_row(session, Payment, Payment.charge_id == charge_id)
     if payment is None or (payment.method or "") != "stars":
         return "unknown"
-    owner = session.get(User, payment.user_id)
+    owner = locked_row(session, User, User.id == payment.user_id)
     if owner is None or int(owner.telegram_id or 0) != int(telegram_id):
         return "rejected"
     if payment.status == "refunded" or not payment.premium_applied:
@@ -282,7 +285,7 @@ def apply_stars_refund(session: Session, *, charge_id: str, telegram_id: int, no
     now_n = naive_utc(now)
     holder = owner
     if (payment.plan or "") == "gift":
-        holder = session.get(User, payment.gift_claimed_by) if payment.gift_claimed_by else None
+        holder = locked_row(session, User, User.id == payment.gift_claimed_by) if payment.gift_claimed_by else None
     dedupe = f"stars-refund:{charge_id}"
     try:
         with session.begin_nested():

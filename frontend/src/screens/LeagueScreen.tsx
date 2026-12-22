@@ -5,6 +5,7 @@ import { Atmosphere } from "../components/World";
 import { useApp } from "../state";
 
 interface Row {
+  rank: number;
   id: string;
   name: string;
   mascot_name: string;
@@ -43,9 +44,9 @@ export function LeagueScreen() {
           {league?.next != null ? `. До следующей лиги ${Math.max(0, league.next - league.weekly_xp)} XP.` : ". Это верхняя лига."}
         </p>
         <ol className="mt-4 grid gap-2">
-          {league?.board.map((row, index) => (
+          {league?.board.map((row) => (
             <li key={row.id} className={`glass flex items-center justify-between px-3 py-2 ${row.you ? "border-gold" : ""}`}>
-              <span>{index + 1}. {row.name} · {row.mascot_name}</span>
+              <span>{row.rank}. {row.name} · {row.mascot_name}</span>
               <span className="text-gold2">{row.weekly_xp}</span>
             </li>
           ))}

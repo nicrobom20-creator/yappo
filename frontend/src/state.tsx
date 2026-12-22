@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, deviceId, OPEN_IN_BOT, readInitData, readStartParam, syncBilling } from "./api";
 import type { PublicConfig, User } from "./types";
 
@@ -23,9 +23,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [toast, setToast] = useState("");
 
+  const toastTimer = useRef<number>();
+  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+
   function notify(message: string) {
+    window.clearTimeout(toastTimer.current);
     setToast(message);
-    window.setTimeout(() => setToast(""), message.length > 60 ? 4500 : 2800);
+    toastTimer.current = window.setTimeout(() => setToast(""), message.length > 60 ? 4500 : 2800);
   }
 
   useEffect(() => {
@@ -76,7 +80,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       } else if (localStorage.getItem("yappo_token")) {
         try {
           setUser(await refreshBilling(await api<User>("/api/me")));
-        } catch {
+        } catch (reason) {
+          if (!(reason instanceof ApiError && reason.status === 401)) throw reason;
           localStorage.removeItem("yappo_token");
           if (wantDemo) await enterDemo(setUser);
           else setUser(null);
@@ -88,7 +93,6 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       }
       setReady(true);
     } catch (reason) {
-      localStorage.removeItem("yappo_token");
       setUser(null);
       setError(reason instanceof Error && reason.message ? reason.message : OPEN_IN_BOT);
       setReady(true);
@@ -158,7 +162,7 @@ async function enterDemo(setUser: (user: User) => void) {
         method: "POST",
         body: JSON.stringify({
           language: "en",
-          mascot: "bunny",
+          mascot: "parrot",
           daily_goal: 15,
           reminder_time: "19:00",
           timezone: zone,

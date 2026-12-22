@@ -237,3 +237,25 @@ def test_payment_message_keeps_stars_and_names_sbp():
     assert stars_at < sbp_at
     assert labels[-1] == "Карта или СБП"
     assert "звёздами Telegram, это основной способ" in text
+
+
+def test_replayed_charge_after_refund_does_not_restore_access(session):
+    from app.stars import apply_stars_refund
+
+    user = _user(session)
+    order = _invoice(session, user)
+    args = dict(telegram_id=user.telegram_id, charge_id="refund-1", payload=order.order_id,
+                total_amount=150, currency="XTR", now=NOW)
+    assert apply_stars_success(session, **args) == "ok"
+    assert apply_stars_refund(session, charge_id="refund-1", telegram_id=user.telegram_id, now=NOW) == "ok"
+    assert apply_stars_success(session, **args) == "duplicate"
+    assert not order.premium_applied
+
+
+def test_stars_refuses_fractional_invoice_amount(session):
+    user = _user(session)
+    invoice = _invoice(session, user, amount="150.50")
+    args = dict(telegram_id=user.telegram_id, payload=invoice.order_id, currency="XTR", total_amount=150)
+    assert not validate_stars_pre_checkout(session, **args)[0]
+    assert apply_stars_success(session, charge_id="qa", **args) == "rejected"
+    assert user.premium_until is None

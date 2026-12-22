@@ -35,13 +35,14 @@ function build(pose: ParrotPose, title?: string) {
 <path d="M120 40 C160 40 180 70 178 102 C176 120 168 132 168 152 C168 192 150 224 120 226 C90 224 72 192 72 152 C72 132 64 120 62 102 C60 70 80 40 120 40 Z" fill="${C.body}" ${O}/>
 <ellipse cx="121" cy="180" rx="30" ry="38" fill="${C.belly}"/>
 <path d="M104 168 q6 6 12 0 M124 168 q6 6 12 0 M114 190 q6 6 12 0 M104 208 q6 6 12 0 M124 208 q6 6 12 0" stroke="${C.body}" stroke-width="3" fill="none" stroke-linecap="round"/>
-${leftWing}${rightWing}
-${eye(98, 92)}${eye(146, 92)}
+${leftWing}<g class="p-wave">${rightWing}</g>
+<g class="rig-eye">${eye(98, 92)}</g><g class="rig-eye">${eye(146, 92)}</g>
 <ellipse cx="82" cy="116" rx="7" ry="5" fill="${C.cheek}"/><ellipse cx="162" cy="116" rx="7" ry="5" fill="${C.cheek}"/>
 ${pose === "celebrate" ? mouth : ""}
-<path d="M106 106 C106 96 138 96 138 106 C138 124 130 134 122 142 C114 134 106 124 106 106 Z" fill="${C.c2}" ${O}/>
+<ellipse class="rig-mouth" opacity="0" cx="122" cy="137" rx="10" ry="9" fill="#e46a72" stroke="#161B3D" stroke-width="4"/>
+<g class="p-beak"><path d="M106 106 C106 96 138 96 138 106 C138 124 130 134 122 142 C114 134 106 124 106 106 Z" fill="${C.c2}" ${O}/>
 <path d="M112 110 q4 -4 8 0" stroke="${C.ink}" stroke-width="3" fill="none" stroke-linecap="round" opacity=".55"/>
-${pose === "celebrate" ? "" : mouth}
+${pose === "celebrate" ? "" : mouth}</g>
 ${up(22, 12, -22, 114, 42, C.c1)}${up(28, 12, 0, 122, 42, C.c2)}${up(22, 12, 22, 130, 42, C.c1)}
 <path d="M60 104 C54 26 186 26 180 104" fill="none" stroke="${C.ink}" stroke-width="15" stroke-linecap="round"/><path d="M60 104 C54 26 186 26 180 104" fill="none" stroke="${C.c3}" stroke-width="7" stroke-linecap="round"/>
 <rect x="44" y="84" width="26" height="42" rx="12" fill="${C.c1}" ${O}/><rect x="170" y="84" width="26" height="42" rx="12" fill="${C.c1}" ${O}/>

@@ -5,26 +5,40 @@ import secrets
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Duel, User
+from app.locking import locked_row
+from app.models import Duel, GameResult, User
+from app.content import ordered_nodes
+from app.practice import PLACEMENT
 from app.services import ServiceError
 
-ROUNDS = (
-    {"id": "thanks", "prompt": "Как сказать «спасибо»?", "options": ["Thank you", "Please", "Sorry", "Hello"], "answer": "Thank you"},
-    {"id": "tea", "prompt": "«Чай, пожалуйста»", "options": ["A tea, please.", "A ticket, please.", "Good night.", "Where is it?"], "answer": "A tea, please."},
-    {"id": "from", "prompt": "«Я из России»", "options": ["I'm from Russia.", "I'm learning.", "I don't understand.", "Nice to meet you."], "answer": "I'm from Russia."},
-    {"id": "where", "prompt": "Где вокзал?", "options": ["Where is the station?", "How much is it?", "My name is Anna.", "See you later."], "answer": "Where is the station?"},
-    {"id": "much", "prompt": "Как спросить цену?", "options": ["How much is this?", "Where are you from?", "Good morning.", "Two tickets."], "answer": "How much is this?"},
-)
+ROUNDS = PLACEMENT
 SHADOW = 2
 
 
-def questions() -> list[dict]:
-    return [{"id": item["id"], "prompt": item["prompt"], "options": list(item["options"])} for item in ROUNDS]
+def rounds(language: str) -> list[dict]:
+    if not language or language == "en":
+        return ROUNDS
+    result = []
+    for node in ordered_nodes(language):
+        if node.get("skill") == "conversation" and node["chapter_id"].endswith("-workshop"):
+            choice = next(step for step in node["steps"] if step["type"] == "choice")
+            result.append(dict(id=node["id"], prompt=choice["prompt"], options=choice["options"],
+                               answer=choice["options"][choice["answer"]]))
+    return result[:5]
 
 
-def score_answers(answers: dict) -> int:
+def questions(language: str = "en") -> list[dict]:
+    result = []
+    for item in rounds(language):
+        options = list(item["options"])
+        secrets.SystemRandom().shuffle(options)
+        result.append(dict(id=item["id"], prompt=item["prompt"], options=options))
+    return result
+
+
+def score_answers(answers: dict, language: str = "en") -> int:
     total = 0
-    for item in ROUNDS:
+    for item in rounds(language):
         if (answers or {}).get(item["id"]) == item["answer"]:
             total += 1
     return total
@@ -34,7 +48,7 @@ def create_duel(session: Session, user: User) -> Duel:
     for _ in range(6):
         code = secrets.token_hex(3)
         if session.scalar(select(Duel.id).where(Duel.code == code)) is None:
-            row = Duel(code=code, host_id=user.id)
+            row = Duel(code=code, host_id=user.id, language=user.language or "en")
             session.add(row)
             session.flush()
             return row
@@ -42,9 +56,11 @@ def create_duel(session: Session, user: User) -> Duel:
 
 
 def join_duel(session: Session, user: User, code: str) -> Duel:
-    row = session.scalar(select(Duel).where(Duel.code == (code or "").strip().lower()))
+    row = locked_row(session, Duel, Duel.code == (code or "").strip().lower())
     if row is None:
         raise ServiceError(404, "Такой дуэли нет")
+    if row.language != (user.language or "en"):
+        raise ServiceError(409, "Выбери тот же язык, что и друг, и зайди снова")
     if row.host_id == user.id:
         return row
     if row.guest_id and row.guest_id != user.id:
@@ -55,7 +71,7 @@ def join_duel(session: Session, user: User, code: str) -> Duel:
 
 def submit_duel(session: Session, user: User, code: str, answers: dict) -> dict:
     row = join_duel(session, user, code)
-    points = score_answers(answers)
+    points = score_answers(answers, user.language)
     if user.id == row.host_id:
         if row.host_score is None:
             row.host_score = points
@@ -64,23 +80,38 @@ def submit_duel(session: Session, user: User, code: str, answers: dict) -> dict:
             row.guest_score = points
     else:
         raise ServiceError(403, "Ты не в этой дуэли")
+    points = row.host_score if user.id == row.host_id else row.guest_score
     prize = _settle(session, row)
+    if row.host_score != row.guest_score and points != max(row.host_score or 0, row.guest_score or 0):
+        prize = 0
     return {**_view(row, user), "your_score": points, "prize": prize}
 
 
 def shadow_duel(session: Session, user: User, answers: dict) -> dict:
-    points = score_answers(answers)
+    points = score_answers(answers, user.language)
     won = points > SHADOW
     prize = 15 if won else 5 if points == SHADOW else 0
-    user.coins = (user.coins or 0) + prize
+    from app.clock import naive_utc
+
+    user = locked_row(session, User, User.id == user.id)
+    today = naive_utc().date()
+    record = session.scalar(select(GameResult).filter_by(user_id=user.id, game="shadow", scene=""))
+    if record is None:
+        record = GameResult(user_id=user.id, game="shadow", scene="")
+        session.add(record)
+    if record.last_xp_on == today:
+        prize = 0
+    if prize:
+        record.last_xp_on = today
+        user.coins = (user.coins or 0) + prize
     return {"your_score": points, "shadow": SHADOW, "prize": prize, "won": won}
 
 
 def _settle(session: Session, row: Duel) -> int:
     if row.settled or row.host_score is None or row.guest_score is None or row.guest_id is None:
         return 0
-    host = session.get(User, row.host_id)
-    guest = session.get(User, row.guest_id)
+    players = {uid: locked_row(session, User, User.id == uid) for uid in sorted([row.host_id, row.guest_id])}
+    host, guest = players[row.host_id], players[row.guest_id]
     prize = 0
     if row.host_score > row.guest_score and host:
         host.coins = (host.coins or 0) + 15

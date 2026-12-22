@@ -45,7 +45,7 @@ export function DuelScreen() {
   }
 
   return (
-    <Atmosphere padNav={false}>
+    <Atmosphere>
       <div className="min-h-dvh px-4 pb-8 pt-[max(16px,env(safe-area-inset-top))]">
         <button type="button" className="text-sm text-cream/70" onClick={() => navigate("/profile")}>← профиль</button>
         <h1 className="mt-2 font-display text-4xl">Дуэль</h1>
@@ -74,8 +74,9 @@ export function DuelScreen() {
         </div>
         {result && <p className="mt-4 text-gold2">{result}</p>}
         <div className="mt-4 grid gap-2">
-          <GoldButton onClick={() => void finish("/api/duels/shadow").catch((error: Error) => notify(error.message))}>Сразиться с тенью</GoldButton>
-          {code && <button type="button" className="choice-btn py-3" onClick={() => void finish(`/api/duels/${code}/answers`).catch((error: Error) => notify(error.message))}>Отправить другу</button>}
+          <p className="text-xs text-cream/70">Награда за тренировку с тенью доступна раз в день по UTC.</p>
+          <GoldButton disabled={!rounds.length || Object.keys(picks).length !== rounds.length} onClick={() => void finish("/api/duels/shadow").catch((error: Error) => notify(error.message))}>Сразиться с тенью</GoldButton>
+          {code && <button type="button" className="choice-btn py-3" disabled={!rounds.length || Object.keys(picks).length !== rounds.length} onClick={() => void finish(`/api/duels/${code}/answers`).catch((error: Error) => notify(error.message))}>Отправить другу</button>}
         </div>
       </div>
     </Atmosphere>

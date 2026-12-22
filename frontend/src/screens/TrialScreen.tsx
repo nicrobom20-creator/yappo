@@ -1,3 +1,4 @@
+import { StudyCheck, type Completion } from "../components/StudyCheck";
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Fire, Lightbulb, Play, Star } from "../components/icons";
@@ -17,7 +18,7 @@ import { gentleLine, praiseLine } from "../lib/praise";
 import { chime, phraseHit, preloadSpeech, speakAloud } from "../lib/speech";
 import { completeBubble, daysWord } from "../lib/world";
 import { useApp } from "../state";
-import type { Lesson, MascotId, Step, User } from "../types";
+import type { Lesson, MascotId, Step } from "../types";
 
 export function TrialScreen() {
   const { id = "" } = useParams();
@@ -26,7 +27,6 @@ export function TrialScreen() {
   const [lesson, setLesson] = useState<Lesson | null>(null);
   const [blocked, setBlocked] = useState("");
   const [index, setIndex] = useState(0);
-  const [mistakes, setMistakes] = useState(0);
   const [picked, setPicked] = useState<number | null>(null);
   const [checked, setChecked] = useState(false);
   const [matched, setMatched] = useState<number[]>([]);
@@ -46,36 +46,37 @@ export function TrialScreen() {
   const [praise, setPraise] = useState("");
   const [clock, setClock] = useState(0);
   const [burst, setBurst] = useState(0);
-  const [done, setDone] = useState<{ xp: number; next?: { id: string; kind: string; title: string } | null } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [done, setDone] = useState<{ xp: number; extra: number; replay?: boolean; next?: { id: string; kind: string; title: string } | null } | null>(null);
   const [forceLoad, setForceLoad] = useState(0);
   const loadedFor = useRef("");
   const forceSeen = useRef(0);
 
   useEffect(() => {
     let cancel = false;
-    if (lessonLimitBlocked(user)) {
-      setBlocked("limit");
-      return () => {
-        cancel = true;
-      };
-    }
-    setBlocked((current) => (current === "limit" ? "" : current));
+    const limited = lessonLimitBlocked(user);
+    setBlocked("");
     const bumped = forceLoad !== forceSeen.current;
     if (bumped) forceSeen.current = forceLoad;
     if (!bumped && loadedFor.current === id) {
+      if (limited && !lesson?.replay && !done) setBlocked("limit");
       return () => {
         cancel = true;
       };
     }
+    loadedFor.current = "";
     setLesson(null);
     setIndex(0);
-    setMistakes(0);
     setDone(null);
     api<Lesson>(`/api/lessons/${id}`)
       .then((data) => {
         if (cancel) return;
+        if (limited && !data.replay) {
+          setBlocked("limit");
+          return;
+        }
         loadedFor.current = id;
-        setLesson(shuffleChoices(data));
+        setLesson(data);
         setBlocked("");
         setCombo(0);
         setHearts(5);
@@ -123,7 +124,6 @@ export function TrialScreen() {
           if (value <= 1) {
             window.clearInterval(timer);
             setChecked(true);
-            setMistakes((count) => count + 1);
             setCombo(0);
             setPraise("Время вышло");
             return 0;
@@ -137,41 +137,28 @@ export function TrialScreen() {
 
   if (!user) return null;
   const learner = user;
-  // The flat style has a single vector companion; the old raster mascots no longer fit it.
-  const mascot: MascotId = "parrot";
+  const mascot: MascotId = user.mascot || "parrot";
 
-  async function finish() {
-    try {
-      const result = await api<{
-        xp_gained: number;
-        user: User;
-        next: { id: string; kind: string; title: string } | null;
-        unlocked_achievements: { title: string }[];
-      }>(`/api/lessons/${id}/complete`, {
-        method: "POST",
-        body: JSON.stringify({ mistakes, combo }),
-      });
-      setUser(result.user);
-      markUnlock(id, result.next?.id);
-      if (result.unlocked_achievements?.length) notify(result.unlocked_achievements[0].title);
-      setBurst((value) => value + 1);
-      chime(result.user.level > learner.level ? "level" : "win");
-      haptic("success");
-      setDone({ xp: result.xp_gained, next: result.next });
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 429) setBlocked("limit");
-      else notify(error instanceof Error ? error.message : "Не сохранилось");
-    }
+  function finish(result: Completion) {
+    setChecking(false);
+    setUser(result.user);
+    markUnlock(id, result.next?.id);
+    if (result.unlocked_achievements?.length) notify(result.unlocked_achievements[0].title);
+    setBurst((value) => value + 1);
+    chime(result.user.level > learner.level ? "level" : "win");
+    haptic("success");
+    const extra = (result.quests || []).reduce((total, item) => total + item.xp, 0);
+    setDone({ xp: result.xp_gained + extra, extra, replay: result.replay, next: result.next });
+
   }
 
   function advance() {
     if (!lesson) return;
-    if (index + 1 >= lesson.steps.length) finish();
+    if (index + 1 >= lesson.steps.length) setChecking(true);
     else setIndex((value) => value + 1);
   }
 
   function wrong(line = gentleLine(learner.name)) {
-    setMistakes((value) => value + 1);
     setCombo(0);
     setPraise(line);
     chime("bad");
@@ -223,9 +210,12 @@ export function TrialScreen() {
   }
 
   function deferPhrase(front: string, back: string) {
-    void api("/api/words", { method: "POST", body: JSON.stringify({ front, back }) }).catch(() => undefined);
-    wrong("Фраза ушла в повтор. Это не засчитано как верный ответ.");
-    window.setTimeout(advance, 700);
+    if (front && back) {
+      void api("/api/words", { method: "POST", body: JSON.stringify({ front, back }) })
+        .then(() => notify("Фраза сохранена в словаре для повторения."))
+        .catch(() => notify("Фразу не удалось сохранить. Повтори урок с карты."));
+    }
+    advance();
   }
 
   function checkTyped() {
@@ -338,11 +328,18 @@ export function TrialScreen() {
     );
   }
   if (blocked) {
-    return <LimitNote text={blocked} onBack={() => navigate("/")} />;
+    return (
+      <div className="grid min-h-dvh place-content-center gap-4 px-6 text-center">
+        <h1 className="screen-title" role="alert">{blocked}</h1>
+        <button type="button" className="nw-go" onClick={() => navigate("/")}>На карту</button>
+      </div>
+    );
   }
   if (!lesson || !step) {
     return <div className="grid min-h-dvh place-items-center text-cream/70">Открываем урок…</div>;
   }
+
+  if (checking) return <StudyCheck id={id} kind="lessons" onDone={finish} onLimit={() => { setChecking(false); setBlocked("limit"); }} />;
 
   if (!done && step.type === "speak") {
     const total = Math.max(1, lesson.steps.length);
@@ -372,7 +369,7 @@ export function TrialScreen() {
 
   return (
     <div className="relative min-h-dvh overflow-hidden">
-      <CityScene language={user.language} />
+      <CityScene language={user.language} lesson />
       <StarBurst token={burst} />
       <TopStats
         title={done ? "Урок пройден" : lesson.title}
@@ -400,6 +397,8 @@ export function TrialScreen() {
           <div className="flat-card complete-card">
             <div className="flat-kicker">Урок пройден</div>
             <div className="complete-xp">+{done.xp} <Star size={40} weight="fill" className="text-sun" aria-label="опыта" /></div>
+            {done.extra > 0 && <p className="text-sm text-gold2">Из них {done.extra} XP за задания дня</p>}
+            {done.replay && <p className="text-sm text-gold2">Урок уже зачтён. Повтор не расходует лимит.</p>}
             <div className="complete-tiles">
               <div className="complete-tile">
                 <strong><Fire size={20} weight="fill" className="text-coral" aria-hidden /> {learner.streak}</strong>
@@ -418,7 +417,7 @@ export function TrialScreen() {
                   <span>
                     {(learner.daily_goal || 0) > 0 && (learner.usage?.studied_minutes || 0) >= learner.daily_goal
                       ? `${learner.usage.studied_minutes} из ${learner.daily_goal} мин`
-                      : `${learner.usage?.studied_minutes || 0} из ${learner.daily_goal || 0} мин`}
+                      : `≈ ${learner.usage?.studied_minutes || 0} из ${learner.daily_goal || 0} мин`}
                   </span>
                 </div>
               </div>
@@ -541,7 +540,7 @@ export function TrialScreen() {
                   wrong(line);
                   setHearts((value) => {
                     const next = value - 1;
-                    if (next <= 0) window.setTimeout(() => void finish(), 600);
+                    if (next <= 0) window.setTimeout(() => setChecking(true), 600);
                     return Math.max(0, next);
                   });
                 }}
@@ -675,7 +674,7 @@ function StepBody(props: {
         <div className="break-words px-1 font-display text-3xl leading-tight">{step.word}</div>
         {step.reading && <div className="text-gold2">{step.reading}</div>}
         <div className="mt-1 text-cream/80">{step.translation}</div>
-        {step.example && <div className="mt-2 text-sm italic text-cream/70">{step.example}</div>}
+        {step.example && step.example !== step.word && <div className="mt-2 text-sm italic text-cream/70">{step.example}</div>}
       </div>
     );
   }
@@ -911,21 +910,6 @@ function Confetti() {
       ))}
     </div>
   );
-}
-
-function shuffleChoices(lesson: Lesson): Lesson {
-  return {
-    ...lesson,
-    steps: lesson.steps.map((step) => {
-      if (!["choice", "listen", "gap", "speed"].includes(step.type) || !step.options || typeof step.answer !== "number") {
-        return step;
-      }
-      const options = [...step.options];
-      const correct = options[step.answer] ?? options[0];
-      const mixed = shuffle(options);
-      return { ...step, options: mixed, answer: mixed.indexOf(correct) };
-    }),
-  };
 }
 
 function shuffle<T>(items: T[]): T[] {

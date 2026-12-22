@@ -10,6 +10,14 @@ interface Stats {
   new_today: number;
   new_7d: number;
   dau: number;
+  wau: number;
+  mau: number;
+  stars_received: number;
+  invalid_payments: number;
+  completed_lessons: number;
+  first_lesson_percent: number | null;
+  campaigns?: { source: string; label: string; registered: number; onboarded: number; learned: number }[];
+  retention: Record<string, { cohort: number; returned: number; percent: number | null }>;
   premium: number;
   revenue_rub: number;
 }
@@ -51,6 +59,7 @@ const TABS: { id: Tab; label: string }[] = [
 export function AdminScreen() {
   const { user, error, notify } = useApp();
   const [tab, setTab] = useState<Tab>("stats");
+  const [log, setLog] = useState<{id: number; action: string; actor: number; target: number; detail: string; at: string}[]>();
   const [stats, setStats] = useState<Stats | null>(null);
   const [days, setDays] = useState<DayPoint[]>([]);
   const [channel, setChannel] = useState("@yappolang");
@@ -68,6 +77,15 @@ export function AdminScreen() {
   const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
   const access = user?.access;
+
+  async function loadLog() {
+    try {
+      const result = await api<{ items: NonNullable<typeof log> }>("/api/admin/audit");
+      setLog(result.items);
+    } catch (reason) {
+      notify(reason instanceof Error ? reason.message : "Журнал не загрузился");
+    }
+  }
 
   useEffect(() => {
     if (!access) return;
@@ -166,9 +184,39 @@ export function AdminScreen() {
             <Stat label="Новые сегодня" value={stats.new_today} />
             <Stat label="За 7 дней" value={stats.new_7d} />
             <Stat label="Активны за сутки" value={stats.dau} />
+            <Stat label="Активны за 7 дней" value={stats.wau} />
+            <Stat label="Активны за 30 дней" value={stats.mau} />
+            <Stat label="Пройдено уроков" value={stats.completed_lessons} />
+            <Stat label="Прошли первый урок" value={stats.first_lesson_percent == null ? "—" : stats.first_lesson_percent + "%"} />
+            <Stat label="Получено Stars" value={stats.stars_received} />
             <Stat label="Premium" value={stats.premium} />
             <Stat label="Выручка ₽" value={stats.revenue_rub} />
           </div>
+          <h2 className="mt-5 font-display text-xl">Откуда пришли ученики</h2>
+          <p className="my-2 text-sm">Первый запуск бота по рекламной ссылке · за всё время</p>
+          {!stats.campaigns?.length && <p className="text-sm">Пока нет регистраций с меткой</p>}
+          {stats.campaigns?.map(item => (
+            <article key={item.source} className="admin-card my-2 p-3 text-sm">
+              <strong>{item.label}</strong>
+              <p>Регистрации · {item.registered} / Настроили профиль · {item.onboarded} / Прошли урок · {item.learned}</p>
+            </article>
+          ))}
+          <h2 className="mt-5 font-display text-xl">Продолжили обучение вчера</h2>
+          <p className="my-2 text-sm">Новый урок или сцена в указанный день после регистрации, по UTC</p>
+          {stats.invalid_payments > 0 && <p role="alert">Требуют сверки · {stats.invalid_payments}</p>}
+          {access.role === "owner" && <details className="admin-card my-3 p-3" onToggle={event => {
+            if (event.currentTarget.open) void loadLog();
+          }}>
+            <summary>Журнал операций</summary>
+            {log?.length === 0 && <p className="mt-2 text-xs">Записей пока нет</p>}
+            {log?.map(item => <article key={item.id} className="mt-3 break-words text-xs">
+              <strong>{item.action} · № {item.target}</strong>
+              <p>{item.at.slice(0, 19).replace("T", " ")} UTC · {item.actor || "Система"}</p>
+              <p>{item.detail}</p>
+            </article>)}
+          </details>}
+          {Object.entries(stats.retention || {}).map(([day, item]) =>
+            <p key={day}>{day.toUpperCase()} · {item.percent == null ? "нет регистраций" : `${item.percent}% (${item.returned} из ${item.cohort})`}</p>)}
           <h2 className="mt-5 font-display text-2xl">Новые за неделю</h2>
           <WeekChart days={days} />
         </div>
@@ -195,10 +243,10 @@ export function AdminScreen() {
               <p>Telegram: {picked.username ? `@${picked.username}` : "—"} {picked.telegram_id || ""}</p>
               <p>Уровень {picked.level} · серия {picked.streak}</p>
               <p>Premium: {picked.premium ? "активен" : "нет"}{picked.premium_until ? ` до ${picked.premium_until.slice(0, 10)}` : ""}</p>
-              <div className="mt-3 flex gap-2">
+              {access.role === "owner" && <div className="mt-3 flex gap-2">
                 <input className="admin-field w-24" type="number" min={1} value={grantDays} onChange={(event) => setGrantDays(Number(event.target.value))} />
                 <button className="admin-btn h-12 flex-1" type="button" onClick={() => void grant().catch((reason: Error) => notify(reason.message))}>Выдать дни</button>
-              </div>
+              </div>}
               {access.role === "owner" && (
                 <button type="button" className="mt-3 text-sm text-rose-200" onClick={() => void removeUser().catch((reason: Error) => notify(reason.message))}>Удалить аккаунт</button>
               )}
@@ -291,8 +339,8 @@ export function AdminScreen() {
       )}
 
       <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-[#c6f54a]/20 bg-[#07110c]/95 px-2 pb-[max(8px,env(safe-area-inset-bottom))] pt-2 backdrop-blur">
-        <div className="mx-auto grid max-w-[480px] grid-cols-4 gap-1">
-          {TABS.map((item) => (
+        <div className="mx-auto grid max-w-[480px] grid-flow-col auto-cols-fr gap-1">
+          {TABS.filter(item => item.id !== "partners" || access.role === "owner").map((item) => (
             <button key={item.id} type="button" className={`rounded-2xl px-1 py-2 text-[11px] ${tab === item.id ? "bg-[#c6f54a] text-[#10210a]" : "text-[#f3f6ee]/70"}`} onClick={() => setTab(item.id)}>
               {item.label}
             </button>
@@ -303,7 +351,7 @@ export function AdminScreen() {
   );
 }
 
-function Stat({ label, value }: { label: string; value: number }) {
+function Stat({ label, value }: { label: string; value: number | string }) {
   return (
     <div className="admin-card p-3">
       <div className="text-[11px] text-[#f3f6ee]/60">{label}</div>

@@ -11,7 +11,7 @@ def certificate_payload(session: Session, user: User) -> dict:
     if not user.language or user.language not in LANGUAGES:
         return {"eligible": False}
     done = set(session.scalars(select(Progress.node_id).where(Progress.user_id == user.id)).all())
-    chapters = chapters_for(user.language)
+    chapters = [c for c in chapters_for(user.language) if not c.get("optional")]
     cleared = [all(node["id"] in done for node in chapter["nodes"]) for chapter in chapters]
     eligible = bool(cleared and cleared[0])
     full = bool(cleared) and all(cleared)

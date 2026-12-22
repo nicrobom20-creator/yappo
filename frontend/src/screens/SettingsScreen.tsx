@@ -6,29 +6,33 @@ import { Atmosphere, GoldButton } from "../components/World";
 import { useApp } from "../state";
 import type { MascotId, User } from "../types";
 
-const ZONES = [
-  "Europe/Kaliningrad",
-  "Europe/Moscow",
-  "Europe/Samara",
-  "Asia/Yekaterinburg",
-  "Asia/Omsk",
-  "Asia/Novosibirsk",
-  "Asia/Irkutsk",
-  "Asia/Yakutsk",
-  "Asia/Vladivostok",
-  "Asia/Kamchatka",
-];
+const ZONES: Record<string, string> = {
+  UTC: "Всемирное время (UTC)",
+  "Europe/Kaliningrad": "Калининград",
+  "Europe/Moscow": "Москва",
+  "Europe/Samara": "Самара",
+  "Asia/Yekaterinburg": "Екатеринбург",
+  "Asia/Omsk": "Омск",
+  "Asia/Novosibirsk": "Новосибирск",
+  "Asia/Irkutsk": "Иркутск",
+  "Asia/Yakutsk": "Якутск",
+  "Asia/Vladivostok": "Владивосток",
+  "Asia/Kamchatka": "Камчатка",
+};
 
 export function SettingsScreen() {
   const { user, config, setUser, notify } = useApp();
   const navigate = useNavigate();
   const [goal, setGoal] = useState(user?.daily_goal || 15);
-  const [time, setTime] = useState(user?.reminder_time || "19:30");
+  const [time, setTime] = useState(user?.reminders === false ? "" : user?.reminder_time || "19:00");
+  const [hour, minute] = time.split(":");
   const [zone, setZone] = useState(user?.timezone || "Europe/Moscow");
   const [language, setLanguage] = useState(user?.language || "fr");
   const [mascot, setMascot] = useState<MascotId>((user?.mascot || "parrot") as MascotId);
   const [busy, setBusy] = useState(false);
   const [kids, setKids] = useState(Boolean(user?.kids_mode));
+  const [voice, setVoice] = useState(Boolean(user?.consent_voice));
+  const [privateProfile, setPrivateProfile] = useState(Boolean(user?.private_profile));
 
   async function save() {
     setBusy(true);
@@ -37,9 +41,12 @@ export function SettingsScreen() {
         method: "PATCH",
         body: JSON.stringify({
           daily_goal: goal,
-          reminder_time: time,
+          reminders: Boolean(time),
+          reminder_time: time || user?.reminder_time,
           timezone: zone,
           kids_mode: kids,
+          consent_voice: voice,
+          private_profile: privateProfile,
           language,
           mascot,
         }),
@@ -59,7 +66,7 @@ export function SettingsScreen() {
       <div className="min-h-dvh px-4 pb-10 pt-[max(18px,env(safe-area-inset-top))]">
         <button className="text-sm text-cream/75" onClick={() => navigate(-1)}>← профиль</button>
         <h1 className="mt-4 font-display text-5xl leading-none">Ритм и спутник</h1>
-        <p className="mt-2 text-sm text-cream/70">Напоминание придёт в голосе спутника, если в этот день ещё не было испытания. Часовой пояс по умолчанию — Москва.</p>
+        <p className="mt-2 text-sm text-cream/70">Яппо напомнит об уроке в Telegram, если сегодня ты ещё не занимался. Время указано для выбранного часового пояса.</p>
         <div className="mt-4 grid grid-cols-3 gap-2">
           {[5, 10, 15, 20, 30, 45, 60].map((minutes) => (
             <button key={minutes} onClick={() => setGoal(minutes)} className={`choice-btn py-3 ${goal === minutes ? "choice-on" : ""}`}>
@@ -67,19 +74,41 @@ export function SettingsScreen() {
             </button>
           ))}
         </div>
-        <label className="mt-3 block text-xs text-cream/60">
-          Время
-          <input type="time" value={time} onChange={(event) => setTime(event.target.value)} className="glass mt-1 w-full bg-transparent px-3 py-3 text-base text-cream" />
-        </label>
+        <fieldset className="mt-3">
+          <legend className="text-xs text-cream/60">Время напоминания</legend>
+          <div className="mt-1 flex items-center gap-2">
+            <select aria-label="Часы" className="glass flex-1 p-3" value={hour}
+              onChange={event => setTime(event.target.value ? `${event.target.value}:${minute || "00"}` : "")}>
+              <option value="">Выключено</option>
+              {Array.from({ length: 24 }, (_, i) => <option key={i}>{String(i).padStart(2, "0")}</option>)}
+            </select>
+            {time && <>
+              <span>:</span>
+              <select aria-label="Минуты" className="glass flex-1 p-3" value={minute}
+                onChange={event => setTime(`${hour}:${event.target.value}`)}>
+                {Array.from({ length: 60 }, (_, i) => <option key={i}>{String(i).padStart(2, "0")}</option>)}
+              </select>
+            </>}
+          </div>
+        </fieldset>
         <label className="mt-3 block text-xs text-cream/60">
           Часовой пояс
           <select value={zone} onChange={(event) => setZone(event.target.value)} className="glass mt-1 w-full bg-black/40 px-3 py-3 text-cream">
-            {ZONES.map((item) => <option key={item} value={item}>{item}</option>)}
+            {!ZONES[zone] && <option value={zone}>{zone}</option>}
+            {Object.entries(ZONES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select>
         </label>
         <label className="mt-4 flex items-center gap-3 text-sm">
           <input type="checkbox" checked={kids} onChange={(event) => setKids(event.target.checked)} />
           Детский режим: крупнее кнопки и спокойнее текст
+        </label>
+        <label className="mt-4 flex items-center gap-3 text-sm">
+          <input type="checkbox" checked={voice} onChange={event => setVoice(event.target.checked)} />
+          Разрешаю обработку голоса для распознавания речи
+        </label>
+        <label className="mt-4 flex items-center gap-3 text-sm">
+          <input type="checkbox" checked={privateProfile} onChange={event => setPrivateProfile(event.target.checked)} />
+          Скрыть меня в рейтингах других учеников
         </label>
         <h2 className="mt-6 font-display text-3xl">Язык</h2>
         <div className="mt-2 grid gap-2">

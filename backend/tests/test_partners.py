@@ -224,3 +224,49 @@ def test_payout_needs_one_thousand_rubles(session):
     payout = request_payout(session, owner, now=datetime(2026, 2, 1))
     assert Decimal(payout.amount) >= Decimal("1000.00")
     assert payout.status == "requested"
+
+
+def test_concurrent_confirmation_and_payout_reservation(session, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app import db
+
+    monkeypatch.setattr("app.partners.notify_owner", lambda *_: None)
+    owner, partner, _ = _partner(session)
+    buyer = _buyer(session, 7250, "p_engdaily")
+    owner_id = owner.id
+    date = datetime(2026, 1, 1)
+    for i in range(2):
+        session.add(Payment(user_id=buyer.id, order_id=f"order-{i}", amount="1999.00",
+                            plan="year", days=365, is_test=False))
+    session.commit()
+
+    def confirm(i):
+        with db.SessionLocal() as conn:
+            gate.wait(timeout=5)
+            status = apply_payment_event(conn, dict(order_id=f"order-{i}", payment_id=f"pay-{i}",
+                event_type="payment.paid", amount="1999.00", fee="0.00", test=False), now=date)
+            conn.commit()
+            return status
+
+    def request(_):
+        with db.SessionLocal() as conn:
+            u = conn.get(User, owner_id)
+            gate.wait(timeout=5)
+            try:
+                request_payout(conn, u, "1000.00", now=date + timedelta(days=30))
+                return "reserved"
+            except ServiceError as exc:
+                assert exc.status == 400
+                return "rejected"
+
+    gate = Barrier(2)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for i in range(2):
+            assert sorted(pool.map(confirm, [i, i])) == ["duplicate", "ok"]
+        assert sorted(pool.map(request, range(2))) == ["rejected", "reserved"]
+    session.expire_all()
+    assert buyer.premium_until == date + timedelta(days=730)
+    assert session.scalar(select(func.count(PartnerAccrual.id))) == 2
+    assert session.scalar(select(func.count(PartnerPayout.id))) == 1
+    assert balances(session, partner.id, date + timedelta(days=30))["available"] == "999.00"

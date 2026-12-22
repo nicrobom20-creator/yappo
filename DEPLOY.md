@@ -23,7 +23,7 @@
    - `APP_SECRET` — длинная случайная строка
    - `DEMO_MODE` — `false` на бою
    - `BOT_MODE` — `webhook`
-4. База. Для старта оставь `DATABASE_URL=sqlite:////data/yappo.db`: файл лежит на диске сервиса и не пропадёт при перезапуске. Для Postgres создай базу в Render и подставь её `DATABASE_URL` (адрес вида `postgres://...` тоже подойдёт).
+4. База. Для нового SQLite-стенда задай `DATABASE_URL=sqlite:////data/yappo.db`. При обновлении существующего сервиса сохрани его DATABASE_URL. На локальном стенде файл лежит на диске сервиса и не пропадёт при перезапуске. Для Postgres создай базу в Render и подставь её `DATABASE_URL` (адрес вида `postgres://...` тоже подойдёт).
 5. Deploy. Открой `https://твой-сервер.onrender.com/health`. Должно быть `{"ok": true}`.
 6. При старте сервер сам ставит вебхук на `/webhooks/telegram` и кнопку меню «Yappo». Кнопка открывает Mini App. Ссылка друга имеет вид `https://t.me/YappoLang_Bot?start=ref_КОД`.
 

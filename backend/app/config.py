@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     app_secret: str = "dev-only-change-me"
     database_url: str = "sqlite:///./yappo.db"
     demo_mode: bool = True
-    public_demo: bool = True
+    public_demo: bool = False
     expose_docs: bool = False
 
     free_lessons_per_day: int = 3

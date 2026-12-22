@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { haptic } from "../api";
 import { NavLink } from "react-router-dom";
 import { ArrowLeft, ChatCircleDots, Fire, GlobeHemisphereEast, ShieldCheck, SpeakerHigh, SpeakerSlash, Star, User as UserGlyph } from "./icons";
 import { isMuted, setMuted, startAmbient } from "../lib/sound";
@@ -120,6 +121,7 @@ export function BottomNav() {
         <NavLink
           key={item.to}
           to={item.to}
+          onClick={() => haptic("select")}
           end={item.to === "/"}
           className={({ isActive }) => `flat-tab ${isActive ? "is-on" : ""}`}
         >

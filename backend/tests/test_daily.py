@@ -93,3 +93,64 @@ def test_daily_route_requires_a_user(client):
     assert body["uses_free_limit"] is False
     assert body["counts_toward_streak"] is True
     assert 3 <= len(body["tasks"]) <= 4
+
+
+def test_daily_no_answer_leaks_all_languages_and_days(session):
+    from app.course_workshop import DIALOGUES
+    from app.daily import daily_payload
+    from app.content import scene_script
+    user = _user(session, 889)
+    for language in DIALOGUES:
+        user.language = language
+        for day in range(1, 25):
+            moment = datetime(2026, 6, day, 9, tzinfo=timezone.utc)
+            public = daily_payload(user, moment)
+            tasks = daily_tasks(language, moment.date())
+            assert scene_script(language, public["tasks"][-1]["scene"])
+            for view, task in zip(public["tasks"], tasks):
+                assert "answer" not in view and "hint" not in view
+                if task["kind"] == "choice":
+                    assert len(set(view["options"])) == 4 and task["answer"] in view["options"]
+                else:
+                    assert 2 <= len(view["parts"]) <= 5
+                    assert sorted(view["parts"]) == sorted(task["parts"])
+
+
+def test_daily_requires_valid_answers_and_rewards_only_once(session):
+    from app.services import ServiceError
+    import pytest
+    user = _user(session, 888)
+    now = datetime(2026, 6, 2, 9, tzinfo=timezone.utc)
+    tasks = daily_tasks(user.language, now.date())
+    answers = {t["id"]: t["answer"] for t in tasks}
+    for invalid in ({}, {**answers, tasks[0]["id"]: ""}, {**answers, tasks[-1]["id"]: "abc"}):
+        with pytest.raises(ServiceError):
+            finish_daily(session, user, invalid, now)
+    wrong = dict(answers)
+    for task in tasks[:3]:
+        wrong[task["id"]] = next(v for v in task["options"] if v != task["answer"])
+    failed = finish_daily(session, user, wrong, now)
+    assert not failed["counted_for_streak"] and failed["xp"] == 0 and not user.last_study_at
+    assert finish_daily(session, user, answers, now)["xp"] == 8
+    assert finish_daily(session, user, answers, now)["xp"] == 0
+    assert user.xp == 8 and user.streak == 1
+
+
+def test_daily_concurrent_submit(client):
+    from concurrent.futures import ThreadPoolExecutor
+    from app.db import SessionLocal
+    from app.services import _today
+    with SessionLocal() as db:
+        user = _user(db, 8811)
+        token = sign_session(user.id, "test-secret")
+        tasks = daily_tasks(user.language, _today(user, datetime.now(timezone.utc)))
+    answers = {task["id"]: task["answer"] for task in tasks}
+
+    def submit(_):
+        r = client.post("/api/daily/complete", headers={"Authorization": f"Bearer {token}"},
+                        json={"answers": answers})
+        assert r.status_code == 200
+        return r.json()["xp"]
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert sorted(pool.map(submit, range(4))) == [0, 0, 0, 8]

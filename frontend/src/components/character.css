@@ -1,0 +1,29 @@
+.rig { display:block; line-height:0; pointer-events:none; --period:4.8s; }
+.rig > svg { width:100%; height:100%; overflow:visible; transform-origin:50% 92%; }
+.rig-bunny { --period:3.3s; }
+.rig-fox { --period:4.1s; }
+.rig-bear { --period:5.7s; }
+.rig-cat { --period:5s; }
+.rig-mouth { opacity:0; transform-box:fill-box; transform-origin:50% 0; }
+@media (prefers-reduced-motion:no-preference) {
+  .rig-eye { transform-box:fill-box; transform-origin:center; animation:rig-blink var(--period,4.8s) infinite; }
+  .rig-head { transform-origin:140px 181px; animation:rig-nod var(--period) ease-in-out infinite; }
+  .rig-ear { transform-origin:80px 103px; animation:rig-twitch var(--period) ease-in-out infinite; }
+  .rig-hand { transform-origin:65px 193px; animation:rig-wave 1.65s ease-in-out 2; }
+  .rig-wave .p-wing-r, .rig-wave .p-wave { transform-origin:166px 152px; animation:rig-wave 1.65s ease-in-out 2; }
+  .rig .p-tail { transform-origin:120px 208px; animation:rig-tail 2.4s ease-in-out infinite alternate; }
+  .rig-think .rig-head { animation:rig-tilt .55s ease-out both; }
+  .rig-think .parrot { transform:rotate(-8deg); }
+  .rig-celebrate > svg, .rig-jump > svg { animation:rig-hop .75s ease-out 2; }
+  .rig-speaking .rig-mouth { opacity:1; animation:rig-say .59s ease-in-out infinite; }
+  .rig-speaking .p-beak { transform-origin:122px 102px; animation:rig-beak .59s ease-in-out infinite; }
+}
+@keyframes rig-blink { 0%,35%,39%,91%,95%,100% { transform:scaleY(1) } 37%,93% {transform:scaleY(.08)} }
+@keyframes rig-twitch { 0%,64%,79%,100% {transform:rotate(0)} 68% {transform:rotate(-9deg)} 72% {transform:rotate(4deg)} }
+@keyframes rig-wave { 0%,55%,100% {transform:rotate(0)} 12%,38% {transform:rotate(19deg)} 25% {transform:rotate(-8deg)} }
+@keyframes rig-tail { from {transform:rotate(-7deg)} to {transform:rotate(7deg)} }
+@keyframes rig-nod { 0%,52%,100% {transform:rotate(0)} 28% {transform:translateY(-3px) rotate(3deg)} 77% {transform:rotate(-4deg)} }
+@keyframes rig-tilt { to {transform:rotate(-10deg)} }
+@keyframes rig-hop { 0%,100% {transform:translateY(0)} 32% {transform:translateY(-8%)} 69% {transform:translateY(0) scaleY(.96)} }
+@keyframes rig-say { 0%,45%,100% {transform:scaleY(.1)} 23% {transform:scaleY(.95)} 65% {transform:scaleY(.65)} }
+@keyframes rig-beak { 0%,45%,100% {transform:translateY(0)} 23% {transform:translateY(5px) rotate(3deg)} 65% {transform:translateY(3px)} }

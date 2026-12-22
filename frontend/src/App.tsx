@@ -2,7 +2,6 @@ import { AnimatePresence, motion } from "framer-motion";
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { useLocation, useNavigate, useRoutes } from "react-router-dom";
 import { readStartParam } from "./api";
-import { CityScene } from "./components/CityScene";
 import { BottomNav } from "./components/Shell";
 import { OPEN_IN_BOT } from "./api";
 import { prefersReducedMotion } from "./lib/motion";
@@ -25,6 +24,7 @@ const PricingPage = lazy(() => import("./screens/LegalScreen").then((m) => ({ de
 const AdminScreen = lazy(() => import("./screens/AdminScreen").then((m) => ({ default: m.AdminScreen })));
 const ShopScreen = lazy(() => import("./screens/ShopScreen").then((m) => ({ default: m.ShopScreen })));
 const CallScreen = lazy(() => import("./screens/CallScreen").then((m) => ({ default: m.CallScreen })));
+const DailyScreen = lazy(() => import("./screens/DailyScreen").then((m) => ({ default: m.DailyScreen })));
 const WordsScreen = lazy(() => import("./screens/WordsScreen").then((m) => ({ default: m.WordsScreen })));
 const LeagueScreen = lazy(() => import("./screens/LeagueScreen").then((m) => ({ default: m.LeagueScreen })));
 const DuelScreen = lazy(() => import("./screens/DuelScreen").then((m) => ({ default: m.DuelScreen })));
@@ -44,7 +44,7 @@ export function App() {
   const { ready, error, user, boot, toast } = useApp();
   const location = useLocation();
   const navigate = useNavigate();
-  const hideNav = /^\/(trial|story|premium|friends|settings|board|admin|call|subscription|pet|postcard|gift|mistakes|rescue)/.test(location.pathname);
+  const hideNav = /^\/(trial|story|premium|friends|settings|board|admin|daily|call|subscription|pet|postcard|gift|mistakes|rescue)/.test(location.pathname);
 
   useEffect(() => {
     const start = readStartParam();
@@ -66,6 +66,7 @@ export function App() {
     { path: "/admin", element: <AdminScreen /> },
     { path: "/shop", element: <ShopScreen /> },
     { path: "/call", element: <CallScreen /> },
+    { path: "/daily", element: <DailyScreen /> },
     { path: "/words", element: <WordsScreen /> },
     { path: "/league", element: <LeagueScreen /> },
     { path: "/duel", element: <DuelScreen /> },
@@ -137,7 +138,9 @@ export function App() {
   if (!user || !user.onboarded) {
     return (
       <Suspense fallback={<Splash label="Собираем карту…" />}>
-        <Onboarding />
+        <div className="night mx-auto min-h-dvh max-w-[480px]"><Onboarding />
+          {toast && <div role="status" className="fixed inset-x-4 bottom-6 z-50 mx-auto max-w-sm rounded-xl bg-ink p-3 text-center text-cream">{toast}</div>}
+        </div>
       </Suspense>
     );
   }
@@ -164,7 +167,7 @@ export function App() {
             exit={{ opacity: 0 }}
             role="status"
             aria-live="polite"
-            className="flat-card fixed inset-x-6 bottom-24 z-[70] px-4 py-3 text-center text-sm font-bold leading-snug"
+            className={`flat-card pointer-events-none fixed inset-x-6 z-[70] mx-auto max-w-sm px-4 py-3 text-center text-sm font-bold leading-snug ${hideNav ? "top-[max(14px,env(safe-area-inset-top))]" : "bottom-24"}`}
           >
             {toast}
           </motion.div>
@@ -176,8 +179,7 @@ export function App() {
 
 function Splash({ label, children }: { label: string; children?: ReactNode }) {
   return (
-    <div className="relative grid min-h-dvh place-items-center px-6 text-center">
-      <CityScene language="world" />
+    <div className="night relative grid min-h-dvh place-items-center px-6 text-center">
       <div className="relative z-10">
         <div className="font-display text-5xl font-extrabold text-cream">Yappo</div>
         <p className="mt-2 text-lg font-bold text-cream/75">{label}</p>

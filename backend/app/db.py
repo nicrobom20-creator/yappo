@@ -58,6 +58,9 @@ def init_db() -> None:
     _migrate_usage(engine)
     _migrate_payments(engine)
     _migrate_game_results(engine)
+    if "language" not in {col["name"] for col in inspect(engine).get_columns("duels")}:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE duels ADD COLUMN language VARCHAR(8) NOT NULL DEFAULT 'en'"))
     _backfill_public_ids()
     _backfill_wardrobe()
 
@@ -84,6 +87,8 @@ def _migrate_users(engine) -> None:
         "coins": "INTEGER NOT NULL DEFAULT 0",
         "equipped": "VARCHAR(32) DEFAULT ''",
         "last_chest_date": "DATE",
+        "acquisition_source": "VARCHAR(24) NOT NULL DEFAULT ''",
+        "private_profile": kids,
         "kids_mode": kids,
         "boost_freeze": "INTEGER NOT NULL DEFAULT 0",
         "boost_double": "INTEGER NOT NULL DEFAULT 0",

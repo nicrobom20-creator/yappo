@@ -140,10 +140,11 @@ export function readStartParam(): string {
 export function haptic(kind: "light" | "medium" | "success" | "error" | "select") {
   const hapticFeedback = window.Telegram?.WebApp?.HapticFeedback;
   if (!hapticFeedback) return;
-  if (kind === "select") {
-    hapticFeedback.selectionChanged?.();
-    return;
+  try {
+    if (kind === "select") hapticFeedback.selectionChanged?.();
+    else if (kind === "light" || kind === "medium") hapticFeedback.impactOccurred(kind);
+    else hapticFeedback.notificationOccurred(kind);
+  } catch {
+    // Older Telegram clients may expose the API but reject the call.
   }
-  if (kind === "light" || kind === "medium") hapticFeedback.impactOccurred(kind);
-  else hapticFeedback.notificationOccurred(kind);
 }

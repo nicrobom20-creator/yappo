@@ -10,9 +10,11 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.locking import locked_row
+
 from app.clock import naive_utc
 from app.config import get_settings
-from app.leveling import boss_steps, effective_band, hint_for, is_city_boss, steps_for, story_lines
+from app.leveling import resolve_band, boss_steps, effective_band, hint_for, is_city_boss, steps_for, story_lines
 from app.content import (
     LANGUAGES,
     MASCOTS,
@@ -91,12 +93,13 @@ def is_demo_guest(user: User) -> bool:
     return int(user.telegram_id or 0) >= DEMO_ID_BASE
 
 
-def _usage(session: Session, user: User, today) -> UsageDay:
+def _usage(session: Session, user: User, today, *, read_only=False) -> UsageDay:
     row = session.scalar(select(UsageDay).where(UsageDay.user_id == user.id, UsageDay.day == today))
     if row is None:
         row = UsageDay(user_id=user.id, day=today, lessons=0, chats=0, hints=0)
-        session.add(row)
-        session.flush()
+        if not read_only:
+            session.add(row)
+            session.flush()
     return row
 
 
@@ -169,7 +172,7 @@ def limits_for(user: User, now: datetime | None = None) -> dict:
 
 def usage_view(session: Session, user: User, now: datetime | None = None) -> dict:
     today = _today(user, now)
-    row = _usage(session, user, today)
+    row = _usage(session, user, today, read_only=True)
     caps = limits_for(user, now)
     return {
         "day": today.isoformat(),
@@ -195,6 +198,7 @@ def spend_hint(session: Session, user: User, lesson_id: str, step_index: int, st
         steps = steps + boss_steps(node, user)
     if not 0 <= int(step_index) < len(steps):
         raise ServiceError(400, "Нет такого шага")
+    user = locked_row(session, User, User.id == user.id)
     today = _today(user, now)
     row = _usage(session, user, today)
     limit = 10 if is_premium(user, now) else 5
@@ -272,6 +276,8 @@ def serialize_user(session: Session, user: User, now: datetime | None = None) ->
         "boosts": {"freeze": user.boost_freeze or 0, "double": user.boost_double or 0},
         "pet": pet_view(user.xp),
         "kids_mode": bool(user.kids_mode),
+        "private_profile": bool(user.private_profile),
+        "consent_voice": bool(user.consent_voice_at),
         "look": {"name": user.look_name or "", "tint": user.look_tint or ""},
         "access": _access_view(session, user),
         "usage": usage_view(session, user, now_n),
@@ -341,6 +347,10 @@ def get_or_create_user(
             user = candidate
             created = True
     if created and user is not None:
+        from app.analytics import CAMPAIGNS
+
+        if telegram_id > 0 and start_param in CAMPAIGNS:
+            user.acquisition_source = start_param
         referrer = find_referrer(session, parse_ref(start_param))
         if referrer and referrer.id != user.id:
             user.referred_by_id = referrer.id
@@ -382,6 +392,8 @@ def _clean_email(email: str) -> str:
 def _clean_password(password: str) -> str:
     if not password or len(password) < 8 or len(password) > 128:
         raise ServiceError(400, "Пароль от 8 символов")
+    if len(password.encode("utf-8")) > 72:
+        raise ServiceError(400, "Пароль слишком длинный. Максимум 72 байта в UTF-8.")
     return password
 
 
@@ -519,22 +531,28 @@ def _apply_profile(user: User, data: dict, *, require: bool) -> None:
         user.placement_level = placement
     if "kids_mode" in data and data.get("kids_mode") is not None:
         user.kids_mode = bool(data["kids_mode"])
+    if data.get("private_profile") is not None:
+        user.private_profile = bool(data["private_profile"])
     age = data.get("age_band", None)
     if age:
         if age not in {"under14", "teen", "adult"}:
             raise ServiceError(400, "Неизвестная возрастная группа")
+        if user.age_band in {"under14", "teen"} and age != user.age_band:
+            raise ServiceError(400, "Для изменения возрастной группы обратись в поддержку")
         user.age_band = age
         if age == "under14":
             user.kids_mode = True
+    if user.age_band == "under14":
+        user.kids_mode = True
     consent_terms = data.get("consent_terms", None)
     consent_voice = data.get("consent_voice", None)
     if require and (age or consent_terms is not None or consent_voice is not None):
-        if age not in {"under14", "teen", "adult"} or not consent_terms or not consent_voice:
-            raise ServiceError(400, "Нужны возраст и согласие на условия и обработку голоса")
+        if age not in {"under14", "teen", "adult"} or not consent_terms:
+            raise ServiceError(400, "Нужны возраст и согласие на условия")
     if consent_terms:
         user.consent_terms_at = naive_utc()
-    if consent_voice:
-        user.consent_voice_at = naive_utc()
+    if consent_voice is not None:
+        user.consent_voice_at = (user.consent_voice_at or naive_utc()) if consent_voice else None
     if "reminders" in data and data.get("reminders") is not None:
         user.reminders_on = bool(data["reminders"])
     look_name = data.get("look_name", None)
@@ -579,7 +597,7 @@ def public_payload() -> dict:
                 "city": lang["city"],
                 "country": lang["country"],
                 "tts": lang["tts"],
-                "available": lang["code"] == "en",
+                "available": True,
             }
             for lang in LANGUAGES.values()
         ],
@@ -592,10 +610,10 @@ def path_payload(session: Session, user: User) -> dict:
     done = _done(session, user.id)
     meta = language_meta(user.language)
     chapters = []
+    flat = ordered_nodes(user.language)
+    index_of = {item["id"]: i for i, item in enumerate(flat)}
     for chapter in chapters_for(user.language):
         nodes = []
-        flat = ordered_nodes(user.language)
-        index_of = {item["id"]: i for i, item in enumerate(flat)}
         lesson_total = 0
         lesson_done = 0
         for node in chapter["nodes"]:
@@ -645,7 +663,8 @@ def lesson_payload(session: Session, user: User, lesson_id: str) -> dict:
     node = get_node(lesson_id)
     if node is None or node["kind"] != "lesson" or node["language"] != user.language:
         raise ServiceError(404, "Урок не найден")
-    if not is_playable(lesson_id, _done(session, user.id)):
+    done = _done(session, user.id)
+    if not is_playable(lesson_id, done):
         raise ServiceError(403, "Этот урок ещё закрыт")
     if _city_locked(user, node):
         raise ServiceError(403, "Этот город открыт с Premium")
@@ -665,6 +684,7 @@ def lesson_payload(session: Session, user: User, lesson_id: str) -> dict:
         "language": user.language,
         "band": band,
         "boss": boss,
+        "replay": lesson_id in done,
         "steps": steps,
     }
 
@@ -693,8 +713,17 @@ def _next_node(user: User, node_id: str, done: set[str]) -> dict | None:
     for index, node in enumerate(nodes):
         if node["id"] != node_id or index + 1 >= len(nodes):
             continue
-        nxt = nodes[index + 1]
-        if node_status(nodes, index + 1, done) == "current":
+        target = index + 1
+        if node["chapter_id"].endswith("-workshop"):
+            if nodes[target]["chapter_id"] != node["chapter_id"]:
+                return None
+        else:
+            while target < len(nodes) and nodes[target]["chapter_id"].endswith("-workshop"):
+                target += 1
+        if target >= len(nodes):
+            return None
+        nxt = nodes[target]
+        if node_status(nodes, target, done) == "current" and not _city_locked(user, nxt):
             return {"id": nxt["id"], "kind": nxt["kind"], "title": nxt["title"]}
     return None
 
@@ -723,14 +752,14 @@ def _finish_chapter_rewards(session: Session, user: User, node: dict, done: set[
     chapters = chapters_for(user.language)
     opened = None
     for item in chapters:
-        if item["index"] == chapter["index"] + 1:
+        if not item.get("optional") and item["index"] == chapter["index"] + 1:
             opened = item["id"]
     return gained, opened, unlocked
 
 
 def _claim_daily(session: Session, user: User, today, now: datetime) -> list[dict]:
     """Grant one-time daily quest XP when the condition is already true."""
-    row = _usage(session, user, today)
+    row = _usage(session, user, today, read_only=True)
     start = _day_start_utc(user, today)
     xp_today = session.scalar(
         select(func.coalesce(func.sum(XpEvent.amount), 0)).where(
@@ -792,16 +821,26 @@ def _mark_studied(user: User, now: datetime, today) -> None:
 
 
 def complete_lesson(session: Session, user: User, lesson_id: str, mistakes: int, combo: int = 0, now: datetime | None = None) -> dict:
+    user = locked_row(session, User, User.id == user.id)
     if not user.onboarded:
         raise ServiceError(400, "Сначала пройди знакомство")
     node = get_node(lesson_id)
     if node is None or node["kind"] != "lesson" or node["language"] != user.language:
         raise ServiceError(404, "Урок не найден")
+    if _city_locked(user, node):
+        raise ServiceError(403, "Этот город открыт с Premium")
     done = _done(session, user.id)
     if not is_playable(lesson_id, done):
         raise ServiceError(403, "Этот урок ещё закрыт")
     now_n = naive_utc(now)
     today = _today(user, now or datetime.now(timezone.utc))
+    if lesson_id in done:
+        session.commit()  # close the new check even on a replay
+        return {
+            "xp_gained": 0, "chapter_xp": 0, "perfect": False, "replay": True,
+            "user": serialize_user(session, user, now_n), "unlocked_achievements": [],
+            "quests": [], "chapter_unlocked": None, "next": _next_node(user, lesson_id, done),
+        }
     row = _usage(session, user, today)
     cap = limits_for(user, now_n)["lessons"]
     if cap is not None and row.lessons >= cap:
@@ -811,38 +850,30 @@ def complete_lesson(session: Session, user: User, lesson_id: str, mistakes: int,
             "message": f"На сегодня бесплатные испытания закончились ({cap} из {cap}). Premium снимает лимит.",
         })
     mistakes = max(0, min(int(mistakes), 30))
-    existing = session.scalar(
-        select(Progress).where(Progress.user_id == user.id, Progress.node_id == lesson_id)
-    )
     perfect = mistakes == 0
-    if existing is None:
-        gained = node["xp"] + (5 if perfect else 0)
-        streak = max(0, min(int(combo or 0), 20))
-        if streak >= 8:
-            gained = int(gained * 2)
-        elif streak >= 4:
-            gained = int(gained * 1.5)
-        session.add(Progress(
-            user_id=user.id, node_id=lesson_id, mistakes=mistakes, xp=gained, completed_at=now_n,
-        ))
-        already = False
-        user.coins = (user.coins or 0) + 8
-        from app.engagement import grant_cracker
+    gained = node["xp"] + (5 if perfect else 0)
+    streak = max(0, min(int(combo or 0), 20))
+    if streak >= 8:
+        gained = int(gained * 2)
+    elif streak >= 4:
+        gained = int(gained * 1.5)
+    user.coins = (user.coins or 0) + 8
+    from app.engagement import grant_cracker
 
-        grant_cracker(user, today)
-        if user.boost_double:
-            gained *= 2
-            user.boost_double -= 1
-    else:
-        gained = 5
-        already = True
+    grant_cracker(user, today)
+    if user.boost_double:
+        gained *= 2
+        user.boost_double -= 1
+    session.add(Progress(
+        user_id=user.id, node_id=lesson_id, mistakes=mistakes, xp=gained, completed_at=now_n,
+    ))
     row.lessons += 1
     _add_xp(session, user, gained, f"lesson:{lesson_id}", now_n)
     done.add(lesson_id)
     chapter_xp, opened, chapter_badges = _finish_chapter_rewards(session, user, node, done, now_n)
     _mark_studied(user, now_n, today)
     badges = _sync_achievements(session, user, now_n, ["first_lesson"])
-    if perfect and not already:
+    if perfect:
         item = _unlock(session, user, "perfect", now_n)
         if item:
             badges.append(item)
@@ -854,8 +885,8 @@ def complete_lesson(session: Session, user: User, lesson_id: str, mistakes: int,
     return {
         "xp_gained": gained + chapter_xp,
         "chapter_xp": chapter_xp,
-        "perfect": perfect and not already,
-        "replay": already,
+        "perfect": perfect,
+        "replay": False,
         "user": serialize_user(session, user, now_n),
         "unlocked_achievements": badges,
         "quests": quests,
@@ -865,11 +896,14 @@ def complete_lesson(session: Session, user: User, lesson_id: str, mistakes: int,
 
 
 def complete_story(session: Session, user: User, story_id: str, now: datetime | None = None) -> dict:
+    user = locked_row(session, User, User.id == user.id)
     if not user.onboarded:
         raise ServiceError(400, "Сначала пройди знакомство")
     node = get_node(story_id)
     if node is None or node["kind"] != "story" or node["language"] != user.language:
         raise ServiceError(404, "Сцена не найдена")
+    if _city_locked(user, node):
+        raise ServiceError(403, "Этот город открыт с Premium")
     done = _done(session, user.id)
     if not is_playable(story_id, done):
         raise ServiceError(403, "Эта сцена ещё закрыта")
@@ -881,7 +915,8 @@ def complete_story(session: Session, user: User, story_id: str, now: datetime | 
         session.add(Progress(user_id=user.id, node_id=story_id, mistakes=0, xp=gained, completed_at=now_n))
         _add_xp(session, user, gained, f"story:{story_id}", now_n)
     done.add(story_id)
-    _mark_studied(user, now_n, today)
+    if not existing:
+        _mark_studied(user, now_n, today)
     badges = _sync_achievements(session, user, now_n)
     session.commit()
     return {
@@ -892,12 +927,50 @@ def complete_story(session: Session, user: User, story_id: str, now: datetime | 
     }
 
 
+def study_plan(session: Session, user: User, today, done, can_start: bool) -> list:
+    """A short queue with evidence for each suggestion, recalculated after practice."""
+    from app.models import StudyCheck, WordCard, Mistake
+
+    items = []
+    due = session.scalar(select(func.count(WordCard.id)).where(
+        WordCard.user_id == user.id, WordCard.due <= today))
+    if due:
+        items.append(dict(title="Повтори слова", reason=f"Карточек на сегодня · {due}", url="/words"))
+    missed = session.scalar(select(Mistake).where(
+        Mistake.user_id == user.id, Mistake.misses > 0).order_by(
+        Mistake.misses.desc(), Mistake.last_at.desc()).limit(1))
+    if missed:
+        items.append(dict(title="Разбери ошибки", reason=f"Трудная фраза · {missed.phrase}", url="/mistakes"))
+    # Replaying without mistakes retires the suggestion, without altering first-pass XP.
+    weak = session.scalars(select(Progress.node_id).outerjoin(StudyCheck,
+        (StudyCheck.user_id == Progress.user_id) & (StudyCheck.node_id == Progress.node_id)
+    ).where(Progress.user_id == user.id, Progress.node_id.startswith(user.language + "-"),
+            Progress.mistakes > 0, (StudyCheck.completed_at.is_(None)) | (StudyCheck.mistakes > 0)
+    ).order_by(Progress.mistakes.desc(), Progress.completed_at.desc()).limit(10))
+    for key in weak:
+        node = get_node(key)
+        if node and node["kind"] == "lesson" and not _city_locked(user, node):
+            items.append(dict(title=node["title"], reason="В проверке были ошибки. Повтори без расхода лимита.",
+                              url="/trial/" + key))
+            break
+    nodes = ordered_nodes(user.language)
+    for i, node in enumerate(nodes):
+        if node_status(nodes, i, done) != "current" or _city_locked(user, node):
+            continue
+        if not can_start and node["kind"] == "lesson":
+            continue
+        path = "/story/" if node["kind"] == "story" else "/trial/"
+        items.append(dict(title=node["title"], reason="Следующий шаг на карте", url=path + node["id"]))
+        break
+    return items[:max(1, min(4, (user.daily_goal or 10) // 5))]
+
+
 def quests_payload(session: Session, user: User, now: datetime | None = None) -> dict:
     if not user.language:
         raise ServiceError(400, "Сначала выбери язык")
     now_n = naive_utc(now)
     today = _today(user, now or datetime.now(timezone.utc))
-    row = _usage(session, user, today)
+    row = _usage(session, user, today, read_only=True)
     start = _day_start_utc(user, today)
     xp_today = session.scalar(
         select(func.coalesce(func.sum(XpEvent.amount), 0)).where(
@@ -934,11 +1007,7 @@ def quests_payload(session: Session, user: User, now: datetime | None = None) ->
     for chapter in chapters_for(user.language):
         ids = [node["id"] for node in chapter["nodes"]]
         finished = sum(1 for item in ids if item in done)
-        if chapter["index"] == 1:
-            quest_open = True
-        else:
-            previous = chapters_for(user.language)[chapter["index"] - 2]
-            quest_open = all(node["id"] in done for node in previous["nodes"])
+        quest_open = is_playable(ids[0], done) and not _city_locked(user, chapter["nodes"][0])
         story.append({
             "id": chapter["id"],
             "title": chapter["quest_title"],
@@ -950,7 +1019,9 @@ def quests_payload(session: Session, user: User, now: datetime | None = None) ->
             "done": finished == len(ids),
             "unlocked": quest_open,
         })
-    return {"daily": daily, "story": story, "usage": usage_view(session, user, now_n)}
+    cap = limits_for(user, now_n)["lessons"]
+    plan = study_plan(session, user, today, done, cap is None or row.lessons < cap)
+    return {"daily": daily, "story": story, "plan": plan, "usage": usage_view(session, user, now_n)}
 
 
 async def send_chat(
@@ -961,12 +1032,12 @@ async def send_chat(
     text: str,
     history: list[dict],
     hint_only: bool,
+    focus: str = "dialogue",
     now: datetime | None = None,
 ) -> dict:
     if not user.onboarded or not user.language:
         raise ServiceError(400, "Сначала выбери язык")
-    known = {item["id"] for item in scenes_for(user.language)}
-    if scene not in known:
+    if not scene_script(user.language, scene):
         raise ServiceError(404, "Нет такой сцены")
     clean_history = []
     for item in (history or [])[-8:]:
@@ -980,20 +1051,28 @@ async def send_chat(
     today = _today(user, now or datetime.now(timezone.utc))
     mascot_name = MASCOTS.get(user.mascot, MASCOTS["parrot"])["name"]
     if hint_only or not text.strip():
-        result = demo_reply(user.language, scene, clean_history, "")
+        result = demo_reply(user.language, scene, clean_history, "", focus)
         result["usage"] = usage_view(session, user, now_n)
         return result
     if len(text) > 400:
         raise ServiceError(400, "Слишком длинное сообщение")
+    user = locked_row(session, User, User.id == user.id)
     row = _usage(session, user, today)
     cap = limits_for(user, now_n)["chat"]
     if cap is not None and row.chats >= cap:
+        session.rollback()  # release the quota lock before FastAPI schedules cleanup
         raise ServiceError(429, {
             "code": "limit",
             "kind": "chat",
             "message": f"Бесплатные сообщения на сегодня закончились ({cap} из {cap}). Premium снимает лимит.",
         })
     row.chats += 1
+    # Reserve quota before awaiting a provider. No DB lock across a network request.
+    recent = session.scalar(select(Progress.node_id).where(
+        Progress.user_id == user.id, Progress.mistakes > 0,
+        Progress.node_id.startswith(user.language + "-")).order_by(Progress.completed_at.desc()).limit(1))
+    weak_skill = (get_node(recent) or {}).get("skill", "") if recent else ""
+    session.commit()
     result = await chat_reply(
         get_settings(),
         language=user.language,
@@ -1002,7 +1081,11 @@ async def send_chat(
         user_text=text.strip(),
         mascot_name=mascot_name,
         mascot_id=user.mascot or "parrot",
+        band=resolve_band(user),
+        local_only=user.kids_mode or user.age_band != "adult",
+        focus=focus, weak_skill=weak_skill,
     )
+    user = locked_row(session, User, User.id == user.id)
     badges = []
     item = _unlock(session, user, "chat", now_n)
     if item:
@@ -1036,6 +1119,7 @@ async def voice_turn(
         raise ServiceError(400, "Слишком длинное сообщение")
     now_n = naive_utc(now)
     today = _today(user, now or datetime.now(timezone.utc))
+    user = locked_row(session, User, User.id == user.id)
     row = _usage(session, user, today)
     limit = None if is_premium(user, now_n) else 180
     used = int(row.call_seconds or 0)
@@ -1048,6 +1132,7 @@ async def voice_turn(
         if body.strip():
             clean_history.append({"role": role, "text": body})
     if not text.strip():
+        session.commit()
         return {
             "reply": script["opening"],
             "correction": None,
@@ -1057,12 +1142,15 @@ async def voice_turn(
             "user": serialize_user(session, user, now_n),
         }
     if limit is not None and used >= limit:
+        session.rollback()
         raise ServiceError(429, {
             "code": "call",
             "message": "Минуты на сегодня закончились. Завтра снова можно позвонить.",
             "call_seconds": used,
             "call_limit": limit,
         })
+    row.call_seconds = used + 12 if limit is None else min(limit, used + 12)
+    session.commit()
     mascot_name = MASCOTS.get(user.mascot, MASCOTS["parrot"])["name"]
     try:
         result = await asyncio.wait_for(
@@ -1074,17 +1162,18 @@ async def voice_turn(
                 user_text=text.strip(),
                 mascot_name=mascot_name,
                 mascot_id=user.mascot or "parrot",
+                band=resolve_band(user),
+                local_only=user.kids_mode or user.age_band != "adult",
             ),
             timeout=1.7,
         )
     except (asyncio.TimeoutError, KeyError):
         result = demo_reply(user.language, scene, clean_history, text.strip())
-    row.call_seconds = used + 12 if limit is None else min(limit, used + 12)
-    session.commit()
     return {
         "reply": result.get("reply") or "",
         "correction": result.get("correction"),
         "hint_ru": result.get("hint_ru") or "",
+        "source": result.get("source", "demo"),
         "call_seconds": row.call_seconds,
         "call_limit": limit,
         "user": serialize_user(session, user, now_n),
@@ -1092,52 +1181,8 @@ async def voice_turn(
 
 
 def leaderboard(session: Session, user: User, scope: str, now: datetime | None = None) -> dict:
-    now_n = naive_utc(now)
-    since = now_n - timedelta(days=7)
-    rows = session.execute(
-        select(XpEvent.user_id, func.sum(XpEvent.amount))
-        .where(XpEvent.created_at >= since)
-        .group_by(XpEvent.user_id)
-    ).all()
-    weekly = {uid: int(total or 0) for uid, total in rows}
-    if scope == "friends":
-        ids = {user.id}
-        if user.referred_by_id:
-            ids.add(user.referred_by_id)
-        ids.update(session.scalars(select(User.id).where(User.referred_by_id == user.id)))
-        people = session.scalars(select(User).where(User.id.in_(ids))).all()
-    else:
-        people = session.scalars(select(User).order_by(User.xp.desc()).limit(40)).all()
-    board = []
-    for person in people:
-        mascot = MASCOTS.get(person.mascot, {})
-        board.append({
-            "id": person.public_id or "",
-            "name": person.first_name or "Ученик",
-            "mascot": person.mascot or "parrot",
-            "mascot_name": mascot.get("name", "Яппо"),
-            "xp": person.xp,
-            "weekly_xp": weekly.get(person.id, 0),
-            "streak": person.streak,
-            "you": person.id == user.id,
-        })
-    board.sort(key=lambda item: (item["weekly_xp"], item["xp"]), reverse=True)
-    if scope != "friends":
-        board = board[:20]
-        if not any(item["you"] for item in board):
-            mascot = MASCOTS.get(user.mascot, {})
-            board.append({
-                "id": user.public_id or "",
-                "name": user.first_name or "Ученик",
-                "mascot": user.mascot or "parrot",
-                "mascot_name": mascot.get("name", "Яппо"),
-                "xp": user.xp,
-                "weekly_xp": weekly.get(user.id, 0),
-                "streak": user.streak,
-                "you": True,
-            })
-    for index, item in enumerate(board, start=1):
-        item["rank"] = index
+    from app.ranking import weekly_board
+    board = weekly_board(session, user, naive_utc(now), friends=scope == "friends")
     return {"scope": "friends" if scope == "friends" else "all", "entries": board}
 
 
@@ -1163,11 +1208,11 @@ def referrals_payload(session: Session, user: User) -> dict:
         "days_earned": days,
         "friends": [
             {
-                "name": person.first_name or "Ученик",
+                "name": f"Участник {index}",
                 "onboarded": bool(person.onboarded),
                 "paid": person.id in paid_ids,
             }
-            for person in invited
+            for index, person in enumerate(invited, 1)
         ],
     }
 
@@ -1186,22 +1231,16 @@ def admin_stats(session: Session, now: datetime | None = None) -> dict:
     premium = session.scalar(
         select(func.count()).select_from(User).where(User.premium_until.is_not(None), User.premium_until > now_n)
     ) or 0
-    paid = session.scalars(select(Payment).where(Payment.status == "paid")).all()
-    revenue = 0
-    test_paid = 0
-    for item in paid:
-        if item.is_test:
-            test_paid += 1
-            continue
-        try:
-            revenue += int(round(float(item.amount) * 100))
-        except ValueError:
-            continue
+    from app.analytics import revenue
+    totals = revenue(session)
+    test_paid = session.scalar(select(func.count(Payment.id)).where(
+        Payment.status == "paid", Payment.is_test.is_(True))) or 0
     return {
         "users": int(users),
         "active_today": int(active),
         "premium": int(premium),
-        "revenue_rub": f"{revenue / 100:.2f}",
+        "revenue_rub": f"{totals['revenue_rub']:.2f}",
+        "stars_received": totals["stars_received"],
         "test_paid": test_paid,
     }
 

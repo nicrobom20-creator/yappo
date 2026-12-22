@@ -13,11 +13,12 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.clock import naive_utc
 from app.db import Base
 
 
 def utcnow() -> datetime:
-    return datetime.utcnow()
+    return naive_utc()
 
 
 class User(Base):
@@ -57,6 +58,8 @@ class User(Base):
     equipped_slots: Mapped[str] = mapped_column(Text, default="")
     claimed_sets: Mapped[str] = mapped_column(Text, default="")
     last_chest_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    acquisition_source: Mapped[str] = mapped_column(String(24), default="")
+    private_profile: Mapped[bool] = mapped_column(Boolean, default=False)
     kids_mode: Mapped[bool] = mapped_column(Boolean, default=False)
     boost_freeze: Mapped[int] = mapped_column(Integer, default=0)
     boost_double: Mapped[int] = mapped_column(Integer, default=0)
@@ -98,6 +101,7 @@ class Duel(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     code: Mapped[str] = mapped_column(String(8), unique=True, index=True)
+    language: Mapped[str] = mapped_column(String(8), default="en", server_default="en")
     host_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     guest_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     host_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -115,7 +119,7 @@ class WordCard(Base):
     front: Mapped[str] = mapped_column(String(180))
     back: Mapped[str] = mapped_column(String(180))
     box: Mapped[int] = mapped_column(Integer, default=1)
-    due: Mapped[date] = mapped_column(Date, default=lambda: datetime.utcnow().date())
+    due: Mapped[date] = mapped_column(Date, default=lambda: naive_utc().date())
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -395,3 +399,30 @@ class ReferralReward(Base):
     kind: Mapped[str] = mapped_column(String(32))
     amount: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class StudyCheck(Base):
+    """One bounded checkpoint per learner and course node."""
+    __tablename__ = "study_checks"
+    __table_args__ = (UniqueConstraint("user_id", "node_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    node_id: Mapped[str] = mapped_column(String(64))
+    token: Mapped[str] = mapped_column(String(32), unique=True)
+    questions: Mapped[str] = mapped_column(Text)
+    mistakes: Mapped[int] = mapped_column(default=0)
+    started_at: Mapped[datetime] = mapped_column(default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+
+class AuditEntry(Base):
+    """Append-only at the application layer. No credentials or payout details."""
+    __tablename__ = "audit_entries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor: Mapped[int] = mapped_column(BigInteger)
+    action: Mapped[str] = mapped_column(String(48))
+    target: Mapped[int] = mapped_column(BigInteger)
+    detail: Mapped[str] = mapped_column(String(96), default="")
+    created_at: Mapped[datetime] = mapped_column(default=utcnow, index=True)

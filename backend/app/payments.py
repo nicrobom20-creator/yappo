@@ -7,6 +7,8 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.locking import locked_row
+
 from app.clock import naive_utc
 from app.config import Settings
 from app.gamification import extend_premium
@@ -18,7 +20,10 @@ logger = logging.getLogger("yappo.payments")
 
 def money(value: str | int | float | Decimal) -> Decimal:
     try:
-        return Decimal(str(value)).quantize(Decimal("0.01"))
+        amount = Decimal(str(value))
+        if not amount.is_finite():
+            raise ValueError("bad amount")
+        return amount.quantize(Decimal("0.01"))
     except (InvalidOperation, ValueError):
         raise ValueError("bad amount") from None
 
@@ -210,7 +215,7 @@ def apply_payment_event(session: Session, event: dict, *, now: datetime | None =
     now = naive_utc(now)
     event_type = _event_type(event)
     order_id = str(event.get("order_id") or "")
-    payment = session.scalar(select(Payment).where(Payment.order_id == order_id))
+    payment = locked_row(session, Payment, Payment.order_id == order_id)
     if payment is None:
         return "unknown_order"
 
@@ -226,11 +231,15 @@ def apply_payment_event(session: Session, event: dict, *, now: datetime | None =
     if currency != payment.currency.upper():
         return "currency_mismatch"
 
-    incoming_test = bool(event.get("test"))
+    incoming_test = event.get("test")
+    if not isinstance(incoming_test, bool):
+        return "test_mismatch"
     if incoming_test != bool(payment.is_test):
         return "test_mismatch"
 
     provider_id = str(event.get("payment_id") or "")
+    if payment.method != "rollypay" or (payment.payment_id and provider_id and provider_id != payment.payment_id):
+        return "ignored"
     dedupe = f"{provider_id or order_id}:{event_type}"
     existing = session.scalar(select(PaymentEvent).where(PaymentEvent.dedupe_key == dedupe))
     if existing is not None:
@@ -244,8 +253,10 @@ def apply_payment_event(session: Session, event: dict, *, now: datetime | None =
         payment.payment_id = provider_id
 
     if event_type == "payment.paid":
+        if payment.status in {"refunded", "chargeback"}:
+            return "ignored"
         if payment.status != "paid":
-            user = session.get(User, payment.user_id)
+            user = locked_row(session, User, User.id == payment.user_id)
             if user is None:
                 return "unknown_order"
             if (payment.plan or "") == "gift":
@@ -268,11 +279,13 @@ def apply_payment_event(session: Session, event: dict, *, now: datetime | None =
         payment.status = "canceled" if event_type.endswith("canceled") else "expired"
         return "ok"
 
-    if event_type in {"payment.refunded", "payment.chargeback"} and payment.status == "paid":
+    if event_type in {"payment.refunded", "payment.chargeback"}:
+        if payment.status in {"refunded", "chargeback"}:
+            return "ignored"
         holder_id = payment.gift_claimed_by if (payment.plan or "") == "gift" and payment.gift_claimed_by else payment.user_id
         if (payment.plan or "") == "gift" and not payment.gift_claimed_by:
             holder_id = None
-        user = session.get(User, holder_id) if holder_id else None
+        user = locked_row(session, User, User.id == holder_id) if holder_id else None
         if user and user.premium_until and payment.premium_applied:
             revised = user.premium_until - timedelta(days=payment.days)
             user.premium_until = revised if revised > now else now

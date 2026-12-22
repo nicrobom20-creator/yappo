@@ -6,14 +6,18 @@ services:
     runtime: docker
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    healthCheckPath: /health
+    healthCheckPath: /ready
     envVars:
       - key: BOT_MODE
         value: webhook
       - key: DEMO_MODE
         value: "false"
+      - key: PUBLIC_DEMO
+        value: "false"
+      - key: OWNER_TELEGRAM_ID
+        sync: false
       - key: DATABASE_URL
-        value: sqlite:////data/yappo.db
+        sync: false  # Keep the existing database URL when updating a Blueprint.
       - key: BOT_TOKEN
         sync: false
       - key: APP_SECRET
