@@ -55,9 +55,16 @@ def exercise(browser):
     def speech(route):
         raw = route.request.post_data_buffer
         assert b"audio/webm" in raw and len(raw) > 500 and b"en-US" in raw
+        assert b'name="turn"' in raw and b'"scene":"practice-gate"' in raw
         uploads.append(len(raw))
         if mode == "ok":
             route.fulfill(json={"text": "Where is gate five?"})
+        elif mode == "combined":
+            route.fulfill(json={"text": "How far is it?", "turn": {
+                "reply": "Just around the corner.", "source": "demo", "correction": None,
+                "hint_ru": "", "call_limit": 180, "call_seconds": 24}})
+        elif mode == "invalid":
+            route.fulfill(json={"text": "Keep this phrase", "turn": {}})
         elif mode == "offline":
             route.continue_()
         else:
@@ -106,6 +113,22 @@ def exercise(browser):
     stop.click()
     expect(status).to_contain_text("недоступно")
     assert len(uploads) == 2 and len(calls) == 1
+    mode = "combined"
+    mic.click()
+    stop.wait_for()
+    p.wait_for_timeout(750)
+    stop.click()
+    p.get_by_text("Just around the corner.", exact=True).wait_for()
+    expect(p.get_by_text("Ответов сегодня осталось", exact=False)).to_contain_text("13")
+    assert len(uploads) == 3 and len(calls) == 1
+    mode = "invalid"
+    mic.click()
+    stop.wait_for()
+    p.wait_for_timeout(750)
+    stop.click()
+    expect(status).to_contain_text("получить ответ")
+    assert p.input_value("#call-line") == "Keep this phrase"
+    assert len(uploads) == 4 and len(calls) == 1
     mic.click()
     stop.wait_for()
     p.evaluate("window.dispatchEvent(new Event('pagehide'))")

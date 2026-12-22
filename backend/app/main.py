@@ -12,8 +12,8 @@ from typing import Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, RedirectResponse
-from pydantic import BaseModel, Field, StrictInt
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from pydantic import BaseModel, Field, StrictInt, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -35,6 +35,8 @@ from app.admin_service import (
 )
 from app import checkpoints
 from app.config import get_settings
+from app.content import scene_script as call_scene
+from app.voice_http import use_voice_pool, voice_pool
 from app import db as database
 from app.db import get_session, init_db
 from app.models import Payment, User
@@ -192,6 +194,16 @@ class CallIn(BaseModel):
     scene: str = Field(max_length=64)
     text: str = Field(default="", max_length=400)
     history: list[dict] = Field(default_factory=list, max_length=8)
+
+
+class RecordedLine(BaseModel, extra="forbid"):
+    role: Literal["assistant", "user"]
+    text: str = Field(max_length=240)
+
+
+class RecordedTurn(BaseModel, extra="forbid"):
+    scene: str = Field(min_length=1, max_length=64)
+    history: list[RecordedLine] = Field(default_factory=list, max_length=6)
 
 
 class ChatIn(CallIn):
@@ -492,7 +504,8 @@ async def lifespan(app: FastAPI):
         tasks.extend([asyncio.create_task(_configure_admin_bot()), asyncio.create_task(_payment_loop(stop)),
                       asyncio.create_task(_premium_reminder_loop(stop))])
     try:
-        yield
+        async with voice_pool() as client:
+            yield {"voice_http": client}
     finally:
         stop.set()
         if _admin_poll:
@@ -1000,11 +1013,13 @@ def create_app() -> FastAPI:
         except ServiceError as error:
             _raise(error)
 
-    @app.post("/api/speech")
+    @app.post("/api/speech", dependencies=[Depends(use_voice_pool)])
     async def speech(
+        request: Request,
         audio: UploadFile = File(...),
         lang: str = Form(""),
         mode: Literal["lesson", "call"] = Form("lesson"),
+        turn: str | None = Form(None, max_length=12000),
         user: User = Depends(current_user),
         session: Session = Depends(get_session),
     ):
@@ -1013,6 +1028,17 @@ def create_app() -> FastAPI:
             raise HTTPException(403, "Для записи нужно согласие на обработку голоса")
         if not limiter.allow(f"speech:{user.id}", 20, 60):
             raise HTTPException(429, "Слишком много записей. Подожди минуту.")
+        context = None
+        language = user.language
+        if turn is not None:
+            if mode != "call":
+                raise HTTPException(400, "Для урока нельзя отправлять контекст звонка")
+            try:
+                context = RecordedTurn.model_validate_json(turn)
+            except ValidationError:
+                raise HTTPException(400, "Не удалось прочитать контекст звонка") from None
+            if not language or call_scene(language, context.scene) is None:
+                raise HTTPException(404, "Нет такой сцены")
         # Release the read transaction while the external recognizer runs.
         session.rollback()
         raw = await audio.read(4_000_001)
@@ -1026,6 +1052,20 @@ def create_app() -> FastAPI:
             raise HTTPException(504, "Распознавание заняло слишком много времени. Ответь текстом.")
         except ServiceError as error:
             _raise(error)
+        if context is not None and text.strip():
+            if await request.is_disconnected():
+                return Response(status_code=204)
+            try:
+                result = await voice_turn(
+                    session, user, scene=context.scene, text=text,
+                    history=[line.model_dump() for line in context.history],
+                    recorded_language=language,
+                )
+            except ServiceError as error:
+                # Let the learner keep the transcript without retrying the recording.
+                return JSONResponse({"text": text, "detail": error.detail}, status_code=error.status,
+                                    headers={"Cache-Control": "no-store"})
+            return {"text": text, "turn": result}
         return {"text": text}
 
     @app.post("/api/study/{node_id}/check")
@@ -1081,7 +1121,7 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail="Сначала выбери язык")
         return {"scenes": scenes_for(user.language)}
 
-    @app.post("/api/call")
+    @app.post("/api/call", dependencies=[Depends(use_voice_pool)])
     async def call(body: CallIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
         try:
             return await voice_turn(session, user, scene=body.scene, text=body.text, history=body.history)

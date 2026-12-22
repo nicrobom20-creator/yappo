@@ -1,6 +1,7 @@
 import { voiceActivity } from "./voiceActivity";
 import { lessonVoice } from "./lessonVoice";
-import { showNotice } from "../api";
+import { ApiError, showNotice } from "../api";
+import type { ChatResult } from "../types";
 import { phraseHit, normalizePhrase } from "./phrase";
 import { sfx } from "./sound";
 
@@ -262,7 +263,7 @@ async function playCall(text: string, lang: string, rate: number, signal: AbortS
   const network = new AbortController();
   const cancel = () => network.abort();
   let started = false;
-  const timer = window.setTimeout(cancel, voiceFor(lang, true) ? 1200 : 6500);
+  const timer = window.setTimeout(cancel, voiceFor(lang, true) ? 450 : 6500);
   signal.addEventListener("abort", cancel);
   try {
     await playOnce(text, lang, rate, 0, network.signal, () => {
@@ -328,7 +329,7 @@ export async function speakAloud(text: string, lang: string, rate = 1, playing?:
 /** A whole sentence fits. The recorder also stops by itself after the learner goes quiet. */
 const RECORD_MS = 10000;
 // Allow the encoder to capture the end of the last syllable after a stop tap.
-const STOP_TAIL_MS = 180;
+const STOP_TAIL_MS = 90;
 
 export function inTelegram(): boolean {
   const app = window.Telegram?.WebApp;
@@ -366,7 +367,11 @@ export function clock(ms: number): string {
   return `0:${String(seconds).padStart(2, "0")}`;
 }
 
-export type Capture = { cancel: () => void; stop: () => void; result: Promise<string> };
+export type Capture<T = string> = { cancel: () => void; stop: () => void; result: Promise<T> };
+type TurnContext = { scene: string; history: { role: "user" | "assistant"; text: string }[] };
+export type VoiceReply = Pick<ChatResult, "reply" | "correction" | "hint_ru" | "source">
+  & { call_seconds: number; call_limit: number | null };
+export type RecordingResult = { text: string; turn?: VoiceReply; error?: ApiError };
 type Tick = (ms: number, level?: number) => void;
 
 function micError(error: unknown) {
@@ -419,9 +424,10 @@ function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal, c
       input.getAudioTracks().forEach(t => t.addEventListener("ended", lost, { once: true }));
       const mime = pickMime();
       const chunks: Blob[] = [];
-      const finishedPhrase = voiceActivity(call ? 1050 : 950);
+      const finishedPhrase = voiceActivity(call ? 850 : 950, call ? 600 : 750);
       let loudest = 0, samples = 0;
-      const started = Date.now();
+      const started = performance.now();
+      let quietSince: number | undefined;
       const end = (delay: number) => {
         if (stopping || done) return;
         stopping = true;
@@ -435,7 +441,8 @@ function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal, c
       };
       try {
         meter = holdMic(input);
-        rec = new MediaRecorder(input, { ...(mime && { mimeType: mime }), audioBitsPerSecond: 64000 });
+        const audioBitsPerSecond = mime.includes("opus") ? 32000 : 64000;
+        rec = new MediaRecorder(input, { ...(mime && { mimeType: mime }), audioBitsPerSecond });
         rec.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
         rec.onerror = lost;
         rec.onstop = () => {
@@ -450,11 +457,17 @@ function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal, c
         finish("Не удалось начать запись. Попробуй ответить текстом.");
         return;
       }
-      stop = () => end(Math.max(0, Math.min(STOP_TAIL_MS, RECORD_MS - (Date.now() - started))));
+      stop = () => {
+        const elapsed = performance.now() - started;
+        const hasTail = quietSince !== undefined && elapsed - quietSince >= STOP_TAIL_MS;
+        end(hasTail ? 0 : Math.max(0, Math.min(STOP_TAIL_MS, RECORD_MS - elapsed)));
+      };
       onTick(0);
       tick = window.setInterval(() => {
-        const elapsed = Date.now() - started;
+        const elapsed = performance.now() - started;
         const level = meter.trusted() ? meter.level() : undefined;
+        if (level !== undefined && level < .002) quietSince ??= elapsed;
+        else quietSince = undefined;
         if (level !== undefined) {
           samples++;
           loudest = Math.max(loudest, level);
@@ -468,25 +481,44 @@ function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal, c
   return { stop: () => stop(), blob };
 }
 
-async function uploadClip(blob: Blob, lang: string, controller: AbortController, call: boolean): Promise<string> {
+async function uploadClip(blob: Blob, lang: string, controller: AbortController, turn?: TurnContext): Promise<RecordingResult> {
   const { signal } = controller;
   if (signal.aborted) throw new Error("abort");
   const body = new FormData();
   body.append("audio", blob, "phrase." + fileExt(blob.type));
   body.append("lang", languageTag(lang));
-  if (call) body.append("mode", "call");
+  if (turn) {
+    body.append("mode", "call");
+    body.append("turn", JSON.stringify({
+      scene: turn.scene,
+      history: turn.history.slice(-6).map(({ role, text }) => ({ role, text: text.slice(0, 240) })),
+    }));
+  }
   const token = localStorage.getItem("yappo_token");
   const headers = new Headers();
   if (token) headers.set("Authorization", "Bearer " + token);
   const base = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
   let expired = false;
-  const timer = window.setTimeout(() => { expired = true; controller.abort(); }, call ? 12000 : 15000);
+  const timer = window.setTimeout(() => { expired = true; controller.abort(); }, turn ? 13500 : 15000);
   try {
     // The backend owns provider retries. Never replay a voice upload automatically.
     const response = await fetch(base + "/api/speech", { method: "POST", headers, body, signal });
     const data = await response.json().catch(() => ({}));
     if (signal.aborted) throw new Error("abort");
-    if (response.ok && typeof data.text === "string") return data.text.trim();
+    if (typeof data.text === "string") {
+      const text = data.text.trim();
+      if (!response.ok) return { text, error: new ApiError(response.status, data.detail) };
+      if (turn && "turn" in data) {
+        const reply = data.turn;
+        if (!reply || typeof reply.reply !== "string" || !reply.reply.trim() ||
+            !Number.isInteger(reply.call_seconds) ||
+            !(reply.call_limit === null || Number.isInteger(reply.call_limit))) {
+          return { text, error: new ApiError(502, "Не удалось получить ответ. Фраза сохранена в поле ввода.") };
+        }
+        return { text, turn: reply };
+      }
+      return { text };
+    }
     throw new Error(typeof data.detail === "string" ? data.detail : "Не удалось распознать фразу. Повтори или ответь текстом.");
   } catch (error) {
     if (expired) throw new Error("Распознавание заняло слишком много времени. Попробуй ответить текстом.");
@@ -544,7 +576,7 @@ function browserRecognition(Ctor: new () => Rec, tag: string, tick: Tick, proces
 }
 
 /** A hidden Mini App must never continue capturing or start a pending upload. */
-export function startCapture(lang: string, tick: Tick = () => {}, processing: () => void = () => {}, mode: "lesson" | "call" = "lesson"): Capture {
+function captureAudio(lang: string, tick: Tick, processing: () => void, turn?: TurnContext): Capture<RecordingResult> {
   stopSpeech();
   resumeSharedAudio();
   const controller = new AbortController();
@@ -553,13 +585,26 @@ export function startCapture(lang: string, tick: Tick = () => {}, processing: ()
   const Ctor = !inTelegram() && (window.SpeechRecognition || window.webkitSpeechRecognition);
   const tag = languageTag(lang);
   const clip = Ctor ? browserRecognition(Ctor, tag, tick, processing, controller.signal)
-    : recordClip(tick, processing, controller.signal, mode === "call");
-  const result = "blob" in clip ? clip.blob.then(blob => uploadClip(blob, tag, controller, mode === "call")) : clip.result;
+    : recordClip(tick, processing, controller.signal, !!turn);
+  const result = "blob" in clip ? clip.blob.then(blob => uploadClip(blob, tag, controller, turn))
+    : clip.result.then(text => ({ text }));
   document.addEventListener("visibilitychange", visibility);
   window.addEventListener("pagehide", cancel);
   return { stop: clip.stop, cancel, result: result.finally(() => {
     document.removeEventListener("visibilitychange", visibility);
     window.removeEventListener("pagehide", cancel);
+  }) };
+}
+
+export function startCallCapture(lang: string, turn: TurnContext, tick: Tick, processing: () => void) {
+  return captureAudio(lang, tick, processing, turn);
+}
+
+export function startCapture(lang: string, tick: Tick = () => {}, processing: () => void = () => {}): Capture {
+  const capture = captureAudio(lang, tick, processing);
+  return { ...capture, result: capture.result.then(({ text, error }) => {
+    if (error) throw error;
+    return text;
   }) };
 }
 

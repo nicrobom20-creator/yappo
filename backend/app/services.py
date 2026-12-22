@@ -7,7 +7,7 @@ import zlib
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -1126,8 +1126,20 @@ async def voice_turn(
     text: str,
     history: list[dict],
     now: datetime | None = None,
+    recorded_language: str | None = None,
 ) -> dict:
     """One spoken turn. A slow model falls back so the reply can start quickly."""
+    # The speech handler released its transaction while waiting for STT. Read
+    # the current account under the same lock used to charge the turn.
+    user_id = inspect(user).identity[0]
+    user = locked_row(session, User, User.id == user_id)
+    if user is None:
+        raise ServiceError(401, "Нужно войти")
+    if recorded_language is not None:
+        if not user.consent_voice_at:
+            raise ServiceError(403, "Для записи нужно согласие на обработку голоса")
+        if user.language != recorded_language:
+            raise ServiceError(409, "Язык изменился. Открой звонок заново.")
     if not user.onboarded or not user.language:
         raise ServiceError(400, "Сначала выбери язык")
     script = scene_script(user.language, scene)
@@ -1137,7 +1149,6 @@ async def voice_turn(
         raise ServiceError(400, "Слишком длинное сообщение")
     now_n = naive_utc(now)
     today = _today(user, now or datetime.now(timezone.utc))
-    user = locked_row(session, User, User.id == user.id)
     row = _usage(session, user, today)
     limit = None if is_premium(user, now_n) else 180
     used = int(row.call_seconds or 0)
@@ -1194,7 +1205,7 @@ async def voice_turn(
         "source": result.get("source", "demo"),
         "call_seconds": row.call_seconds,
         "call_limit": limit,
-        "user": serialize_user(session, user, now_n),
+        **({"user": serialize_user(session, user, now_n)} if recorded_language is None else {}),
     }
 
 

@@ -8,7 +8,7 @@ interface AppState {
   config: PublicConfig | null;
   user: User | null;
   toast: string;
-  setUser: (user: User) => void;
+  setUser: React.Dispatch<React.SetStateAction<User | null>>;
   notify: (message: string) => void;
   refresh: () => Promise<void>;
   boot: () => Promise<void>;

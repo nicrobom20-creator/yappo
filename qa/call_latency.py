@@ -35,6 +35,7 @@ window.fetch=async (url, opts={})=>{
     t.upload=performance.now();
     t.bytes=opts.body.get('audio').size;
     t.callMode=opts.body.get('mode');
+    t.scene=JSON.parse(opts.body.get('turn')).scene;
     await delay(350, opts.signal);
     return new Response(JSON.stringify({text:'I need a ticket.'}));
   }
@@ -88,9 +89,10 @@ def run(browser):
         times = [round(t[b]-t[a]) for a, b in (("stop","upload"), ("upload","call"),
                    ("call","received"), ("received","started"), ("stop","started"))]
         print("slow" if slow else "fast", "device" if native else "network only", "stop/upload, STT, API, audio start, total (ms)", times, flush=True)
-        assert t["callMode"] == "call"
+        assert t["callMode"] == "call" and t["scene"] == "practice-gate"
         if slow and native:
             assert p.evaluate("localSpeech.length===1")
+            assert 350 <= times[3] < 1100, times
         else:
             assert p.evaluate("localSpeech.length")==int(slow)
     p.evaluate("window.stall=true")

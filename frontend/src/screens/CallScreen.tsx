@@ -4,12 +4,12 @@ import { ApiError, api } from "../api";
 import { ArrowLeft, Keyboard, Lightbulb, PhoneDisconnect, SpeakerHigh, GearSix, Sparkle } from "../components/icons";
 import { CallFace } from "../components/CallFace";
 import { GoldButton, MicButton } from "../components/World";
-import { clock, speakAloud, startCapture, stopSpeech, type Capture } from "../lib/speech";
+import { clock, speakAloud, startCallCapture, stopSpeech, type Capture, type RecordingResult, type VoiceReply } from "../lib/speech";
 import { useApp } from "../state";
-import type { ChatResult, Scene, User } from "../types";
+import type { Scene, User } from "../types";
 
 type Line = { role: "user" | "assistant"; text: string };
-type CallResult = Pick<ChatResult, "reply" | "correction" | "hint_ru" | "source"> & { user: User };
+type CallResult = VoiceReply & { user: User };
 type Phase = "idle" | "opening" | "recording" | "processing" | "reply";
 
 export function CallScreen() {
@@ -24,14 +24,14 @@ export function CallScreen() {
   const [phase, setPhase] = useState<Phase>("idle");
   const [note, setNote] = useState("");
   const [talking, setTalking] = useState(false);
-  const [feedback, setFeedback] = useState<CallResult>();
+  const [feedback, setFeedback] = useState<VoiceReply>();
   const [exhausted, setExhausted] = useState(false);
   const [reload, setReload] = useState(0);
   const [level, setLevel] = useState<number>();
   const [hint, setHint] = useState(false);
   const [samples, setSamples] = useState<number[]>([]);
   const typing = useRef<HTMLInputElement>(null);
-  const liveCapture = useRef<Capture | null>(null);
+  const liveCapture = useRef<Capture<RecordingResult> | null>(null);
   const request = useRef<AbortController | null>(null);
   const playback = useRef(0);
   const language = user?.language || "en";
@@ -130,6 +130,21 @@ export function CallScreen() {
   const said = lines.at(-2);
   const correction = feedback?.correction;
 
+  function showTurn(heard: string, result: VoiceReply) {
+    setLines([...lines.slice(-6), { role: "user", text: heard }, { role: "assistant", text: result.reply }]);
+    setFeedback(result);
+    setHint(Boolean(result.hint_ru));
+    setNote("");
+    setDraft("");
+    void play(result.reply);
+  }
+
+  function turnFailed(error: unknown) {
+    if (error instanceof ApiError && error.status === 429 && typeof error.detail === "object"
+        && error.detail && "code" in error.detail && error.detail.code === "call") setExhausted(true);
+    setNote(error instanceof ApiError ? error.message : "Ответ не получен. Проверь связь. Твоя фраза осталась в поле ввода.");
+  }
+
   async function replyTo(text: string) {
     const heard = text.trim();
     if (!heard || disabled || request.current || liveCapture.current) return;
@@ -147,17 +162,10 @@ export function CallScreen() {
       });
       if (request.current !== controller) return;
       setUser(result.user);
-      setLines([...lines.slice(-6), { role: "user", text: heard }, { role: "assistant", text: result.reply }]);
-      setFeedback(result);
-      setHint(Boolean(result.hint_ru));
-      setNote("");
-      setDraft("");
-      void play(result.reply);
+      showTurn(heard, result);
     } catch (error) {
       if (request.current !== controller) return;
-      if (error instanceof ApiError && error.status === 429 && typeof error.detail === "object"
-          && error.detail && "code" in error.detail && error.detail.code === "call") setExhausted(true);
-      setNote(error instanceof ApiError ? error.message : "Ответ не получен. Проверь связь. Твоя фраза осталась в поле ввода.");
+      turnFailed(error);
     } finally {
       clearTimeout(timeout);
       if (request.current === controller) {
@@ -169,28 +177,39 @@ export function CallScreen() {
 
   async function talk() {
     if (liveCapture.current) return liveCapture.current.stop();
-    if (busy || disabled || !user?.consent_voice) return;
+    if (busy || disabled || !scene || !user?.consent_voice) return;
     silence();
     setSamples([]);
     setLevel(undefined);
     setPhase("opening");
     setNote("Включаю микрофон…");
-    const capture = startCapture(language, (ms, amplitude) => {
+    const capture = startCallCapture(language, { scene: scene.id, history: lines }, (ms, amplitude) => {
       setLevel(amplitude);
       if (amplitude != null) setSamples(previous => [...previous.slice(-40), amplitude]);
       setPhase("recording");
       setNote(`Слушаю… · ${clock(ms)} / 0:10`);
     }, () => {
       setPhase("processing");
-      setNote("Распознаю речь…");
-    }, "call");
+      setNote("Распознаю речь и готовлю ответ…");
+    });
     liveCapture.current = capture;
     try {
-      const text = await capture.result;
+      const { text, turn, error } = await capture.result;
       if (liveCapture.current !== capture) return;
       liveCapture.current = null;
       setPhase("idle");
+      if (error) {
+        setDraft(text);
+        return turnFailed(error);
+      }
       if (!text.trim()) return setNote("Не разобрал. Скажи ещё раз.");
+      if (turn) {
+        const { call_limit, call_seconds } = turn;
+        setUser(current => current?.id === user.id ?
+          { ...current, usage: { ...current.usage, call_limit, call_seconds } } : current);
+        return showTurn(text, turn);
+      }
+      // Browser recognition and older servers only return the transcript.
       await replyTo(text);
     } catch (error) {
       if (liveCapture.current !== capture) return;

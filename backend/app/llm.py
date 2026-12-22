@@ -3,6 +3,8 @@ import re
 
 import httpx
 
+from app.voice_http import provider_client
+
 from app.config import Settings
 from app.content import LANGUAGES, scene_script
 
@@ -239,7 +241,7 @@ async def _openai(settings: Settings, prompt: str, history: list[dict], user_tex
     }
     headers = {"Authorization": f"Bearer {settings.llm_api_key}", "Content-Type": "application/json"}
     try:
-        async with httpx.AsyncClient(timeout=20) as client:
+        async with provider_client(timeout=20) as client:
             response = await client.post(url, json=payload, headers=headers)
             if response.status_code == 400 and "response_format" in payload:
                 payload = {k: v for k, v in payload.items() if k != "response_format"}
@@ -268,7 +270,7 @@ async def _gemini(settings: Settings, prompt: str, history: list[dict], user_tex
     }
     headers = {"Content-Type": "application/json", "x-goog-api-key": settings.gemini_api_key}
     try:
-        async with httpx.AsyncClient(timeout=20) as client:
+        async with provider_client(timeout=20) as client:
             response = await client.post(url, json=payload, headers=headers)
             if response.status_code == 400 and "responseMimeType" in payload["generationConfig"]:
                 payload["generationConfig"].pop("responseMimeType")
