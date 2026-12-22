@@ -5,7 +5,7 @@ import hashlib
 import logging
 from decimal import Decimal, InvalidOperation
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import httpx
 from sqlalchemy import select
@@ -18,7 +18,7 @@ from app.clock import naive_utc
 from app.config import Settings, get_settings
 from app.gamification import extend_premium
 from app.models import Payment, PaymentEvent, User
-from app.payments import new_order_id
+from app.payments import new_order_id, revoke_paid_access
 from app.referrals import grant_paid_referral
 from app.services import ServiceError, is_real_telegram
 
@@ -293,9 +293,8 @@ def apply_stars_refund(session: Session, *, charge_id: str, telegram_id: int, no
             session.flush()
     except IntegrityError:
         return "duplicate"
-    if holder is not None and holder.premium_until and payment.premium_applied:
-        revised = holder.premium_until - timedelta(days=payment.days or 0)
-        holder.premium_until = revised if revised > now_n else now_n
+    if holder is not None:
+        revoke_paid_access(session, holder, payment, now_n)
     payment.status = "refunded"
     payment.premium_applied = False
     from app.partners import cancel_accrual

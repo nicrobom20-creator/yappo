@@ -365,3 +365,39 @@ def test_wrong_payment_reference_or_mode_cannot_activate(session):
     assert apply_payment_event(session, _event(payment_id="other"), now=NOW) == "ignored"
     assert apply_payment_event(session, _event(test="false"), now=NOW) == "test_mismatch"
     assert not payment.premium_applied
+
+
+def test_rollypay_chargeback_preserves_active_stars_month(session):
+    user = _user(session)
+    _payment(session, user)
+    assert apply_payment_event(session, _event(), now=NOW) == "ok"
+    session.commit()
+    expiry = NOW + timedelta(days=32)
+    session.add(Payment(
+        user_id=user.id, order_id="paid_stars", method="stars", plan="month", amount="150",
+        currency="XTR", status="paid", premium_applied=True, paid_at=NOW + timedelta(days=2),
+        subscription_until=expiry, days=30,
+    ))
+    user.premium_until = expiry
+    session.commit()
+    assert apply_payment_event(session, _event(event_type="payment.chargeback"), now=NOW + timedelta(days=3)) == "ok"
+    session.commit()
+    session.refresh(user)
+    assert user.premium_until == expiry
+
+
+def test_refund_ignores_other_buyers_and_unclaimed_gifts(session):
+    user, other = _user(session, 100), _user(session, 101)
+    _payment(session, user)
+    assert apply_payment_event(session, _event(), now=NOW) == "ok"
+    session.commit()
+    for buyer, plan in [(user, "gift"), (other, "month")]:
+        session.add(Payment(
+            user_id=buyer.id, order_id="other_" + plan, plan=plan, amount="199", days=30,
+            status="paid", premium_applied=True, paid_at=NOW,
+        ))
+    session.commit()
+    when = NOW + timedelta(days=1)
+    assert apply_payment_event(session, _event(event_type="payment.refunded"), now=when) == "ok"
+    session.commit()
+    assert user.premium_until == when

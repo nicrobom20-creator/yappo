@@ -220,3 +220,36 @@ def test_subscription_labels_use_real_prices(session):
     assert "199" in view["price"]
     assert view["year_rub"] == 1999
     assert view["until_label"].startswith("14 января")
+
+
+def test_concurrent_gift_claims_only_grant_once(session):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app import db
+
+    buyer = _user(session, 9650)
+    recipients = [_user(session, n).id for n in (9651, 9652)]
+    gift = Payment(user_id=buyer.id, order_id="one_gift", plan="gift", amount="199.00",
+                   days=30, gift_code="onecode", status="paid", premium_applied=True)
+    session.add(gift)
+    session.commit()
+    start = Barrier(2, timeout=10)
+    moment = datetime(2026, 6, 1)
+
+    def claim(uid):
+        with db.SessionLocal() as other:
+            account = other.get(User, uid)
+            start.wait()
+            try:
+                claim_gift(other, account, "onecode", now=moment)
+            except ServiceError as exc:
+                return exc.status
+            return 200
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(claim, recipients)) == [200, 409]
+    session.expire_all()
+    assert gift.gift_claimed_by in recipients
+    for uid in recipients:
+        expected = moment + timedelta(days=30) if gift.gift_claimed_by == uid else None
+        assert session.get(User, uid).premium_until == expected

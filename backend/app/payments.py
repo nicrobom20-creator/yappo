@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.locking import locked_row
@@ -214,6 +214,41 @@ def _event_type(event: dict) -> str:
     return str(event.get("event_type") or event.get("event") or "")
 
 
+def revoke_paid_access(session: Session, holder: User, payment: Payment, now: datetime) -> None:
+    """Revoke one order under the holder lock, preserving other paid coverage.
+
+    Stars renewals set an absolute expiry. A month inside a prepaid year
+    may have added zero days. Replay the remaining confirmed grants to set
+    a lower bound. Refunding a purchase can never extend the current expiry.
+    """
+    current = holder.premium_until
+    if not payment.premium_applied or current is None or current <= now:
+        return
+    remaining = session.execute(
+        select(Payment.paid_at, Payment.subscription_until, Payment.days)
+        .where(
+            Payment.id != payment.id,
+            Payment.status == "paid",
+            Payment.premium_applied.is_(True),
+            Payment.paid_at.is_not(None),
+            or_(
+                (Payment.user_id == holder.id) & (Payment.plan != "gift"),
+                (Payment.gift_claimed_by == holder.id) & (Payment.plan == "gift"),
+            ),
+        )
+        .order_by(Payment.paid_at, Payment.id)
+    )
+    covered_until = None
+    for paid_at, expires, days in remaining:
+        if expires is not None:
+            covered_until = expires if covered_until is None else max(covered_until, expires)
+        else:
+            # For older gifts the purchase time is the earliest possible claim.
+            covered_until = extend_premium(covered_until, days, paid_at)
+    revised = current - timedelta(days=payment.days or 0)
+    holder.premium_until = min(current, max(now, revised, covered_until or now))
+
+
 def apply_payment_event(session: Session, event: dict, *, now: datetime | None = None) -> str:
     """Apply a verified RollyPay webhook. Premium changes only on payment.paid.
 
@@ -294,9 +329,8 @@ def apply_payment_event(session: Session, event: dict, *, now: datetime | None =
         if (payment.plan or "") == "gift" and not payment.gift_claimed_by:
             holder_id = None
         user = locked_row(session, User, User.id == holder_id) if holder_id else None
-        if user and user.premium_until and payment.premium_applied:
-            revised = user.premium_until - timedelta(days=payment.days)
-            user.premium_until = revised if revised > now else now
+        if user is not None:
+            revoke_paid_access(session, user, payment, now)
         payment.status = "refunded" if event_type.endswith("refunded") else "chargeback"
         payment.premium_applied = False
         from app.partners import cancel_accrual

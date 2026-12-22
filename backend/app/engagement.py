@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.clock import naive_utc
 from app.config import get_settings
+from app.locking import locked_row
 from app.models import Mistake, Payment, UsageDay, User, WordCard, XpEvent
 from app.reminders import local_today
 
@@ -410,13 +411,18 @@ def claim_gift(session: Session, user: User, code: str, now: datetime | None = N
     token = (code or "").strip().lower()
     if not token:
         raise ServiceError(400, "Нет кода подарка")
-    payment = session.scalar(select(Payment).where(Payment.gift_code == token))
+    # Match the refund lock order. Two simultaneous claims must not both
+    # observe an unused gift, or race a refund for the same payment.
+    payment = locked_row(session, Payment, Payment.gift_code == token)
     if payment is None or payment.status != "paid" or (payment.plan or "") != "gift":
         raise ServiceError(404, "Подарок не найден или ещё не оплачен")
     if payment.gift_claimed_by:
         raise ServiceError(409, "Этот подарок уже забрали")
     if payment.user_id == user.id:
         raise ServiceError(400, "Это твой подарок — отправь ссылку другу")
+    user = locked_row(session, User, User.id == user.id)
+    if user is None:
+        raise ServiceError(401, "Нужно войти")
     moment = naive_utc(now)
     user.premium_until = extend_premium(user.premium_until, payment.days or 30, moment)
     payment.gift_claimed_by = user.id

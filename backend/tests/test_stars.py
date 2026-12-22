@@ -252,3 +252,56 @@ def test_stars_refuses_fractional_invoice_amount(session):
     assert not validate_stars_pre_checkout(session, **args)[0]
     assert apply_stars_success(session, charge_id="qa", **args) == "rejected"
     assert user.premium_until is None
+
+
+def _pay_stars(session, user, invoice, charge, when, expiry=None):
+    assert apply_stars_success(
+        session, telegram_id=user.telegram_id, payload=invoice.order_id, charge_id=charge,
+        total_amount=int(invoice.amount), currency="XTR", now=when,
+        expiration=int(expiry.replace(tzinfo=timezone.utc).timestamp()) if expiry else None,
+        is_recurring=bool(expiry),
+    ) == "ok"
+
+
+def test_month_refund_does_not_shorten_a_prepaid_year(session):
+    from app.stars import apply_stars_refund
+
+    user = _user(session)
+    annual = _invoice(session, user, plan="year", amount="1500")
+    _pay_stars(session, user, annual, "paid-year", NOW)
+    month = _invoice(session, user)
+    _pay_stars(session, user, month, "overlap", NOW + timedelta(days=1), NOW + timedelta(days=31))
+    args = dict(telegram_id=user.telegram_id, charge_id="overlap", now=NOW + timedelta(days=2))
+    assert apply_stars_refund(session, **args) == "ok"
+    assert apply_stars_refund(session, **args) == "duplicate"
+    session.refresh(user)
+    assert user.premium_until == NOW + timedelta(days=365)
+    assert annual.status == "paid" and month.status == "refunded"
+    assert apply_stars_refund(session, **{**args, "charge_id": "paid-year"}) == "ok"
+    assert user.premium_until == args["now"]
+
+
+def test_partial_overlap_only_revokes_new_coverage(session):
+    from app.stars import apply_stars_refund
+
+    user = _user(session)
+    _pay_stars(session, user, _invoice(session, user, plan="year", amount="1500"), "y", NOW)
+    start = NOW + timedelta(days=354)
+    _pay_stars(session, user, _invoice(session, user), "m", start, start + timedelta(days=30))
+    assert user.premium_until == NOW + timedelta(days=384)
+    assert apply_stars_refund(session, charge_id="m", telegram_id=user.telegram_id, now=start) == "ok"
+    assert user.premium_until == NOW + timedelta(days=365)
+
+
+def test_late_refund_preserves_renewal(session):
+    from app.stars import apply_stars_refund
+
+    user = _user(session)
+    invoice = _invoice(session, user)
+    _pay_stars(session, user, invoice, "initial", NOW, NOW + timedelta(days=30))
+    _pay_stars(session, user, invoice, "renewal", NOW + timedelta(days=30), NOW + timedelta(days=60))
+    when = NOW + timedelta(days=35)
+    assert apply_stars_refund(session, charge_id="initial", telegram_id=user.telegram_id, now=when) == "ok"
+    assert user.premium_until == NOW + timedelta(days=60)
+    assert apply_stars_refund(session, charge_id="renewal", telegram_id=user.telegram_id, now=when) == "ok"
+    assert user.premium_until == when
