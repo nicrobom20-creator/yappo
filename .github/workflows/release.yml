@@ -1,0 +1,73 @@
+name: Confirm Yappo rollout
+on:
+  workflow_run:
+    workflows: ["Yappo checks"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-live-yappo
+  cancel-in-progress: true
+
+jobs:
+  production:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
+    name: Verify Render release and Telegram webhook
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Confirm live revision, database, Telegram and built client
+        env:
+          EXPECTED_REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, time, urllib.error, urllib.request
+          origin = "https://yappo-8jvt.onrender.com"
+          expected = os.environ["EXPECTED_REVISION"][:12]
+          def read(path):
+              with urllib.request.urlopen(origin + path, timeout=12) as res:
+                  return res.read(2_000_000)
+          def check():
+              try:
+                  state = json.loads(read("/ready"))
+              except urllib.error.HTTPError as error:
+                  return f"Render /ready HTTP {error.code}"
+              except ValueError:
+                  return "Render /ready did not return JSON"
+              if not isinstance(state, dict) or state.get("ok") is not True:
+                  return "Render is not ready"
+              revision = state.get("release")
+              if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{12}", revision):
+                  return "Render /ready lacks RENDER_GIT_COMMIT"
+              if revision != expected:
+                  return f"Render serves {revision}, expected {expected}"
+              if not state.get("webhook_verified"):
+                  return f"Render serves {revision}, Telegram webhook is not confirmed"
+              asset = re.search(rb'src="(/assets/index-[\w-]+\.js)"', read("/"))
+              if not asset or len(read(asset[1].decode())) <= 1024:
+                  return "Mini App JavaScript failed to load"
+              return ""
+          deadline = time.monotonic() + 570
+          previous = None
+          for attempt in range(24):
+              try:
+                  reason = check()
+              except Exception as exc:
+                  reason = "Live check failed with " + type(exc).__name__
+              if not reason:
+                  print(f"::notice::Verified Render {expected}, database, Telegram webhook and Mini App")
+                  break
+              if previous != reason:
+                  print("::warning::" + reason, flush=True)
+                  previous = reason
+              if attempt == 23 or time.monotonic() >= deadline:
+                  print("::error::" + reason)
+                  raise SystemExit(1)
+              time.sleep(15)
+          PY

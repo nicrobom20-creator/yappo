@@ -40,34 +40,3 @@ jobs:
           python qa/daily.py
           python qa/voice.py
           python qa/load.py
-  production:
-    name: Verify Render release and Telegram webhook
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    needs: verify
-    timeout-minutes: 11
-    permissions: {}
-    steps:
-      - name: Confirm deployed revision, database, Telegram and built web client
-        run: |
-          python3 - <<'PY'
-          import json, os, re, time, urllib.request
-          origin = "https://yappo-8jvt.onrender.com"
-          expected = os.environ["GITHUB_SHA"][:12]
-          def read(path):
-              with urllib.request.urlopen(origin + path, timeout=12) as res:
-                  return res.read(2_000_000)
-          for attempt in range(24):
-              try:
-                  state = json.loads(read("/ready"))
-                  if state.get("ok") and state.get("release") == expected and state.get("webhook_verified"):
-                      asset = re.search(rb'src="(/assets/index-[\w-]+\.js)"', read("/"))
-                      if asset and len(read(asset[1].decode())) > 1024:
-                          print("Verified", expected, "on Render, database, Mini App and webhook registration")
-                          break
-              except Exception as exc:
-                  print("Waiting for release", type(exc).__name__)
-              time.sleep(15)
-          else:
-              raise SystemExit("Deployment not confirmed. Check Render dashboard and Telegram webhook setup.")
-          PY
