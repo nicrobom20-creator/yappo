@@ -84,17 +84,17 @@ export function StoryScreen() {
 
   return (
     <div className="relative flex min-h-dvh flex-col">
-      <CityScene language={user.language} lesson />
+      <CityScene language={user.language} cityKey={story.city} lesson />
       <StarBurst token={burst} />
       <TopStats
         title={story.title}
-        subtitle={`${user.city} · Уровень ${user.level}`}
+        subtitle={`${story.city_name || user.city} · Уровень ${user.level}`}
         xp={user.xp}
         streak={user.streak}
         onBack={() => navigate("/")}
       />
       <div className="relative z-10 mt-auto h-[clamp(88px,19dvh,176px)] w-36 pointer-events-none">
-        <Companion mascot={mascot} pose="point" />
+        <Companion outfits={user.outfits} mascot={mascot} pose="point" />
       </div>
       <div className="relative z-20 flex flex-col items-center px-4 pb-[max(18px,env(safe-area-inset-bottom))]">
         <motion.div

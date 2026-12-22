@@ -8,6 +8,7 @@ import { MicButton } from "./World";
 
 export function SpeakGate({
   phrase,
+  city = "london",
   lang,
   onPass,
   onDefer,
@@ -21,6 +22,7 @@ export function SpeakGate({
   onClose,
 }: {
   phrase: string;
+  city?: string;
   lang: string;
   onPass: (heard: string) => void;
   onDefer: () => void;
@@ -123,7 +125,7 @@ export function SpeakGate({
     const tip = coachTip(phrase, heard);
     return (
       <div className="speak-stage">
-        <img className="speak-bg" src="/art/london-720.webp" alt="" />
+        <img className="speak-bg" src={`/art/${city}-720.webp`} alt="" />
         <div className="speak-shade" />
         <header className="speak-top">
           <button type="button" className="nw-icon" onClick={onClose} aria-label="Закрыть">×</button>
@@ -136,7 +138,7 @@ export function SpeakGate({
         </header>
         <p className="speak-kicker">{kicker}</p>
         <h1 className="speak-title">{title}</h1>
-        <Character className="speak-parrot aspect-square" mascot={user?.mascot || "parrot"} pose={phase === "listen" ? "think" : "point"} />
+        <Character outfits={user?.outfits} className="speak-parrot aspect-square" mascot={user?.mascot || "parrot"} pose={phase === "listen" ? "think" : "point"} />
         <div className="speak-ask">
           <div>
             <button type="button" className="speak-ask-en" disabled={phase === "listen"} onClick={() => void speakAloud(phrase, lang)}>{phrase}</button>

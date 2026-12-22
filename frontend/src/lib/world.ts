@@ -47,31 +47,39 @@ export const CITY_TABLE: Record<string, CityDef[]> = {
     { key: "newyork", name: "Нью-Йорк", tz: "America/New_York", chapters: ["en-2"] },
     { key: "sydney", name: "Сидней", tz: "Australia/Sydney", chapters: ["en-3"] },
     { key: "rome", name: "Рим", tz: "Europe/Rome", secret: true, chapters: ["en-4"] },
+    { key: "edinburgh", name: "Эдинбург", tz: "Europe/London", chapters: ["en-edinburgh-workshop"] },
   ],
   es: [
     { key: "madrid", name: "Мадрид", tz: "Europe/Madrid", chapters: ["es-1", "es-2", "es-3"] },
     { key: "mexico", name: "Мехико", tz: "America/Mexico_City", chapters: ["es-4"] },
     { key: "buenosaires", name: "Буэнос-Айрес", tz: "America/Argentina/Buenos_Aires", chapters: ["es-5"] },
     { key: "barcelona", name: "Барселона", tz: "Europe/Madrid", secret: true, chapters: ["es-6"] },
+    { key: "seville", name: "Севилья", tz: "Europe/Madrid", chapters: ["es-seville-workshop"] },
   ],
   fr: [
     { key: "paris", name: "Париж", tz: "Europe/Paris", chapters: ["fr-1", "fr-2", "fr-3"] },
     { key: "montreal", name: "Монреаль", tz: "America/Toronto", chapters: ["fr-4"] },
     { key: "brussels", name: "Брюссель", tz: "Europe/Brussels", chapters: ["fr-5"] },
     { key: "nice", name: "Ницца", tz: "Europe/Paris", secret: true, chapters: ["fr-6"] },
+    { key: "lyon", name: "Лион", tz: "Europe/Paris", chapters: ["fr-lyon-workshop"] },
   ],
   de: [
     { key: "berlin", name: "Берлин", tz: "Europe/Berlin", chapters: ["de-1", "de-2", "de-3"] },
     { key: "munich", name: "Мюнхен", tz: "Europe/Berlin", chapters: ["de-4"] },
     { key: "vienna", name: "Вена", tz: "Europe/Vienna", chapters: ["de-5"] },
     { key: "salzburg", name: "Зальцбург", tz: "Europe/Vienna", secret: true, chapters: ["de-6"] },
+    { key: "hamburg", name: "Гамбург", tz: "Europe/Berlin", chapters: ["de-hamburg-workshop"] },
   ],
-  it: [{ key: "rome", name: "Рим", tz: "Europe/Rome", chapters: ["it-1", "it-2", "it-3"] }],
+  it: [
+    { key: "rome", name: "Рим", tz: "Europe/Rome", chapters: ["it-1", "it-2", "it-3"] },
+    { key: "venice", name: "Венеция", tz: "Europe/Rome", chapters: ["it-venice-workshop"] },
+  ],
   zh: [
     { key: "beijing", name: "Пекин", tz: "Asia/Shanghai", chapters: ["zh-1", "zh-2", "zh-3"] },
     { key: "shanghai", name: "Шанхай", tz: "Asia/Shanghai", chapters: ["zh-4"] },
     { key: "chengdu", name: "Чэнду", tz: "Asia/Shanghai", chapters: ["zh-5"] },
     { key: "hangzhou", name: "Ханчжоу", tz: "Asia/Shanghai", secret: true, chapters: ["zh-6"] },
+    { key: "xian", name: "Сиань", tz: "Asia/Shanghai", chapters: ["zh-xian-workshop"] },
   ],
 };
 

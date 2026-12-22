@@ -193,7 +193,7 @@ export function CallScreen() {
         ))}
       </div>
       <div className="relative mx-auto mt-3 w-44">
-        <CallFace mascot={user.mascot || "parrot"} talking={talking} listening={busy} />
+        <CallFace outfits={user?.outfits} mascot={user.mascot || "parrot"} talking={talking} listening={busy} />
       </div>
       {scene && last && (
         <div className="glass mt-4 w-full p-4 text-left">

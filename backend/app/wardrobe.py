@@ -5,7 +5,8 @@ import json
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.models import OwnedItem, User
+from app.models import OwnedItem, Progress, User
+from app.content import LANGUAGES, chapters_for, place_for
 from app.services import ServiceError, is_premium
 
 SLOTS = ("head", "face", "neck", "body", "accessory")
@@ -56,6 +57,32 @@ CHAPTER_GIFTS = {
     2: ("scarf", 30, "Нью-Йорк"),
     3: ("star", 40, "Сидней"),
 }
+
+
+def _souvenirs():
+    pins = {}
+    requirements = {}
+    for language in LANGUAGES:
+        for unit in chapters_for(language):
+            fallback, label = place_for(unit["id"])
+            key = unit.get("city") or fallback
+            if key == "streets":
+                continue
+            name = unit.get("city_name") or label
+            pin = "pin-" + key
+            pins[pin] = dict(id=pin, name=name, slot="accessory", rarity="epic", premium=False,
+                             blurb="Заверши раздел в этом городе", price=0, set=None, souvenir=key)
+            requirements.setdefault(pin, []).append(frozenset(node["id"] for node in unit["nodes"]))
+    return pins, requirements
+
+
+PINS, PIN_CHAPTERS = _souvenirs()
+
+
+def earned_pins(session: Session, user: User) -> set[str]:
+    # Includes chapters completed before the wardrobe update. No extra XP or coin grants.
+    done = set(session.scalars(select(Progress.node_id).where(Progress.user_id == user.id)))
+    return {pin for pin, units in PIN_CHAPTERS.items() if any(unit <= done for unit in units)}
 
 
 def _by_id(item_id: str) -> dict | None:
@@ -115,7 +142,7 @@ def backfill_equipped(session: Session) -> None:
 
 
 def shop_payload(session: Session, user: User) -> dict:
-    owned = _owned(session, user)
+    owned = _owned(session, user) | earned_pins(session, user)
     premium = is_premium(user)
     slots = read_slots(user)
     worn = {item_id for item_id in slots.values() if item_id}
@@ -147,7 +174,7 @@ def shop_payload(session: Session, user: User) -> dict:
                 "equipped": item["id"] in worn,
                 "locked": item["premium"] and not premium,
             }
-            for item in CATALOG
+            for item in [*CATALOG, *PINS.values()]
         ],
         "sets": sets,
     }
@@ -199,10 +226,12 @@ def grant_chapter_gift(session: Session, user: User, index: int) -> str | None:
 
 
 def equip_item(session: Session, user: User, item_id: str) -> dict:
-    item = _by_id(item_id)
+    item = PINS.get(item_id) or _by_id(item_id)
     if item is None:
         raise ServiceError(404, "Такой вещи нет")
-    if item_id not in _owned(session, user):
+    if item_id in PINS and item_id not in earned_pins(session, user):
+        raise ServiceError(403, "Сначала заверши раздел в этом городе")
+    if item_id not in PINS and item_id not in _owned(session, user):
         raise ServiceError(400, "Сначала купи эту вещь")
     slots = read_slots(user)
     slots[item["slot"]] = item_id

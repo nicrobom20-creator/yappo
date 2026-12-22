@@ -407,3 +407,39 @@
   .night .complete-screen .h-48 { height: 110px; }
 }
 .nw-sections select { min-width: 0; max-width: 78%; text-overflow: ellipsis; }
+.night .wr-preview {
+  width: min(91vw, 360px);
+  max-height: 90dvh;
+  margin: auto;
+  padding: 18px;
+  color: #fff8e9;
+  background: radial-gradient(circle at 50% 34%, #334281, #111736 58%);
+  border: 1px solid #676da3;
+  border-radius: 26px;
+}
+.wr-preview::backdrop { background: rgb(4 7 28 / .78); }
+.wr-preview button:disabled { opacity: .63; }
+.night .wr-stage { grid-template-columns: minmax(0, 1fr) min(34vw,132px); }
+.night .wr-parrot { width: min(100%, 182px) !important; height: auto !important; aspect-ratio: 1; align-self: center; }
+.night .wr-mirror { background: radial-gradient(ellipse at 50% 50%, #374472, #111637); }
+.night .wr-card, .night .wr-grid { min-width: 0; }
+.night .wr-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+.night .wr-card { content-visibility:auto; contain-intrinsic-size:auto 242px; }
+.night .wr-thumb { display:block; width: min(100%,105px); height: 100px; }
+.night .wr-thumb * { animation:none !important; }
+.night .wr-act, .night .wr-tab { min-height:44px; }
+.night .wr-act.is-buy { color:#23192c; font-size:12px; }
+.night .wr-slot b { max-width:100%; overflow-wrap:anywhere; padding-right:12px; }
+.night .wr-slot-off { width:28px; height:28px; }
+.nw-local { margin-top:10px; padding: 0 14px; border-radius: 18px; border: 1px solid #53609c; background:#141b40dc; }
+.nw-local summary { padding:13px 0; font-size:14px; font-weight:700; cursor:pointer; }
+.nw-local button { min-height:44px; text-align:left; color:#ffdc76; font-weight:700; }
+.nw-local p { font-size:14px; margin:4px 0; }
+.nw-track { display:block; height:8px; width: min(54%,190px); background:#24305c; border-radius:6px; }
+.nw-track i { max-width:none; }
+.nw .nw-city h1 { font-size:clamp(24px,8.5vw,39px); overflow-wrap:anywhere; }
+.nw-sections select { min-width:0; max-width:76%; }
+.nw-links button { flex-shrink:0; }
+.nw-cities button { min-height:44px; }
+.nw-panorama { width:100%; height:160px; object-fit:cover; object-position:50% 65%; border-radius:14px; }
+.night .wr-head .flat-pill.is-sun { color:#241d35; }

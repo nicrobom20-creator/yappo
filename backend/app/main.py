@@ -80,6 +80,7 @@ from app.services import (
     _apply_profile,
 )
 from app.speech import audio_mime, transcribe
+from app.locking import locked_row
 
 logger = logging.getLogger("yappo")
 
@@ -762,6 +763,7 @@ def create_app() -> FastAPI:
     @app.post("/api/shop/buy")
     def shop_buy(body: ShopIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
         try:
+            user = locked_row(session, User, User.id == user.id)
             payload = buy_item(session, user, body.item_id)
             session.commit()
         except ServiceError as error:
@@ -772,6 +774,7 @@ def create_app() -> FastAPI:
     @app.post("/api/shop/boost")
     def shop_boost(body: ShopIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
         try:
+            user = locked_row(session, User, User.id == user.id)
             payload = buy_boost(session, user, body.item_id)
             session.commit()
         except ServiceError as error:
@@ -782,6 +785,7 @@ def create_app() -> FastAPI:
     @app.post("/api/shop/equip")
     def shop_equip(body: ShopIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
         try:
+            user = locked_row(session, User, User.id == user.id)
             payload = equip_item(session, user, body.item_id)
             session.commit()
         except ServiceError as error:
@@ -792,6 +796,7 @@ def create_app() -> FastAPI:
     @app.post("/api/shop/unequip")
     def shop_unequip(body: SlotIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
         try:
+            user = locked_row(session, User, User.id == user.id)
             payload = unequip_slot(session, user, body.slot)
             session.commit()
         except ServiceError as error:
@@ -802,6 +807,7 @@ def create_app() -> FastAPI:
     @app.post("/api/shop/sets/{set_id}/claim")
     def shop_claim_set(set_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)):
         try:
+            user = locked_row(session, User, User.id == user.id)
             payload = claim_set(session, user, set_id)
             session.commit()
         except ServiceError as error:

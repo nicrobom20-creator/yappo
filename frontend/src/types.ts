@@ -91,6 +91,7 @@ export interface User {
   trial_used: boolean;
   coins: number;
   outfit: string;
+  outfits?: string[];
   pet: { code: string; title: string };
   kids_mode: boolean;
   private_profile: boolean;
@@ -211,6 +212,8 @@ export interface Step {
 }
 
 export interface Lesson {
+  city?: string;
+  city_name?: string;
   replay: boolean;
   id: string;
   title: string;
@@ -231,6 +234,8 @@ export interface StoryLine {
 }
 
 export interface Story {
+  city?: string;
+  city_name?: string;
   id: string;
   title: string;
   xp: number;

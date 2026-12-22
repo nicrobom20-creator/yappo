@@ -1,0 +1,31 @@
+/** Country, scene, local phrase, Russian meaning. Keys match the map artwork. */
+export const cityPhrases: Record<string, [string,string,string,string]> = {
+  london: ["Англия","В метро","Which line goes to Westminster?","Какая линия идёт до Вестминстера?"],
+  newyork: ["США","У метро","Is this the uptown platform?","С этой платформы едут на север Манхэттена?"],
+  sydney: ["Австралия","В гавани","Does this ferry go to Manly?","Этот паром идёт до Мэнли?"],
+  rome: ["Италия","У Колизея","Where does the guided tour start?","Где начинается экскурсия с гидом?"],
+  edinburgh: ["Шотландия","На Королевской миле","Is the castle within walking distance?","До замка можно дойти пешком?"],
+  madrid: ["Испания","В музее Прадо","¿Dónde se pueden dejar las mochilas?","Где можно оставить рюкзаки?"],
+  mexico: ["Мексика","На площади Сокало","¿Dónde está la entrada al metro?","Где вход в метро?"],
+  buenosaires: ["Аргентина","В автобусе","¿Me avisás cuando lleguemos?","Подскажешь, когда приедем?"],
+  barcelona: ["Испания","У моря","¿Se puede alquilar una sombrilla?","Можно взять напрокат пляжный зонт?"],
+  seville: ["Испания","У реки","¿Este puente lleva a Triana?","Этот мост ведёт в Триану?"],
+  paris: ["Франция","В булочной","Une baguette bien cuite, s’il vous plaît.","Хорошо пропечённый багет, пожалуйста."],
+  montreal: ["Канада","В кафе","Je peux payer par carte ?","Можно оплатить картой?"],
+  brussels: ["Бельгия","В центре","C’est loin, la Grand-Place ?","Далеко до площади Гран-Плас?"],
+  nice: ["Франция","На набережной","On peut louer un vélo ici ?","Здесь можно взять велосипед напрокат?"],
+  lyon: ["Франция","У реки","C’est le Rhône ou la Saône ?","Это Рона или Сона?"],
+  berlin: ["Германия","В метро","Muss ich die Fahrkarte entwerten?","Мне нужно прокомпостировать билет?"],
+  munich: ["Германия","На площади","Wann spielt das Glockenspiel?","Когда играют куранты?"],
+  vienna: ["Австрия","У оперы","Gibt es noch Stehplätze?","Остались стоячие места?"],
+  salzburg: ["Австрия","В Старом городе","Wo ist Mozarts Geburtshaus?","Где дом, в котором родился Моцарт?"],
+  hamburg: ["Германия","В порту","Wann legt das Schiff ab?","Когда отплывает корабль?"],
+  beijing: ["Китай","На экскурсии","可以在这里拍照吗？","Здесь можно фотографировать?"],
+  shanghai: ["Китай","На набережной","外滩怎么走？","Как пройти к набережной Вайтань?"],
+  chengdu: ["Китай","В заповеднике","在哪里可以看到大熊猫？","Где можно увидеть больших панд?"],
+  hangzhou: ["Китай","У озера","西湖离这里远吗？","Озеро Сиху далеко отсюда?"],
+  xian: ["Китай","В музее","这里有中文讲解吗？","Здесь проводят экскурсии на китайском?"],
+  venice: ["Италия","У пристани","A che ora parte l’ultimo vaporetto?","Во сколько отправляется последний вапоретто?"],
+};
+export const italianRome: typeof cityPhrases[string] =
+  ["Италия","У Колизея","Dove inizia la visita guidata?","Где начинается экскурсия с гидом?"];

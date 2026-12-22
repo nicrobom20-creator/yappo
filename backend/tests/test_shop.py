@@ -58,3 +58,46 @@ def test_wardrobe_spends_coins_and_locks_premium(client, monkeypatch):
     assert bought_boost.status_code == 200, bought_boost.text
     assert bought_boost.json()["user"]["boosts"]["double"] == 1
     get_settings.cache_clear()
+
+
+def test_coins_and_equipment_are_serialized(client):
+    from concurrent.futures import ThreadPoolExecutor
+
+    auth = client.post("/api/auth/demo", json={"device_id": "test-outfit"}).json()
+    headers = {"Authorization": "Bearer " + auth["token"]}
+    with db.SessionLocal() as session:
+        user = session.get(User, auth["user"]["id"])
+        user.coins = 100
+        session.commit()
+
+    def post(path, item):
+        return client.post("/api/shop/" + path, headers=headers, json={"item_id": item})
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(lambda _: post("buy", "scarf"), range(3)))
+        assert sorted(r.status_code for r in results) == [200, 409, 409]
+        assert post("buy", "beret").json()["coins"] == 5
+        assert all(r.is_success for r in pool.map(lambda i: post("equip", i), ("beret", "scarf")))
+    profile = client.get("/api/me", headers=headers).json()
+    assert set(profile["outfits"]) == {"beret", "scarf"}
+    assert profile["coins"] == 5
+    assert post("buy", "pin-venice").status_code == 404
+    assert post("equip", "pin-venice").status_code == 403
+
+
+def test_city_pins_require_real_progress(session):
+    from app.models import Progress
+    from app.wardrobe import earned_pins, PIN_CHAPTERS, equip_item, shop_payload
+    user = User(telegram_id=781521, referral_code="pin-user", language="en", coins=21)
+    session.add(user)
+    session.flush()
+    required = list(PIN_CHAPTERS["pin-london"][0])
+    for key in required[:-1]:
+        session.add(Progress(user_id=user.id, node_id=key))
+    assert not earned_pins(session, user)
+    session.add(Progress(user_id=user.id, node_id=required[-1]))
+    assert earned_pins(session, user) == {"pin-london"}
+    equip_item(session, user, "pin-london")
+    session.commit()
+    assert shop_payload(session, user)["equipped"]["accessory"] == "pin-london"
+    assert user.coins == 21

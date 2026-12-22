@@ -84,7 +84,7 @@ export function DailyScreen() {
             ? review.xp ? `+${review.xp} XP · День засчитан` : review.correct >= 3 ? "Награда за сегодня уже получена" : "Разбери ошибки и попробуй снова"
             : "Три верных ответа сохранят серию. Лимит уроков не расходуется."}</p>
         </div>
-        <Character mascot={user.mascot || "parrot"} className="h-24 w-24 shrink-0" pose={review && review.correct >= 3 ? "celebrate" : "wave"} />
+        <Character outfits={user?.outfits} mascot={user.mascot || "parrot"} className="h-24 w-24 shrink-0" pose={review && review.correct >= 3 ? "celebrate" : "wave"} />
       </header>
       {error && <div role="alert" className="my-4">{error} <button className="text-gold2 underline" onClick={() => setVersion(version + 1)}>Обновить</button></div>}
       {!error && !practice && <p role="status">Загружаю задания…</p>}

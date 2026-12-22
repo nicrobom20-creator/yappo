@@ -15,13 +15,16 @@ export function MapScreen() {
   const [sectionId, setSectionId] = useState("");
   const [cityKey, setCityKey] = useState("");
 
+  const mapKey = `yappo_city_${user?.id}_${user?.language}`;
   useEffect(() => {
-    api<PathData>("/api/path").then((data) => {
+    const controller = new AbortController();
+    api<PathData>("/api/path", {signal: controller.signal}).then((data) => {
       setPath(data);
-      const first = pickSectionId(data.chapters);
-      setSectionId((current) => current || first);
+      const saved = sessionStorage.getItem(mapKey);
+      const first = data.chapters.find(ch => ch.id === saved && ch.unlocked && !ch.complete)?.id || pickSectionId(data.chapters);
+      setSectionId(first);
       const firstChapter = data.chapters.find((item) => item.id === first);
-      if (firstChapter && user) setCityKey((current) => current || cityOfChapter(user.language, firstChapter).key);
+      if (firstChapter && user) setCityKey(cityOfChapter(user.language, firstChapter).key);
       if (sessionStorage.getItem("yappo_first_lesson") === "1") {
         sessionStorage.removeItem("yappo_first_lesson");
         const chapter = data.chapters.find((item) => item.unlocked) || data.chapters[0];
@@ -32,8 +35,9 @@ export function MapScreen() {
         haptic("success");
         sfx("win");
       }
-    }).catch((error: Error) => notify(error.message));
-  }, [user?.language]);
+    }).catch((error: Error) => { if (!controller.signal.aborted) notify(error.message); });
+    return () => controller.abort();
+  }, [mapKey]);
 
   const cities = useMemo<WorldCity[]>(() => (path && user ? buildCities(user.language, path.chapters, user.premium) : []), [path, user]);
   const city = cities.find((item) => item.def.key === cityKey) || cities.find((item) => item.chapters.length > 0) || cities[0];
@@ -44,6 +48,7 @@ export function MapScreen() {
     haptic("light");
     setCityKey(next.def.key);
     const open = next.chapters.find((item) => item.unlocked && !item.complete) || next.chapters[0];
+    sessionStorage.setItem(mapKey, open?.id || "");
     setSectionId(open?.id || "");
   };
 
@@ -59,7 +64,7 @@ export function MapScreen() {
       section={section}
       bubble={mascotBubble(user.streak, finishedCount(path))}
       onCity={pickCity}
-      onSection={setSectionId}
+      onSection={id => { sessionStorage.setItem(mapKey, id); setSectionId(id); }}
       onStart={(stop) => onStartLesson(stop, navigate)}
       onAmbient={() => startAmbient()}
     />

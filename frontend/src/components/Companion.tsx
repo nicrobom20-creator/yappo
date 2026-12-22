@@ -105,41 +105,8 @@ function Painted({ mascot, pose, className, outfit = "", outfits, pet = "sprout"
       animate={{ x: 0, y: 0, opacity: 1 }}
       transition={{ duration: 0.4, ease: "easeOut" }}
     >
-      <Character mascot={mascot} pose={pose} className="h-full w-full" />
+      <Character outfits={outfits || [outfit]} mascot={mascot} pose={pose} className="h-full w-full" />
     </motion.div>
-    {(outfits || [outfit]).map((id) => <Outfit key={id || "none"} id={id} />)}
     </div>
   );
-}
-
-const LOOKS: Record<string, string> = {
-  ribbon: "bottom-[18%] left-[28%] right-[28%] h-[10%] rounded-full bg-[#c45b6a]",
-  scarf: "bottom-[16%] left-[22%] right-[22%] h-[16%] rounded-[40%] bg-[#3d6b8a]",
-  star: "right-[18%] top-[22%] h-3 w-3 rounded-full bg-[#f6e6bf] shadow-[0_0_10px_#e7c98a]",
-  beret: "left-[24%] right-[34%] top-[2%] h-[16%] -rotate-12 rounded-[50%] bg-[#243868]",
-  cap: "left-[22%] right-[22%] top-[4%] h-[12%] rounded-t-full bg-[#1d3550]",
-  beanie: "left-[26%] right-[26%] top-[1%] h-[16%] rounded-t-full bg-[#6d2d3c]",
-  sunhat: "left-[14%] right-[14%] top-[6%] h-[8%] rounded-full bg-[#f3e2b0]",
-  holly: "right-[16%] top-[16%] h-3 w-3 rounded-full bg-[#2f6b3a]",
-  bloom: "left-[16%] top-[18%] h-3 w-3 rounded-full bg-[#d46a8a]",
-  glasses: "left-[30%] right-[30%] top-[28%] h-[6%] rounded-full border-2 border-[#1a120c] bg-white/25",
-  bowtie: "bottom-[22%] left-[40%] right-[40%] h-[7%] rounded-sm bg-[#7a2433]",
-  earrings: "left-[18%] right-[18%] top-[34%] h-2 rounded-full bg-[#f6e6bf]",
-  satchel: "bottom-[20%] right-[6%] h-[22%] w-[16%] rounded-b-2xl rounded-t-md bg-[#8a5a32]",
-  trench: "bottom-[16%] left-[30%] right-[30%] top-[50%] rounded-b-[45%] rounded-t-[30%] border-[2.5px] border-[#161B3D] bg-[#C9A066]",
-  hoodie: "bottom-[16%] left-[30%] right-[30%] top-[50%] rounded-b-[40%] rounded-t-[30%] border-[2.5px] border-[#161B3D] bg-[#4FA3FF]",
-  linen: "bottom-[16%] left-[31%] right-[31%] top-[51%] rounded-b-[40%] rounded-t-[30%] border-[2.5px] border-[#161B3D] bg-[#FFF5DE]",
-  wrap: "bottom-[18%] left-[28%] right-[32%] top-[50%] -rotate-6 rounded-b-[40%] border-[2.5px] border-[#161B3D] bg-[#FF6159]",
-  snow: "left-[20%] top-[20%] h-3 w-3 rotate-45 bg-white/90",
-  cape: "bottom-[14%] left-[26%] right-[26%] top-[48%] -z-10 rounded-b-[40%] border-[2.5px] border-[#161B3D] bg-[#C93A38]",
-  crown: "left-[30%] right-[30%] top-[6%] h-[12%] rounded-t-full border-2 border-[#e7c98a] bg-[#f6e6bf]/80",
-  lantern: "bottom-[28%] right-[8%] h-4 w-3 rounded-full bg-[#f6e6bf] shadow-[0_0_12px_#e7c98a]",
-  velvet: "bottom-[18%] left-[24%] right-[24%] h-[14%] rounded-full bg-[#4a2148]",
-  signet: "bottom-[30%] left-[12%] h-3 w-3 rounded-full border border-[#e7c98a] bg-[#c6a15a]",
-};
-
-function Outfit({ id }: { id: string }) {
-  const look = LOOKS[id];
-  if (!look) return null;
-  return <span className={`pointer-events-none absolute ${look}`} />;
 }

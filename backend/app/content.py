@@ -261,9 +261,12 @@ def build_catalog() -> dict:
     for code, factory in _CHAPTERS.items():
         chapters = factory() if code == "it" else _with_life_lessons(code, factory())
         from app.course_workshop import workshop
+        from app.course_trips import city_trip
 
         extra, dialogues = workshop(code, len(chapters) + 1)
         chapters.insert(-1 if chapters[-1].get("premium") else len(chapters), extra)
+        trip = city_trip(code, len(chapters) + 1)
+        chapters.insert(-1 if chapters[-1].get("premium") else len(chapters), trip)
         scenes = {**_SCENES[code](), **dialogues}
         catalog[code] = {
             "language": LANGUAGES[code],

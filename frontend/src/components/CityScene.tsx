@@ -119,8 +119,8 @@ ${blocks}${LANDMARK[city] || ""}
 const cache = new Map<string, string>();
 
 /** Flat city backdrop (style 1): plain sky, outlined skyline, one landmark. No photos, no gradients. */
-export function CityScene({ language = "fr", lesson }: { language?: string; eager?: boolean; lesson?: boolean }) {
-  const city = cityOf(language);
+export function CityScene({ language = "fr", lesson, cityKey }: { cityKey?: string; language?: string; eager?: boolean; lesson?: boolean }) {
+  const city = cityKey || cityOf(language);
   if (lesson) return (
     <div className="city-backdrop lesson-city" aria-hidden>
       <img src={`/art/${city}-720.webp`} alt="" />

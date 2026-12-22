@@ -346,11 +346,12 @@ export function TrialScreen() {
     return (
       <SpeakGate
         variant="stage"
+        city={lesson.city}
         phrase={step.phrase || ""}
         translation={step.translation || ""}
         lang={lesson.tts}
         title={lesson.title}
-        kicker={`${(user.city || "Город").toUpperCase()} · ТЕМА ${index + 1}`}
+        kicker={`${(lesson.city_name || user.city || "Город").toUpperCase()} · ТЕМА ${index + 1}`}
         xp={lesson.xp}
         stepIndex={index}
         stepCount={total}
@@ -369,11 +370,11 @@ export function TrialScreen() {
 
   return (
     <div className="relative min-h-dvh overflow-hidden">
-      <CityScene language={user.language} lesson />
+      <CityScene language={user.language} cityKey={lesson.city} lesson />
       <StarBurst token={burst} />
       <TopStats
         title={done ? "Урок пройден" : lesson.title}
-        subtitle={`${user.city || "Путь"} · Уровень ${user.level}`}
+        subtitle={`${lesson.city_name || user.city || "Путь"} · Уровень ${user.level}`}
         xp={user.xp}
         streak={user.streak}
         onBack={() => navigate("/")}
@@ -391,7 +392,7 @@ export function TrialScreen() {
             animate={{ x: 0, y: 0 }}
             transition={{ type: "spring", stiffness: 70, damping: 14 }}
           >
-            <Companion mascot={mascot} pose="celebrate" />
+            <Companion outfits={user.outfits} mascot={mascot} pose="celebrate" />
           </motion.div>
           <p className="complete-bubble">{completeBubble(learner.streak)}</p>
           <div className="flat-card complete-card">
@@ -452,7 +453,7 @@ export function TrialScreen() {
             {praise && !done && <div className={combo > 0 ? "result-ok" : "result-bad"}>{praise}</div>}
             <div className="mb-3 flex items-center gap-3">
               <div className="h-14 w-14 shrink-0">
-                <Companion mascot={mascot} pose={pose} className="h-full w-full" />
+                <Companion outfits={user.outfits} mascot={mascot} pose={pose} className="h-full w-full" />
               </div>
               <div className="text-xs leading-snug text-cream/70">
                 {praise || (done ? "Готово. Тропа открыта." : stepHelp(step.type))}

@@ -1,6 +1,7 @@
 import type { MascotId, Pose } from "../types";
 import { Parrot } from "./Parrot";
 import "./character.css";
+import { Outfit } from "./Outfit";
 
 type Friend = Exclude<MascotId, "parrot">;
 const fur = { bear: "#be7952", cat: "#a6a2ff", fox: "#ff9153", bunny: "#fff3df" };
@@ -12,7 +13,7 @@ function Ear({ id }: { id: Friend }) {
 }
 
 // The same shapes as the WebP illustrations, with joints at the ears, neck and shoulders.
-function FriendArt({ id, raised, both }: { id: Friend; raised: boolean; both: boolean }) {
+function FriendArt({ id, raised, both, items }: { items: string[]; id: Friend; raised: boolean; both: boolean }) {
   const sides = [undefined, "translate(280 0) scale(-1 1)"];
   return <svg viewBox="-12 -8 304 306" focusable="false" fill={fur[id]} stroke="#171c40" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round">
     {sides.map((transform, i) => <g key={i} transform={transform}>
@@ -23,6 +24,7 @@ function FriendArt({ id, raised, both }: { id: Friend; raised: boolean; both: bo
     </g>)}
     <ellipse cx="140" cy="207" rx="62" ry="51" />
     <ellipse cx="140" cy="215" rx="38" ry="35" fill="#fffaf0" stroke="none" />
+    {items.length > 0 && <Outfit items={items} bird={false} head={false} />}
     <g className="rig-head">
       {sides.map((transform, i) => <g key={i} transform={transform}><g className="rig-ear"><Ear id={id} /></g></g>)}
       <ellipse cx="140" cy="141" rx="105" ry="72" />
@@ -37,18 +39,23 @@ function FriendArt({ id, raised, both }: { id: Friend; raised: boolean; both: bo
       <path d="M132 156h16l-8 7Z" fill="#171c40" />
       <ellipse className="rig-mouth" cx="140" cy="180" rx="11" ry="10" fill="#e67683" strokeWidth="4" />
       <path d="M119 171q10 14 21-4q11 18 21 4" fill="none" />
+      {items.length > 0 && <Outfit items={items} bird={false} head />}
     </g>
   </svg>;
 }
 
-export function Character({ mascot, pose = "idle", talking = false, className = "" }: {
-  mascot: MascotId; pose?: Pose; talking?: boolean; className?: string;
+export function Character({ mascot, pose = "idle", talking = false, className = "", outfits = [] }: {
+  outfits?: string[]; mascot: MascotId; pose?: Pose; talking?: boolean; className?: string;
 }) {
+  const items = outfits.filter(Boolean);
   const both = pose === "jump" || pose === "celebrate";
   const raised = pose === "wave" || pose === "point" || pose === "run";
   return <span aria-hidden className={`rig rig-${mascot} rig-${pose} ${talking ? "rig-speaking" : ""} ${className}`}>
     {mascot === "parrot"
-      ? <Parrot pose={both ? "celebrate" : raised ? "point" : "idle"} className="h-full w-full" />
-      : <FriendArt id={mascot} both={both} raised={raised} />}
+      ? <span className={`relative block h-full w-full ${items.length ? "dressed-bird" : ""}`}><Parrot pose={both ? "celebrate" : raised ? "point" : "idle"} className="h-full w-full" />
+        {items.length > 0 && <svg viewBox="-16 8 280 282" className="absolute inset-0 h-full w-full">
+          <Outfit items={items} bird head={false} /><Outfit items={items} bird head />
+        </svg>}</span>
+      : <FriendArt items={items} id={mascot} both={both} raised={raised} />}
   </span>;
 }

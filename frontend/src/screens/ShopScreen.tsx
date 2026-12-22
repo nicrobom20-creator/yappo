@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, haptic } from "../api";
 import { Companion } from "../components/Companion";
 import { ArrowLeft, Check, Coins, Gift, Lightning, Lock, X } from "../components/icons";
@@ -21,6 +21,7 @@ interface ShopItem {
   slot: Slot;
   rarity: Rarity;
   set: string | null;
+  souvenir?: string;
 }
 
 interface Boost {
@@ -63,32 +64,66 @@ const RARITY: Record<Rarity, string> = { common: "Обычная", rare: "Ред
 export function ShopScreen() {
   const { user, setUser, notify } = useApp();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const pin = params.get("pin");
   const [shop, setShop] = useState<Shop | null>(null);
-  const [tab, setTab] = useState<Slot | "all" | "sets">("all");
+  const [tab, setTab] = useState<Slot | "all" | "sets" | "mine" | "pins">(pin ? "pins" : "all");
   const [busy, setBusy] = useState("");
+  const [previewId, setPreviewId] = useState("");
+  const [previewError, setPreviewError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const fitting = useRef<HTMLDialogElement>(null);
+  const sending = useRef(false);
 
   useEffect(() => {
-    api<Shop>("/api/shop").then(setShop).catch((error: Error) => notify(error.message));
-  }, []);
+    const controller = new AbortController();
+    setLoadError("");
+    api<Shop>("/api/shop", { signal: controller.signal }).then(setShop).catch(() => {
+      if (!controller.signal.aborted) setLoadError("Не удалось открыть гардероб");
+    });
+    return () => controller.abort();
+  }, [retry]);
 
   const byId = useMemo(() => new Map((shop?.items || []).map((item) => [item.id, item])), [shop]);
   if (!user) return null;
   const mascot = (user.mascot || "parrot") as MascotId;
   const equipped = shop?.equipped || ({} as Record<Slot, string>);
   const worn = SLOTS.map((slot) => equipped[slot.id]).filter(Boolean);
-  const items = (shop?.items || []).filter((item) => tab === "all" || item.slot === tab);
+  const preview = byId.get(previewId);
+  const tryOn = preview ? [...worn.filter(id => byId.get(id)?.slot !== preview.slot), preview.id] : worn;
+  const items = (shop?.items || []).filter((item) => {
+    if (tab === "mine") return item.owned;
+    if (tab === "pins") return Boolean(item.souvenir);
+    return !item.souvenir && (tab === "all" || item.slot === tab);
+  });
+  if (pin && tab === "pins") items.sort((a, b) => Number(b.souvenir === pin) - Number(a.souvenir === pin));
+  const collected = items.filter(item => item.owned).length;
+
+  function showPreview(id: string) {
+    setPreviewError("");
+    setPreviewId(id);
+    fitting.current?.showModal();
+  }
 
   async function act(path: string, body: object, key: string) {
+    if (sending.current) return;
+    sending.current = true;
+    setPreviewError("");
     setBusy(key);
     try {
       const next = await api<Shop>(path, { method: "POST", body: JSON.stringify(body) });
       setShop(next);
       if (next.user) setUser(next.user);
+      if (path.endsWith("equip")) fitting.current?.close();
       haptic("light");
     } catch (error) {
       haptic("error");
-      notify(error instanceof Error ? error.message : "Не получилось");
+      const message = error instanceof Error ? error.message : "Не получилось";
+      if (fitting.current?.open) setPreviewError(message);
+      else notify(message);
     } finally {
+      sending.current = false;
       setBusy("");
     }
   }
@@ -103,6 +138,28 @@ export function ShopScreen() {
         <span className="flat-pill is-sun" aria-label="Монеты"><Coins size={16} weight="fill" />{shop?.coins ?? user.coins}</span>
       </header>
 
+      <dialog ref={fitting} className="wr-preview" aria-label="Примерка" onClose={() => setPreviewId("")}>
+        {preview && <>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-xl">{preview.name}</h2>
+            <button type="button" aria-label="Закрыть примерку" className="p-3" onClick={() => fitting.current?.close()}><X size={20}/></button>
+          </div>
+          <div className="mx-auto h-56 w-56 max-w-full">
+            <Companion mascot={mascot} pose="wave" outfits={tryOn} pet="grown" />
+          </div>
+          <p className="my-3 text-center">{preview.owned ? "В твоём гардеробе" : preview.blurb}</p>
+          {previewError && <p role="alert">{previewError}</p>}
+          {preview.equipped ? <button className="nw-ghost" onClick={() => fitting.current?.close()}>Уже надето</button>
+            : preview.owned ? <button className="nw-go" disabled={Boolean(busy)} onClick={() => void act("/api/shop/equip", {item_id:preview.id}, preview.id)}>Надеть</button>
+            : preview.souvenir ? null
+            : preview.locked ? <button className="nw-gold" onClick={() => navigate("/premium")}>Узнать о Premium</button>
+            : <button className="nw-gold" disabled={Boolean(busy) || (shop?.coins ?? 0) < preview.price}
+                onClick={() => void act("/api/shop/buy", {item_id:preview.id}, preview.id)}>
+                {(shop?.coins ?? 0) < preview.price ? `Нужно ещё ${preview.price - (shop?.coins ?? 0)} ★` : `Купить за ${preview.price} ★`}
+              </button>}
+          <button className="mt-3 w-full p-2 text-gold2" onClick={() => fitting.current?.close()}>Закрыть</button>
+        </>}
+      </dialog>
       <section className="wr-stage" aria-label="Примерочная">
         <div className="wr-mirror">
           <Companion mascot={mascot} pose="idle" outfits={worn} className="wr-parrot" />
@@ -134,13 +191,16 @@ export function ShopScreen() {
       </section>
 
       <nav className="wr-tabs" aria-label="Разделы гардероба">
-        {[{ id: "all", label: "Все" }, ...SLOTS, { id: "sets", label: "Наборы" }].map((item) => (
+        {[{ id: "all", label: "Вещи" }, { id: "mine", label: "Мои" }, { id: "pins", label: "Города" }, ...SLOTS, { id: "sets", label: "Наборы" }].map((item) => (
           <button key={item.id} type="button" className={`wr-tab ${tab === item.id ? "is-on" : ""}`} onClick={() => setTab(item.id as typeof tab)}>
             {item.label}
           </button>
         ))}
       </nav>
 
+      {loadError && <p role="alert">{loadError} <button className="p-2 text-gold2 underline" onClick={() => setRetry(retry + 1)}>Ещё раз</button></p>}
+      {shop && tab === "pins" && <p className="my-2 text-sm">Значки · {collected} из {items.length}. Пройди один раздел в городе, чтобы получить его значок.</p>}
+      {shop && tab === "mine" && !items.length && <p className="mt-4 text-sm">Пока здесь пусто. Примерь вещи или пройди раздел на карте, чтобы получить первый значок.</p>}
       {tab === "sets" ? (
         <div className="wr-sets">
           {(shop?.sets || []).map((set) => {
@@ -202,15 +262,15 @@ export function ShopScreen() {
         </div>
       ) : (
         <div className="wr-grid">
-          {!shop && Array.from({ length: 4 }, (_, index) => <div key={index} className="wr-card is-ghost" />)}
+          {!shop && !loadError && Array.from({ length: 4 }, (_, index) => <div key={index} className="wr-card is-ghost" />)}
           {items.map((item) => (
             <article key={item.id} className={`wr-card rarity-${item.rarity} ${item.equipped ? "is-worn" : ""}`}>
-              <span className="wr-rarity">{RARITY[item.rarity]}</span>
-              <div className="wr-thumb">
+              <span className="wr-rarity">{item.souvenir ? "Сувенир" : RARITY[item.rarity]}</span>
+              <button type="button" className="wr-thumb" aria-label={`Примерить · ${item.name}`} onClick={() => showPreview(item.id)}>
                 <Companion mascot={mascot} pose="idle" outfit={item.id} />
-              </div>
+              </button>
               <b className="wr-name">{item.name}</b>
-              <p className="wr-blurb">{item.blurb}</p>
+              <p className="wr-blurb">{item.souvenir && item.owned ? "Значок получен" : item.blurb}</p>
               {item.equipped ? (
                 <button type="button" className="wr-act is-worn" disabled={Boolean(busy)} onClick={() => void act("/api/shop/unequip", { slot: item.slot }, item.id)}>
                   <Check size={14} weight="bold" /> Надето
@@ -219,13 +279,15 @@ export function ShopScreen() {
                 <button type="button" className="wr-act" disabled={Boolean(busy)} onClick={() => void act("/api/shop/equip", { item_id: item.id }, item.id)}>
                   Надеть
                 </button>
+              ) : item.souvenir ? (
+                <button type="button" className="wr-act" onClick={() => showPreview(item.id)}>Примерить</button>
               ) : item.locked ? (
                 <button type="button" className="wr-act is-locked" onClick={() => navigate("/premium")}>
                   <Lock size={14} weight="bold" /> Premium
                 </button>
               ) : (
-                <button type="button" className="wr-act is-buy" disabled={Boolean(busy) || (shop?.coins ?? 0) < item.price} onClick={() => void act("/api/shop/buy", { item_id: item.id }, item.id)}>
-                  <Coins size={14} weight="fill" /> {item.price}
+                <button type="button" className="wr-act is-buy" disabled={Boolean(busy)} onClick={() => showPreview(item.id)}>
+                  Примерить · {item.price} ★
                 </button>
               )}
             </article>

@@ -70,3 +70,32 @@ def test_shuffle_tracks_original_identity_and_does_not_mutate_catalog(monkeypatc
     assert mixed[0]["answer"] == 2
     assert mixed[1]["beats"][1]["best"]
     assert steps[0]["answer"] == 0 and steps[1]["beats"][0]["best"]
+
+
+def test_complete_city_trips_and_earn_only_their_own_pins(client):
+    from app.course_trips import TRIPS
+    from app.content import chapters_for
+    from datetime import datetime, timedelta, timezone
+    for code, (city, name, *_) in TRIPS.items():
+        client.headers.pop("Authorization", None)
+        auth = client.post("/api/auth/demo", json={"device_id": "trip-" + city}).json()
+        client.headers["Authorization"] = "Bearer " + auth["token"]
+        assert client.post("/api/onboarding", json=dict(language=code, mascot="parrot", daily_goal=10,
+            timezone="UTC", consent_terms=True, age_band="teen")).is_success
+        with db.SessionLocal() as session:
+            user = session.get(User, auth["user"]["id"])
+            user.premium_until = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)
+            session.commit()
+        trip = next(c for c in chapters_for(code) if c.get("city") == city)
+        for node in trip["nodes"]:
+            base = "stories" if node["kind"] == "story" else "lessons"
+            path = f"/api/{base}/{node['id']}"
+            opened = client.get(path)
+            assert opened.status_code == 200 and opened.json()["city"] == city
+            assert opened.json()["city_name"] == name
+            result = client.post(path + "/complete", json=_begin(client, node["id"]))
+            assert result.is_success, result.text
+        pins = [item["id"] for item in client.get("/api/shop").json()["items"]
+                if item.get("souvenir") and item["owned"]]
+        assert pins == ["pin-" + city]
+        assert client.post("/api/shop/equip", json={"item_id": pins[0]}).json()["user"]["outfits"] == pins

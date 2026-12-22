@@ -218,6 +218,7 @@ def spend_hint(session: Session, user: User, lesson_id: str, step_index: int, st
 
 
 def serialize_user(session: Session, user: User, now: datetime | None = None) -> dict:
+    from app.wardrobe import read_slots
     now_n = naive_utc(now)
     level, into, need = level_progress(user.xp)
     unlocked = {
@@ -273,6 +274,7 @@ def serialize_user(session: Session, user: User, now: datetime | None = None) ->
         "trial_used": bool(user.trial_used),
         "coins": user.coins or 0,
         "outfit": user.equipped or "",
+        "outfits": [item for item in read_slots(user).values() if item],
         "boosts": {"freeze": user.boost_freeze or 0, "double": user.boost_double or 0},
         "pet": pet_view(user.xp),
         "kids_mode": bool(user.kids_mode),
@@ -642,8 +644,7 @@ def path_payload(session: Session, user: User) -> dict:
             "quest_text": chapter["quest_text"],
             "reward_xp": chapter["reward_xp"],
             "premium": bool(chapter.get("premium")),
-            "city": chapter.get("city") or place_for(chapter["id"])[0],
-            "city_name": chapter.get("city_name") or place_for(chapter["id"])[1],
+            **_node_place(chapter),
             "unlocked": unlocked and not (chapter.get("premium") and not is_premium(user)),
             "complete": all(node["status"] == "done" for node in nodes),
             "lessons_done": lesson_done,
@@ -657,6 +658,13 @@ def path_payload(session: Session, user: User) -> dict:
 def _city_locked(user: User, node: dict) -> bool:
     chapter = chapter_by_id(node["chapter_id"])
     return bool(chapter and chapter.get("premium") and not is_premium(user))
+
+
+def _node_place(chapter: dict | None) -> dict:
+    if not chapter:
+        return {}
+    key, label = place_for(chapter["id"])
+    return {"city": chapter.get("city") or key, "city_name": chapter.get("city_name") or label}
 
 
 def lesson_payload(session: Session, user: User, lesson_id: str) -> dict:
@@ -678,6 +686,7 @@ def lesson_payload(session: Session, user: User, lesson_id: str) -> dict:
     return {
         "id": node["id"],
         "title": node["title"],
+        **_node_place(chapter),
         "skill": node["skill"],
         "xp": node["xp"],
         "tts": meta["tts"],
@@ -702,6 +711,7 @@ def story_payload(session: Session, user: User, story_id: str) -> dict:
     return {
         "id": node["id"],
         "title": node["title"],
+        **_node_place(chapter),
         "lines": lines,
         "xp": node["xp"],
         "band": effective_band(user, chapter["index"] if chapter else 1),

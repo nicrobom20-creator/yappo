@@ -51,3 +51,30 @@ def test_workshops_are_playable_and_do_not_block_existing_routes():
             scene = scene_script(code, "practice-" + node["id"].split("-")[-1])
             assert scene["beats"][0]["model"] == steps[0]["word"]
             assert scene["beats"][1]["model"] == steps[-1]["phrase"]
+
+
+def test_city_trips_have_independent_progress_and_pins():
+    from app.course_trips import TRIPS
+    from app.content import is_playable
+    from app.wardrobe import PIN_CHAPTERS
+    from app.models import User
+    from app.leveling import steps_for
+
+    for code in LANGUAGES:
+        city, name, *_ = TRIPS[code]
+        trip = next(c for c in chapters_for(code) if c.get("city") == city)
+        assert trip["optional"] and trip["city_name"] == name
+        assert len(trip["nodes"]) == 5
+        done = set()
+        for i, node in enumerate(trip["nodes"]):
+            assert is_playable(node["id"], done)
+            if i:
+                assert not is_playable(node["id"], set())
+                steps = steps_for(node["id"], User(language=code))
+                assert steps[1]["options"][steps[1]["answer"]] == steps[0]["word"]
+                assert steps[2]["options"][steps[2]["answer"]] in steps[0]["example_ru"]
+                assert steps[0]["word"] == ("" if code == "zh" else " ").join(steps[3]["answer"])
+                assert steps[-1]["phrase"] == steps[0]["word"]
+            done.add(node["id"])
+        assert frozenset(done) in PIN_CHAPTERS["pin-" + city]
+        assert is_playable(chapters_for(code)[0]["nodes"][0]["id"], done)

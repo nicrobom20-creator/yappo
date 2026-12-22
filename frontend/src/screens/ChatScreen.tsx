@@ -104,7 +104,7 @@ export function ChatScreen() {
       <div className="flex h-dvh flex-col px-3 pt-[max(12px,env(safe-area-inset-top))]">
         <div className="glass flex items-center gap-3 p-3">
           <div className="h-12 w-12">
-            <Companion mascot={mascot} pose="wave" outfit={outfit} />
+            <Companion outfits={user?.outfits} mascot={mascot} pose="wave" outfit={outfit} />
           </div>
           <div className="min-w-0 flex-1">
             <div className="font-display text-xl leading-none">{scene?.title || "Разговор"}</div>

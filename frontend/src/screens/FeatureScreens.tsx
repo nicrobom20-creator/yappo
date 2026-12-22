@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, followCheckout, haptic } from "../api";
+import { cityPhrases, italianRome } from "../lib/cityPhrases";
 import { cityName } from "../lib/world";
 import { useApp } from "../state";
 import type { PetHome, User } from "../types";
@@ -238,6 +239,7 @@ export function PostcardScreen() {
   const { city = "london" } = useParams();
   const { user } = useApp();
   const name = cityName(city);
+  const local = city === "rome" && user?.language === "it" ? italianRome : cityPhrases[city];
   const art = `/art/${name === "Город" ? "world" : city}-720.webp`;
   const link = `https://t.me/YappoLang_Bot?startapp=ref_${user?.referral_code || ""}`;
 
@@ -263,7 +265,10 @@ export function PostcardScreen() {
     ctx.font = "800 64px Unbounded, sans-serif";
     ctx.fillText(name, 36, 120, 648);
     ctx.font = "700 28px Onest, sans-serif";
-    ctx.fillText(`${user?.name || "Я"} · серия ${user?.streak || 0}`, 36, 1080, 648);
+    ctx.fillText(local?.[2] || "Привет из Yappo", 36, 981, 648);
+    if (local) ctx.fillText(local[3], 36, 1040, 648);
+    ctx.fillStyle = "#ffda70";
+    ctx.fillText("Yappo", 36, 1128, 648);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!blob) return;
     const url = URL.createObjectURL(blob);
@@ -298,8 +303,8 @@ export function PostcardScreen() {
         <img src={art} alt="" />
         <div className="top"><b style={{ fontFamily: "Unbounded, sans-serif", fontSize: 28 }}>{name}</b><div>Привет из Yappo</div></div>
         <div className="bot">
-          <b>Ещё один город пройден!</b>
-          <div>{user?.name} · серия {user?.streak} · Yappo</div>
+          <b>{local?.[2] || "Путешествие с Yappo"}</b>
+          {local && <div>{local[3]}</div>}
         </div>
       </div>
       <button type="button" className="nw-go" onClick={story}>Поделиться в сторис</button>

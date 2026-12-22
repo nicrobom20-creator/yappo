@@ -45,13 +45,13 @@ export function CreatorScreen() {
         <h1 className="mt-2 font-display text-4xl">Образ</h1>
         <p className="text-sm text-cream/70">Пять спутников остаются. Оттенок и имя делают твоего единственным.</p>
         <div className="mx-auto mt-3 h-40 w-32">
-          <Companion mascot={mascot} pose="wave" outfit={user.outfit} pet={user.pet?.code} tint={tint} />
+          <Companion outfits={user?.outfits} mascot={mascot} pose="wave" outfit={user.outfit} pet={user.pet?.code} tint={tint} />
         </div>
         {name && <p className="text-center text-gold2">{name}</p>}
         <div className="mt-3 grid grid-cols-5 gap-2">
           {config?.mascots.map((item) => (
             <button key={item.id} type="button" className={`rounded-2xl border p-1 ${mascot === item.id ? "border-gold" : "border-white/10"}`} onClick={() => setMascot(item.id)}>
-              <Companion mascot={item.id} pose="idle" tint={tint} className="h-14 w-full" />
+              <Companion outfits={user?.outfits} mascot={item.id} pose="idle" tint={tint} className="h-14 w-full" />
             </button>
           ))}
         </div>
