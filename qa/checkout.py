@@ -65,8 +65,22 @@ def check(browser):
     exchanges = []
     p.route("**/api/partners/offer", lambda r: r.fulfill(json={
         "bot_username": "ExampleLearningBot", "partners_bot_username": "ExamplePartnersBot"}))
+    def assert_widths():
+        for width in (320, 360, 375, 414):
+            p.set_viewport_size({"width": width, "height": 812})
+            p.evaluate("() => document.fonts.ready")
+            assert p.evaluate("document.documentElement.scrollWidth") <= width, (width, p.url)
+            assert p.evaluate("""() => {
+                const top = document.querySelector('.p-top');
+                const logo = top.firstElementChild, actions = top.lastElementChild;
+                return logo.getBoundingClientRect().right <= actions.getBoundingClientRect().left;
+            }""")
+        p.set_viewport_size({"width": 375, "height": 812})
+
     p.goto(BASE + "/partners")
     expect(p.locator("a.p-tg")).to_have_attribute("href", "https://t.me/ExamplePartnersBot?start=partner")
+
+    assert_widths()
 
     def exchange(route):
         exchanges.append(route.request.post_data_json)
@@ -77,6 +91,7 @@ def check(browser):
     p.goto(BASE + "/partners/enter#token=local-only")
     p.wait_for_url(BASE + "/partners/dashboard")
     expect(p.get_by_text("Обзор", exact=True).first).to_be_attached()
+    assert_widths()
     assert exchanges == [{"token": "local-only"}] and not errors, (exchanges, errors)
     print("OK: partner bot link and one-time cabinet login")
     print("OK: email sign-in, year/month/gift hosted checkout, unknown order, gift return, Telegram Stars")

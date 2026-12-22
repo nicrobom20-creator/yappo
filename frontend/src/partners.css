@@ -76,3 +76,30 @@
   .p-bottom a.on { color: #6bf5a0; }
   .p-table { font-size: 13px; }
 }
+.p-top .p-account { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.p-account > div { min-width: 0; overflow-wrap: anywhere; }
+.p-account > button, .p-logo { flex: none; }
+.p-main { min-width: 0; overflow-wrap: anywhere; }
+.p-wrap { overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  .p-top { padding: 14px; gap: 8px; }
+  .p-layout { min-height: calc(100dvh - 77px); }
+  .p-hero, .p-calc, .p-grid3, .p-faq, .p-kpis, .p-split { grid-template-columns: minmax(0,1fr); }
+  .p-bottom { bottom: max(10px,env(safe-area-inset-bottom)); padding: 3px; }
+  .p-bottom a { display: grid; place-items: center; min-height: 44px; }
+}
+@media (max-width: 540px) {
+  .p-top .p-tag { display: none; }
+  .p-top .p-account { gap: 8px; font-size: 13px; }
+  .p-account b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .p-logo { gap: 4px; font-size: 14px; }
+  .p-logo img { width: 32px; }
+  .p-top .p-tg, .p-top .p-ghost { padding: 0 10px; font-size: 12px; }
+  .p-wrap { padding: 24px 14px 80px; }
+  .p-hero h1 { font-size: clamp(24px, 7.5vw, 36px); }
+  .p-hero .p-muted { margin-top: 12px; }
+  .p-seg { flex-wrap: wrap; }
+  .p-seg button { flex-basis: 100%; }
+  .p-card, .p-income { padding: 16px; }
+  .p-stats { gap: 14px; }
+}

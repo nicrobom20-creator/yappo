@@ -145,9 +145,9 @@ export function PartnersPage() {
             <a className="p-tg" href={authed ? "/partners/dashboard" : botHref}>Войти через Telegram</a>
           </>
         ) : (
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <div className="p-account">
             <div>
-              <b>{profile?.channel || "Партнёр"}</b>
+              <b title={profile?.channel}>{profile?.channel || "Партнёр"}</b>
               <div className="p-muted" style={{ fontSize: 13 }}>{profile?.audience ? `${profile.audience.toLocaleString("ru-RU")} подписчиков` : ""}</div>
             </div>
             <button type="button" className="p-ghost" onClick={() => { localStorage.removeItem(TOKEN); setAuthed(false); navigate("/partners"); }}>Выйти</button>
@@ -228,7 +228,7 @@ export function PartnersPage() {
             <a className={page === "dashboard" ? "on" : ""} href="/partners/dashboard">Обзор</a>
             <a href="/partners/dashboard#links">Ссылки</a>
             <a className={page === "payouts" ? "on" : ""} href="/partners/payouts">Выплаты</a>
-            <a href="/partners">Профиль</a>
+            <a className={page === "materials" ? "on" : ""} href="/partners/materials">Материалы</a>
           </nav>
         </div>
       )}
@@ -254,8 +254,8 @@ function Landing({ offer, bot, authed, onApply }: { offer: Offer | null; bot: st
       <section className="p-hero">
         <div>
           <div className="p-kicker">ПАРТНЁРСКАЯ ПРОГРАММА YAPPO</div>
-          <h1>Зарабатывайте <span>50% с каждой покупки</span></h1>
-          <p className="p-lead">Рекомендуйте Yappo — приложение в Telegram, где попугай Яппо учит английскому через живые диалоги. Подписчики покупают Premium по вашей ссылке, а половина чистой выручки — ваша. С каждой оплаты и с каждого продления.</p>
+          <h1><span>50% чистой выручки</span> с каждой покупки</h1>
+          <p className="p-lead">Рекомендуйте Yappo — приложение в Telegram, где Яппо помогает изучать шесть языков через диалоги. Подписчики покупают Premium по вашей ссылке, а половина чистой выручки — ваша. С каждой оплаты и с каждого продления.</p>
           <div style={{ display: "flex", gap: 12, marginTop: 22, flexWrap: "wrap" }}>
             <button type="button" className="p-tg" onClick={onApply}>{authed ? "Открыть кабинет" : "Стать партнёром"}</button>
             <a className="p-ghost" href="#calc">Посчитать доход</a>
@@ -311,8 +311,8 @@ function Landing({ offer, bot, authed, onApply }: { offer: Offer | null; bot: st
           </div>
         </div>
         <div className="p-income">
-          <div className="p-kicker">ВАШ ДОХОД С РАЗМЕЩЕНИЯ</div>
-          <div className="h" style={{ fontSize: 42 }}>≈ {rub(calc.income)}</div>
+          <div className="p-kicker">ПРИМЕР РАСЧЁТА</div>
+          <div className="h" style={{ fontSize: "clamp(22px,6vw,42px)" }}>≈ {rub(calc.income)}</div>
           <p className="p-muted">Месяц Premium ≈ {rub(offer?.month_share)} за покупку</p>
           <p className="p-muted">Год Premium ≈ {rub(offer?.year_share)} за покупку</p>
           <p className="p-green">Продления месяца тоже 50%</p>
@@ -325,7 +325,7 @@ function Landing({ offer, bot, authed, onApply }: { offer: Offer | null; bot: st
           <article className="p-card"><b>Что такое «чистая выручка»?</b><p className="p-muted">Сумма покупки за вычетом комиссии платёжной системы: RollyPay для карты и СБП или Telegram для оплаты звёздами.</p></article>
           <article className="p-card"><b>Почему вывод через {offer?.hold_days || 14} дней?</b><p className="p-muted">Это срок, за который может прийти возврат. Если покупателю вернули деньги, начисление по этой покупке отменяется.</p></article>
           <article className="p-card"><b>Можно несколько ссылок?</b><p className="p-muted">Да, сколько угодно: отдельная ссылка на каждый пост или канал, чтобы видеть, что сработало лучше.</p></article>
-          <article className="p-card"><b>Как быстро одобряют заявку?</b><p className="p-muted">Обычно в течение суток. Мы смотрим канал и пишем вам в Telegram, когда кабинет открыт.</p></article>
+          <article className="p-card"><b>Как быстро одобряют заявку?</b><p className="p-muted">Обычно в течение суток. Статус заявки можно проверить в кабинете.</p></article>
         </div>
       </section>
       <footer className="p-muted" style={{ marginTop: 28, display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
@@ -356,7 +356,7 @@ function ApplyForm(props: { status: string; channel: string; audience: string; o
   return (
     <form className="p-card" style={{ maxWidth: 520 }} onSubmit={(event) => { event.preventDefault(); void props.onSubmit(); }}>
       <h2 className="h">{props.status === "pending" ? "Заявка на проверке" : "Заявка партнёра"}</h2>
-      <p className="p-muted">{props.status === "pending" ? "Мы смотрим канал и откроем кабинет, когда всё сойдётся." : "Напишите канал, откуда пойдут ученики."}</p>
+      <p className="p-muted">{props.status === "pending" ? "После одобрения здесь появятся ваши ссылки и статистика." : "Напишите канал, откуда пойдут ученики."}</p>
       {props.status !== "pending" && (
         <>
           <input className="p-field" placeholder="Название канала" value={props.channel} onChange={(event) => props.onChannel(event.target.value)} />
