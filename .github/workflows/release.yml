@@ -137,10 +137,6 @@ jobs:
                   return "Render /ready lacks RENDER_GIT_COMMIT"
               if revision != expected:
                   return f"Render serves {revision}, expected {expected}"
-              if state.get("data_verified") is True:
-                  print(f"::notice::Verified committed data migration on {revision}")
-              else:
-                  print(f"::warning::Data migration unconfirmed on {revision}")
               if not state.get("webhook_verified"):
                   return f"Render serves {revision}, Telegram webhook is not confirmed"
               public = json.loads(read("/api/public"))

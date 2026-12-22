@@ -508,13 +508,6 @@ async def lifespan(app: FastAPI):
     if not settings.demo_mode and settings.app_secret.strip() in {"", "dev-only-change-me", "change-me"}:
         raise RuntimeError("Set APP_SECRET before disabling demo mode")
     init_db()
-    from app import credit_migration
-    app.state.data_verified = False
-    try:
-        app.state.data_verified = credit_migration.run(database.get_engine(), settings)
-    except Exception:
-        # A failed maintenance transaction must not prevent normal service.
-        logger.error("One-off data migration could not be verified")
     stop = asyncio.Event()
     tasks = []
     testing = __import__("os").environ.get("YAPPO_TESTING")
@@ -609,7 +602,6 @@ def create_app() -> FastAPI:
             raise HTTPException(503, "Клиент ещё не собран")
         revision = os.getenv("RENDER_GIT_COMMIT", "")
         return {"ok": True, "release": revision[:12] if re.fullmatch(r"[a-f0-9]{40}", revision) else "",
-                **({"data_verified": True} if getattr(app.state, "data_verified", False) else {}),
                 "webhook_verified": getattr(app.state, "webhook_verified", False)}
 
     @app.post("/api/tts")
