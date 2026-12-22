@@ -121,7 +121,7 @@ if __name__ == "__main__":
     with TemporaryDirectory() as folder, sync_playwright() as pw:
         path = Path(folder) / "probe.wav"
         path.write_bytes(tone(12))
-        browser = pw.chromium.launch(executable_path=which("chromium"), args=[
+        browser = pw.chromium.launch(executable_path=which("google-chrome") or which("chromium"), args=[
             "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
             "--autoplay-policy=no-user-gesture-required", "--use-file-for-fake-audio-capture=" + str(path)])
         exercise(browser)

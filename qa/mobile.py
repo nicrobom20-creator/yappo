@@ -95,7 +95,7 @@ def exercise(browser, code, name):
 
 if __name__ == "__main__":
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=which("chromium"))
+        browser = pw.chromium.launch(executable_path=which("google-chrome") or which("chromium"))
         for code, name in COURSES.items():
             exercise(browser, code, name)
         browser.close()

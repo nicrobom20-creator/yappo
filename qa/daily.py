@@ -61,7 +61,7 @@ def run(browser, language, mascot):
 
 if __name__ == "__main__":
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=which("chromium"))
+        browser = pw.chromium.launch(executable_path=which("google-chrome") or which("chromium"))
         for code, friend in zip(["en", "zh", "it", "fr", "es", "de"], ["parrot", "fox", "bunny", "bear", "cat", "parrot"]):
             run(browser, code, friend)
         browser.close()
