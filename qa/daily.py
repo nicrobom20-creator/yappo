@@ -39,13 +39,16 @@ def run(browser, language, mascot):
         check("map")
     if language in ("en", "de"):
         page.evaluate("document.fonts.ready")
-        for width, height in ((320, 530), (375, 627), (390, 844)):
+        for width, height in ((320, 530), (360, 580), (375, 627), (390, 844)):
             page.set_viewport_size({"width": width, "height": height})
             page.wait_for_function("""() => {
                 const rect = sel => document.querySelector(sel).getBoundingClientRect();
-                return rect(".nw-now .nw-go").bottom < rect(".flat-nav").top &&
+                return rect(".nw-now .nw-go").bottom + 4 <= rect(".flat-nav").top &&
                     rect(".journey-node.upcoming-0").bottom <= rect(".greet-guide").top;
             }""")
+            assert page.locator(".flat-tab").evaluate_all("""tabs => tabs.every(tab =>
+                tab.scrollWidth <= tab.clientWidth && tab.clientHeight >= 44
+            )"""), (language, width, height)
         page.set_viewport_size({"width": 375, "height": 812})
     page.get_by_role("button", name="Поздороваться со спутником").click()
     response = guide.get_by_role("status")

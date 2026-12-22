@@ -63,7 +63,7 @@
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
   backdrop-filter: blur(16px);
 }
-.night .flat-tab { color: #b7c3ef; font-weight: 550; font-size:14px; overflow-wrap:anywhere; }
+.night .flat-tab { color: #b7c3ef; font-weight: 650; font-size: clamp(11px, 3.4vw, 13px); line-height: 1.25; }
 .night .flat-tab.is-on { color: #6bf5a0; }
 .night .flat-tab.is-on .flat-tab-ic {
   background: rgba(107, 245, 160, 0.14);
