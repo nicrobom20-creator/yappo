@@ -495,6 +495,7 @@ async def lifespan(app: FastAPI):
     testing = __import__("os").environ.get("YAPPO_TESTING")
     app.state.webhook_verified = False
     app.state.partners_username = None
+    app.state.partners_menu_verified = False
     app.state.partners_bot = None
     if settings.partners_bot_token and not testing:
         tasks.append(asyncio.create_task(partners_bot.configure(app, settings)))
@@ -1646,6 +1647,7 @@ def create_app() -> FastAPI:
         payload = public_offer()
         if app.state.partners_username:
             payload["partners_bot_username"] = app.state.partners_username
+            payload["partners_menu_verified"] = app.state.partners_menu_verified
         payload["csrf"] = token
         payload["smtp"] = bool((get_settings().smtp_host or "").strip())
         return payload
@@ -1780,6 +1782,28 @@ def create_app() -> FastAPI:
         except ServiceError as error:
             _raise(error)
         return {"ok": True}
+
+    @app.post("/api/partners/auth/telegram")
+    def partners_telegram(body: TelegramAuthIn, request: Request, session: Session = Depends(get_session)):
+        from app.ratelimit import client_ip, limiter
+
+        if not limiter.allow(f"partner-mini:{client_ip(request)}", 30, 60):
+            raise HTTPException(429, "Слишком много попыток. Попробуйте через минуту.")
+        if not app.state.partners_username:
+            raise HTTPException(503, "Бот партнёров пока недоступен. Попробуйте позже.")
+        token = get_settings().partners_bot_token.strip()
+        data = (verify_telegram_init_data(body.init_data, token, max_age=900)
+                if len(body.init_data) <= 16384 else None)
+        tg = data and data["user"]
+        if not isinstance(tg, dict) or type(tg.get("id")) is not int or tg["id"] <= 0 or tg.get("is_bot"):
+            raise HTTPException(401, "Откройте кабинет заново через кнопку в партнёрском боте.")
+        try:
+            user, _ = get_or_create_user(session, tg["id"], str(tg.get("username") or ""),
+                                         str(tg.get("first_name") or ""))
+            session.commit()
+        except ServiceError as error:
+            _raise(error)
+        return {"token": sign_session(user.id, settings.app_secret + ":partner-portal", ttl_seconds=4 * 3600)}
 
     @app.post("/api/partners/auth/widget")
     async def partners_widget(request: Request, session: Session = Depends(get_session)):

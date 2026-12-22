@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from aiogram import Bot
+from aiogram.types import MenuButtonWebApp, WebAppInfo
 
 from app import partners_bot
 from app.config import get_settings, Settings
@@ -30,6 +31,9 @@ def test_configure_partners_bot_preserves_other_webhook(monkeypatch):
     asyncio.run(partners_bot.configure(app, cfg))
     assert state.partners_username is None
     remote.set_webhook.assert_not_awaited()
+    remote.set_chat_menu_button.assert_not_awaited()
+    menu = MenuButtonWebApp(text="Сайт", web_app=WebAppInfo(url="https://school.example/partners"))
+    remote.get_chat_menu_button.return_value = menu
     remote.get_webhook_info.side_effect = [
         SimpleNamespace(url=""), SimpleNamespace(url="https://school.example/webhooks/partners")]
     remote.get_me.return_value = SimpleNamespace(username="ExamplePartnersBot")
@@ -38,6 +42,8 @@ def test_configure_partners_bot_preserves_other_webhook(monkeypatch):
         "https://school.example/webhooks/partners", secret_token=telegram_webhook_token(cfg.app_secret, "partners"),
         allowed_updates=["message"], drop_pending_updates=False)
     assert state.partners_username == "ExamplePartnersBot"
+    remote.set_chat_menu_button.assert_awaited_once_with(menu_button=menu)
+    assert state.partners_menu_verified
     assert remote.get_webhook_info.await_count == 3
     cfg.bot_token = DUMMY
     asyncio.run(partners_bot.configure(app, cfg))
@@ -49,6 +55,7 @@ def test_private_partner_login_and_scoped_session(client, monkeypatch):
     from app.models import PartnerLogin
 
     monkeypatch.setenv("PARTNERS_BOT_TOKEN", DUMMY)
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://school.example/")
     get_settings.cache_clear()
     state = client.app.state
     state.partners_username = "ExamplePartnersBot"
@@ -73,10 +80,23 @@ def test_private_partner_login_and_scoped_session(client, monkeypatch):
     assert not sent
     msg["chat"] = {"type": "private", "id": 789}
     assert client.post(path, headers=headers, json={"update_id": 2, "message": msg}).is_success
-    assert len(sent) == 1 and "/partners/enter#token=" in sent[0].text
+    assert len(sent) == 1 and "#token=" not in sent[0].text
+    site = "https://school.example/partners"
+    assert [row[0].web_app.url for row in sent[0].reply_markup.inline_keyboard] == [site + "/telegram", site]
+    for update, command in enumerate(("/start", "/cabinet", "/partner", "Привет"), start=10):
+        msg["text"] = command
+        assert client.post(path, headers=headers, json={"update_id": update, "message": msg}).is_success
+        rows = sent[-1].reply_markup.inline_keyboard
+        assert rows[0][0].web_app.url == (site + "/telegram" if command == "/cabinet" else site)
+        assert {row[0].web_app.url for row in rows} == {site, site + "/telegram"}
+    with db.SessionLocal() as session:
+        assert session.query(PartnerLogin).count() == 0
+    msg["text"] = "/link"
+    assert client.post(path, headers=headers, json={"update_id": 20, "message": msg}).is_success
+    assert "/partners/enter#token=" in sent[-1].text
     with db.SessionLocal() as session:
         assert session.query(PartnerLogin).count() == 1
-    token = sent[0].text.split("#token=")[1]
+    token = sent[-1].text.split("#token=")[1]
     result = client.post("/api/partners/auth/link", json={"token": token})
     assert result.status_code == 200
     assert client.post("/api/partners/auth/link", json={"token": token}).status_code == 401
@@ -97,6 +117,8 @@ def test_same_service_retains_existing_partner_webhook(monkeypatch, client):
     monkeypatch.setattr(partners_bot, "Bot", lambda token: remote)
     url = "https://school.example/partners-bot/webhook"
     remote.get_webhook_info.return_value = SimpleNamespace(url=url)
+    remote.get_chat_menu_button.return_value = MenuButtonWebApp(
+        text="Сайт", web_app=WebAppInfo(url="https://school.example/partners"))
     remote.get_me.return_value = SimpleNamespace(username="ExamplePartnersBot")
     asyncio.run(partners_bot.configure(SimpleNamespace(state=state), cfg))
     assert state.partners_username == "ExamplePartnersBot"

@@ -1,6 +1,19 @@
 import { ApiError } from "../api";
 
 export const TOKEN = "yappo_partner_token";
+// A Telegram WebView may share origin storage with other accounts. Keep the
+// current Mini App login in this window only, separate from browser sessions.
+export const miniInit = window.Telegram?.WebApp?.initData?.trim()
+  || new URLSearchParams(location.hash.slice(1)).get("tgWebAppData") || "";
+let miniToken = "";
+export function partnerToken() {
+  return miniInit ? miniToken : localStorage.getItem(TOKEN);
+}
+export function setPartnerToken(token = "") {
+  if (miniInit) miniToken = token;
+  else if (token) localStorage.setItem(TOKEN, token);
+  else localStorage.removeItem(TOKEN);
+}
 export type Offer = {
   bot_username: string;
   partners_bot_username?: string;
@@ -70,13 +83,14 @@ export function cookie(name: string) {
 export async function partnerApi<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body) headers.set("Content-Type", "application/json");
-  const token = localStorage.getItem(TOKEN);
+  const token = partnerToken();
   const shared = /^\/api\/partners\/(me|apply|links|payouts|requisites)(\?|$)/.test(path);
   if (token && shared) headers.set("Authorization", "Bearer " + token);
   const form = /^\/api\/partners\/(login|register|password\/)/.test(path);
   const csrf = cookie(form ? "yappo_form" : "yappo_partner_csrf");
-  if (csrf && init.method && init.method !== "GET") headers.set("x-csrf-token", csrf);
-  const response = await fetch(path, { ...init, headers, credentials: token && shared ? "omit" : "same-origin" });
+  const isolated = (token && shared) || path === "/api/partners/auth/telegram";
+  if (!isolated && csrf && init.method && init.method !== "GET") headers.set("x-csrf-token", csrf);
+  const response = await fetch(path, { ...init, headers, credentials: isolated ? "omit" : "same-origin" });
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) throw new ApiError(response.status, data?.detail ?? "Не удалось получить ответ от сервера");
   return data as T;

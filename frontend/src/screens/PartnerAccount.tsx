@@ -1,4 +1,5 @@
 import { Orbit } from "../partners/Orbit";
+import { Link } from "react-router-dom";
 import { FormEvent, useState } from "react";
 import { message, Offer, partnerApi, Profile } from "../partners/api";
 import { TelegramWidget } from "../partners/Landing";
@@ -188,7 +189,7 @@ export function ApplyForm({ profile, onDone }: { profile: Profile; onDone: (prof
       <h1>{pending ? "Заявка на проверке" : "Заявка партнёра"}</h1>
       {pending ? <>
         <p>Когда заявку одобрят, здесь появятся баланс, первая ссылка и статистика.</p>
-        <a href="/partners/materials" className="p-ghost">Посмотреть материалы</a>
+        <Link to="/partners/materials" className="p-ghost">Посмотреть материалы</Link>
       </> : <>
         <input className="p-field" name="channel" placeholder="Название канала" required defaultValue={profile.channel} />
         <input className="p-field" name="audience" type="number" min="0" placeholder="Подписчиков, примерно" />

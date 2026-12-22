@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { ArrowDownIcon } from "@phosphor-icons/react/dist/csr/ArrowDown";
 import { Orbit } from "./Orbit";
-import { Offer, rub, percent } from "./api";
+import { miniInit, Offer, rub, percent } from "./api";
 
 export function Landing({ offer, authed, botHref, error, onRetry }: {
   offer: Offer | null; authed: boolean; botHref: string; error: string; onRetry: () => void;
@@ -28,7 +29,8 @@ export function Landing({ offer, authed, botHref, error, onRetry }: {
           <div className="p-kicker">Партнёрская программа</div>
           <h1>Растём<br /><em>вместе.</em></h1>
           <p>Рекомендуйте Yappo и получайте <strong>{share} чистой выручки</strong> с каждой покупки и продления Premium.</p>
-          {authed ? <a className="p-btn" href="/partners/dashboard">Открыть кабинет <ArrowUpRightIcon /></a>
+          {authed ? <Link className="p-btn" to="/partners/dashboard">Открыть кабинет <ArrowUpRightIcon /></Link>
+            : miniInit ? <Link className="p-btn p-tg" to="/partners/telegram">Стать партнёром <ArrowUpRightIcon /></Link>
             : <a className="p-btn p-tg" href={botHref}>Стать партнёром <ArrowUpRightIcon /></a>}
           {!authed && <div className="p-register"><a href="/partners/register">Создать кабинет</a> по почте или телефону</div>}
           {error && <p role="alert">{error} <button className="p-text" onClick={onRetry}>Повторить</button></p>}

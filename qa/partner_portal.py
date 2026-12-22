@@ -125,9 +125,50 @@ def test_portal(browser, telegram):
     print("PASS", "Telegram" if telegram else "cookie", WIDTHS, flush=True)
 
 
+def test_bot_entry(browser):
+    context = browser.new_context(reduced_motion="reduce", viewport={"width": 390, "height": 844})
+    context.add_cookies([dict(name="yappo_partner_csrf", value="other", url=BASE)])
+    page = context.new_page()
+    page.set_default_timeout(10000)
+    page.add_init_script("""
+      localStorage.setItem('yappo_partner_token','another-browser-account');
+      window.Telegram = { WebApp:{ initData:'signed-fixture', ready(){} } };
+    """)
+    page.route("https://**", lambda r: r.abort())
+    events = []
+    def endpoint(route):
+        req = route.request
+        path = req.url.split("/api/partners/")[-1]
+        events.append(path)
+        if path == "offer":
+            return route.fulfill(json=dict(OFFER, partners_bot_username="ExamplePartnersBot"))
+        assert "cookie" not in req.headers and "x-csrf-token" not in req.headers
+        if path == "auth/telegram":
+            assert req.post_data_json == dict(init_data="signed-fixture")
+            return route.fulfill(json=dict(token="in-memory"))
+        assert path == "me" and req.headers.get("authorization") == "Bearer in-memory"
+        return route.fulfill(json=dict(status="pending", channel="Проверка"))
+
+    page.route("**/api/**", endpoint)
+    page.goto(BASE + "/partners")
+    expect(page.locator(".p-script h1")).to_be_visible()
+    page.get_by_role("link", name="Стать партнёром").click()
+    expect(page.get_by_text("Заявка на проверке")).to_be_visible()
+    assert events.count("auth/telegram") == events.count("me") == 1
+    page.get_by_role("button", name="Выйти").click()
+    expect(page.get_by_role("link", name="Стать партнёром")).to_be_visible()
+    assert page.evaluate("localStorage.getItem('yappo_partner_token')") == "another-browser-account"
+    page.goto(BASE + "/partners/telegram")
+    expect(page.get_by_text("Заявка на проверке")).to_be_visible()
+    assert events.count("auth/telegram") == events.count("me") == 2
+    context.close()
+    print("PASS Telegram menu and direct cabinet entry", flush=True)
+
+
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=which("google-chrome") or which("chromium"))
         for telegram in (True, False):
             test_portal(browser, telegram)
+        test_bot_entry(browser)
         browser.close()

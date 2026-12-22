@@ -122,6 +122,26 @@ def test_production_rejects_demo_stale_and_bad_initdata_and_expired_session(tmp_
         assert client.get("/openapi.json").status_code == 404
 
 
+def test_partner_webapp_checks_its_own_bot_and_scopes_the_session(tmp_path, monkeypatch):
+    partner = "12345:partner-fixture"
+    url = "/api/partners/auth/telegram"
+    with prod_client(tmp_path, monkeypatch, PARTNERS_BOT_TOKEN=partner) as client:
+        data = signed_init(token=partner, user_id=77)
+        assert client.post(url, json={"init_data": data}).status_code == 503
+        client.app.state.partners_username = "ExamplePartnersBot"
+        for invalid in ("", "user=77", signed_init(), data + "x",
+                        signed_init(token=partner, auth_date=int(time.time()) - 1000)):
+            assert client.post(url, json={"init_data": invalid}).status_code == 401
+        login = client.post(url, json={"init_data": data})
+        assert login.is_success
+        auth = {"Authorization": "Bearer " + login.json()["token"]}
+        assert client.get("/api/partners/me", headers=auth).status_code == 200
+        assert client.get("/api/me", headers=auth).status_code == 401
+        assert client.get("/api/admin/partners", headers=auth).status_code == 401
+        assert client.post("/api/auth/telegram", json={"init_data": data}).status_code == 401
+    get_settings.cache_clear()
+
+
 def test_public_demo_opens_without_telegram(tmp_path, monkeypatch):
     with prod_client(tmp_path, monkeypatch, PUBLIC_DEMO="true") as client:
         blocked = client.post("/api/auth/demo", json={"device_id": "short"})

@@ -8,7 +8,7 @@ import { WalletIcon } from "@phosphor-icons/react/dist/csr/Wallet";
 import { ImagesIcon } from "@phosphor-icons/react/dist/csr/Images";
 import { SignOutIcon } from "@phosphor-icons/react/dist/csr/SignOut";
 import { ApiError } from "../api";
-import { cookie, Dash, Offer, Profile, partnerApi, TOKEN, message } from "../partners/api";
+import { cookie, Dash, Offer, Profile, partnerApi, miniInit, partnerToken, setPartnerToken, message } from "../partners/api";
 import { Landing } from "../partners/Landing";
 import { Orbit } from "../partners/Orbit";
 import { Dashboard, Links } from "../partners/Dashboard";
@@ -28,8 +28,10 @@ export function PartnersPage() {
   const page = route === "dashboard" && hash === "#links" ? "links" : route;
   const authPage = page === "login" || page === "register" || page === "forgot";
   const cabinet = tabs.some(([path]) => path === page);
-  const telegram = Boolean(localStorage.getItem(TOKEN));
-  const loggedIn = telegram || Boolean(cookie("yappo_partner_csrf"));
+  const [useBrowserLogin, setUseBrowserLogin] = useState(!miniInit);
+  const telegram = Boolean(partnerToken());
+  const loggedIn = telegram || (useBrowserLogin && Boolean(cookie("yappo_partner_csrf")));
+  const loginPath = miniInit ? "/partners/telegram" : "/partners/login";
   const [offer, setOffer] = useState<Offer | null>(null);
   const [profile, setProfile] = useState<Dash | null>(null);
   // Payout responses contain balances but not the dashboard's period and series.
@@ -68,12 +70,32 @@ export function PartnersPage() {
   }, [page, hash, attempt]);
 
   useEffect(() => {
-    if (cabinet || page === "enter") return;
+    if (cabinet || page === "enter" || page === "telegram") return;
     const controller = new AbortController();
     partnerApi<Offer>("/api/partners/offer", { signal: controller.signal }).then(setOffer)
       .catch(reason => { if (!controller.signal.aborted) setError(message(reason)); });
     return () => controller.abort();
   }, [cabinet, page, attempt]);
+
+  useEffect(() => {
+    if (page !== "telegram") return;
+    if (!miniInit) {
+      setError("Откройте кабинет из партнёрского бота или отправьте ему /link для входа в браузере.");
+      return;
+    }
+    const controller = new AbortController();
+    partnerApi<{token: string}>("/api/partners/auth/telegram", {
+      method: "POST", body: JSON.stringify({ init_data: miniInit }), signal: controller.signal,
+    }).then(data => {
+      if (controller.signal.aborted) return;
+      setPartnerToken(data.token);
+      setProfile(null);
+      navigate("/partners/dashboard", { replace: true });
+    }).catch(reason => {
+      if (!controller.signal.aborted) setError(message(reason));
+    });
+    return () => controller.abort();
+  }, [page, navigate, attempt]);
 
   useEffect(() => {
     if (page !== "enter" && page !== "login") return;
@@ -83,7 +105,7 @@ export function PartnersPage() {
       partnerApi<{token: string}>("/api/partners/auth/" + type, { method: "POST", body: JSON.stringify(body) })
         .then(data => {
           if (type === "widget" && !active) return;
-          localStorage.setItem(TOKEN, data.token);
+          setPartnerToken(data.token);
           setProfile(null);
           navigate("/partners/dashboard", { replace: true });
         }).catch(reason => setError(message(reason)));
@@ -114,9 +136,12 @@ export function PartnersPage() {
       } catch (reason) {
         if (controller.signal.aborted) return;
         if (reason instanceof ApiError && reason.status === 401) {
-          if (telegram) localStorage.removeItem(TOKEN);
+          if (telegram) setPartnerToken();
           setProfile(null);
-          window.location.replace("/partners/login");
+          if (miniInit) {
+            setUseBrowserLogin(false);
+            setError("Сессия истекла. Войдите в кабинет заново.");
+          } else window.location.replace("/partners/login");
         } else setError(message(reason));
       }
     }
@@ -131,8 +156,9 @@ export function PartnersPage() {
   }
   async function leave() {
     try {
-      if (cookie("yappo_partner_csrf")) await partnerApi("/api/partners/logout", {method:"POST"});
-      localStorage.removeItem(TOKEN);
+      if ((!miniInit || !telegram) && cookie("yappo_partner_csrf")) await partnerApi("/api/partners/logout", {method:"POST"});
+      setPartnerToken();
+      setUseBrowserLogin(!miniInit);
       setProfile(null);
       navigate("/partners", {replace:true});
     } catch (reason) { setError(message(reason)); }
@@ -161,15 +187,17 @@ export function PartnersPage() {
           {!!profile?.audience && <small>{profile.audience.toLocaleString("ru-RU")} подписчиков</small>}
         </div>
         <button type="button" className="p-exit" onClick={leave} aria-label="Выйти"><SignOutIcon size={19} /><span>Выйти</span></button>
-      </div> : <Link className="p-login" to={loggedIn ? "/partners/dashboard" : "/partners/login"}>
+      </div> : <Link className="p-login" to={loggedIn ? "/partners/dashboard" : loginPath}>
         {loggedIn ? "Кабинет" : "Войти"} <ArrowUpRightIcon size={16} /></Link>}
     </header>
-    {page === "enter" ? <main className="p-wrap p-message" role="status">{error || "Открываем кабинет…"}
-      {error && <Link className="p-ghost" to="/partners/login">Войти снова</Link>}</main>
+    {page === "enter" || page === "telegram" ? <main className="p-wrap p-message" role="status">{error || "Открываем кабинет…"}
+      {error && page === "telegram" && miniInit && <button className="p-text" onClick={retry}>Повторить</button>}
+      {error && <Link className="p-ghost" to="/partners/login">Войти по почте или телефону</Link>}</main>
     : authPage ? <main className="p-wrap p-access"><Orbit phase={1} />
       <AuthPanel key={page} mode={page} offer={offer} note={error || note} onNote={setNote}
         onDone={data => {
-          localStorage.removeItem(TOKEN);
+          setPartnerToken();
+          setUseBrowserLogin(true);
           setProfile(null);
           setVerifyLink(data.link || "");
           navigate("/partners/dashboard");
@@ -181,7 +209,8 @@ export function PartnersPage() {
       {error && <p className="p-warning" role="alert">{error} <button onClick={retry}>Повторить</button></p>}
       {note && <p className="p-notice" role="status">{note}</p>}
       {!loggedIn ? <div className="p-message"><h1>Партнёрский кабинет</h1>
-          <a className="p-btn" href={botHref}>Войти через Telegram</a>
+          {miniInit ? <Link className="p-btn" to={loginPath}>Войти через Telegram</Link>
+            : <a className="p-btn" href={botHref}>Войти через Telegram</a>}
           <Link className="p-ghost" to="/partners/login">Войти по почте или телефону</Link></div>
         : !profile ? !error && <p className="p-message" role="status">Загружаем кабинет…</p>
         : verify ? <VerifyBox profile={profile} link={verifyLink} onVerified={retry} onLink={setVerifyLink} onNote={setNote} />

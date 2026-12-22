@@ -142,7 +142,7 @@ jobs:
               asset = re.search(rb'src="(/assets/index-[\w-]+\.js)"', read("/"))
               if not asset or len(read(asset[1].decode())) <= 1024:
                   return "Mini App JavaScript failed to load"
-              if asset[1] not in read("/partners"):
+              if asset[1] not in read("/partners") or asset[1] not in read("/partners/telegram"):
                   return "Partner site did not serve the new Mini App client"
               for image in ("core", "phase-0", "phase-1", "phase-2", "orbit-mark"):
                   art = read("/partners-art/" + image + ".webp")
@@ -152,10 +152,12 @@ jobs:
               offer = json.loads(read("/api/partners/offer"))
               if not isinstance(offer, dict) or not offer.get("bot_username"):
                   return "Partner portal API is not ready"
-              if offer.get("partners_bot_username"):
-                  print("::notice::Dedicated partner bot webhook confirmed by Yappo")
-              else:
-                  print("::warning::Dedicated partner bot is not confirmed, portal uses learner bot")
+              name = offer.get("partners_bot_username")
+              if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_]{5,32}", name):
+                  return "Dedicated partner bot webhook not confirmed yet"
+              if offer.get("partners_menu_verified") is not True:
+                  return "Partner site menu not confirmed by Telegram yet"
+              print(f"::notice::Verified Telegram menu and webhook for @{name}")
               return ""
           deadline = time.monotonic() + 570
           previous = None
