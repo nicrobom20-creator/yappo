@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import english_placement
 from app.admin_service import (
     Access,
     add_admin,
@@ -650,6 +651,17 @@ def create_app() -> FastAPI:
         except ServiceError as error:
             _raise(error)
         return serialize_user(session, user)
+
+    @app.get("/api/placement/english")
+    def english_questions():
+        return {"questions": english_placement.questions()}
+
+    @app.post("/api/placement/english")
+    def english_recommendation(body: PlacementIn):
+        try:
+            return english_placement.recommend(body.answers)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
 
     @app.get("/api/placement")
     def placement_get():

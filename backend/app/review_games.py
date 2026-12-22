@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.clock import naive_utc
+from app.leveling import steps_for
 from app.locking import locked_row
 from app.content import chapters_for, ordered_nodes
 from app.models import GameResult, GameRound, Progress, User
@@ -119,7 +120,8 @@ def review_pool(session: Session, user: User) -> tuple[list[dict], list[dict]]:
     phrases: list[dict] = []
     pairs: list[dict] = []
     for node in lessons:
-        extra_phrases, extra_pairs = _from_steps(node.get("steps") or [])
+        steps = steps_for(node["id"], user) if node["id"].startswith("en-life-") else node.get("steps") or []
+        extra_phrases, extra_pairs = _from_steps(steps)
         phrases.extend(extra_phrases)
         pairs.extend(extra_pairs)
     long = [item for item in phrases if len(item["tokens"]) >= 2] or phrases

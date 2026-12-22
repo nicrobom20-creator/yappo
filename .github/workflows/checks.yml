@@ -37,6 +37,7 @@ jobs:
           trap 'kill "$server" || true' EXIT
           curl --retry 12 --retry-delay 1 --retry-connrefused --fail http://127.0.0.1:3033/ready
           python qa/mobile.py
+          python qa/placement.py
           python qa/daily.py
           python qa/cities.py
           python qa/voice.py

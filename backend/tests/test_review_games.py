@@ -175,3 +175,12 @@ def test_set_bonus_is_once(session):
     except ServiceError as error:
         assert error.status == 409
     assert all(item["rarity"] == "legendary" for item in CATALOG if item["premium"])
+
+
+def test_review_uses_the_hotel_turn_for_the_learners_level(session):
+    user = _user(session, 9138, placement_level="talk")
+    session.add(Progress(user_id=user.id, node_id="en-life-6", mistakes=0, xp=10))
+    session.commit()
+    phrases, _pairs = review_pool(session, user)
+    assert any("checked out late" in row["text"] for row in phrases)
+    assert not any("lifesaver" in row["text"] for row in phrases)

@@ -1,6 +1,7 @@
 """Pick lesson lines from the learner's level and from how far they are in the city."""
 
 from app.content import chapter_by_id, get_node
+from app.english_situations import SITUATIONS, practice_steps
 from app.level_content import EXTRA
 from app.phrase_bank import NPC, window
 
@@ -220,13 +221,15 @@ def steps_for(node_id: str, user) -> list[dict]:
     index = chapter["index"] if chapter else 1
     band = effective_band(user, index)
     if (node_id.startswith("it-") or "-life-" in node_id or "-workshop-" in node_id) and node.get("steps"):
-        return [dict(step) for step in node["steps"]]
-    custom = EXTRA.get(node_id, {}).get(band)
-    if custom:
-        return [dict(step) for step in custom]
-    rank = difficulty_rank(node, user)
-    language = node.get("language") or "en"
-    return _steps_from(node, window(language, rank), rank)
+        steps = [dict(step) for step in node["steps"]]
+    elif custom := EXTRA.get(node_id, {}).get(band):
+        steps = [dict(step) for step in custom]
+    else:
+        rank = difficulty_rank(node, user)
+        steps = _steps_from(node, window(node.get("language") or "en", rank), rank)
+    if node_id in SITUATIONS:
+        return practice_steps(node_id, resolve_band(user), steps)
+    return steps
 
 
 def is_city_boss(node: dict) -> bool:

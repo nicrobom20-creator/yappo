@@ -27,7 +27,7 @@ const GOALS = [
 
 const MINUTES = [5, 10, 15];
 
-type Phase = "age" | "langs" | "level" | "goal" | "time" | "ask" | "quiz" | "results" | "account" | "trial";
+type Phase = "age" | "langs" | "level" | "goal" | "time" | "quiz" | "results" | "account" | "trial";
 type AgeBand = "under14" | "teen" | "adult";
 
 interface Question {
@@ -57,7 +57,7 @@ export function Onboarding() {
   const [questions, setQuestions] = useState<Question[]>([]);
   const [quizAt, setQuizAt] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [planLevel, setPlanLevel] = useState("start");
+  const [result, setResult] = useState<{level: string; correct: number; total: number} | null>(null);
   const [loginMode, setLoginMode] = useState(false);
   const [busy, setBusy] = useState(false);
   const inTelegram = Boolean(readInitData() || window.Telegram?.WebApp?.initData);
@@ -78,7 +78,9 @@ export function Onboarding() {
   async function startQuiz() {
     setBusy(true);
     try {
-      const data = await api<{ questions: Question[] }>("/api/placement");
+      const data = await api<{ questions: Question[] }>("/api/placement/english");
+      setResult(null);
+      setAnswers({});
       setQuestions(data.questions);
       setQuizAt(0);
       setPhase("quiz");
@@ -91,43 +93,25 @@ export function Onboarding() {
 
   async function answerQuiz(option: string) {
     const question = questions[quizAt];
-    if (!question) return;
+    if (!question || busy) return;
     const next = { ...answers, [question.id]: option };
-    setAnswers(next);
     if (quizAt + 1 < questions.length) {
-      setQuizAt((value) => value + 1);
+      setAnswers(next);
+      setQuizAt(quizAt + 1);
       return;
     }
     setBusy(true);
     try {
-      if (localStorage.getItem("yappo_token")) {
-        const graded = await api<{ level: string }>("/api/placement", {
-          method: "POST",
-          body: JSON.stringify({ answers: next }),
-        });
-        setPlanLevel(graded.level);
-      } else {
-        setPlanLevel(level);
-      }
+      const graded = await api<NonNullable<typeof result>>("/api/placement/english", {
+        method: "POST",
+        body: JSON.stringify({ answers: next }),
+      });
+      setResult(graded);
       setPhase("results");
     } catch {
-      setPlanLevel(level);
-      setPhase("results");
+      notify("Не удалось проверить ответы. Повтори последний ответ или выбери уровень сам.");
     } finally {
       setBusy(false);
-    }
-  }
-
-  async function savePlacement() {
-    if (!Object.keys(answers).length || !localStorage.getItem("yappo_token")) return;
-    try {
-      const graded = await api<{ level: string }>("/api/placement", {
-        method: "POST",
-        body: JSON.stringify({ answers }),
-      });
-      setPlanLevel(graded.level);
-    } catch {
-      /* the self-assessed level still stands */
     }
   }
 
@@ -146,7 +130,6 @@ export function Onboarding() {
         });
         localStorage.setItem("yappo_token", auth.token);
         setUser(auth.user);
-        await savePlacement();
       }
       setPhase("trial");
     } catch (error) {
@@ -175,7 +158,6 @@ export function Onboarding() {
     });
     localStorage.setItem("yappo_token", auth.token);
     setUser(auth.user);
-    await savePlacement();
     setPhase("trial");
   }
 
@@ -238,7 +220,7 @@ export function Onboarding() {
           english_level: level,
           study_goal: goal,
           languages,
-          placement_level: Object.keys(answers).length ? planLevel : level,
+          placement_level: level,
           age_band: age || "adult",
           consent_terms: termsOk,
           consent_voice: voiceOk,
@@ -260,9 +242,8 @@ export function Onboarding() {
     level: "Как оценишь свой уровень?",
     goal: "Зачем тебе этот язык?",
     time: "Сколько минут в день отдадим языку?",
-    ask: "Короткий тест покажет, с чего начать. Можно пропустить.",
-    quiz: questions[quizAt]?.prompt || "",
-    results: "Вот твой план. Я пойду рядом.",
+    quiz: `${quizAt + 1} из ${questions.length} · ${questions[quizAt]?.prompt || ""}`,
+    results: "Вот с какой сложности я предлагаю начать.",
     account: inTelegram
       ? "Можно войти через Telegram. Почта не нужна — её можно привязать позже."
       : "Сохрани прогресс: почта и пароль.",
@@ -270,7 +251,6 @@ export function Onboarding() {
       ? "Три дня Premium без карты. Потом сам вернёшься на бесплатный тариф, списаний не будет."
       : "Три дня Premium открываются через Telegram. По почте его можно подключить в профиле.",
   }[phase];
-  const plan = LEVEL_COPY[planLevel] || LEVEL_COPY.start;
   const ageReady = Boolean(age) && termsOk && (age !== "under14" || parentOk);
 
   if (phase === "age") {
@@ -340,7 +320,7 @@ export function Onboarding() {
           {phase === "level" && (
             <div className="grid gap-2">
               {LEVELS.map(([id, label]) => (
-                <button key={id} type="button" onClick={() => setLevel(id)} className={`choice-btn px-3 py-3 text-left ${level === id ? "choice-on" : ""}`}>{label}</button>
+                <button key={id} type="button" disabled={busy} aria-pressed={level === id} onClick={() => setLevel(id)} className={`choice-btn px-3 py-3 text-left ${level === id ? "choice-on" : ""}`}>{label}</button>
               ))}
             </div>
           )}
@@ -363,15 +343,16 @@ export function Onboarding() {
           {phase === "quiz" && questions[quizAt] && (
             <div className="grid gap-2">
               {questions[quizAt].options.map((option) => (
-                <button key={option} type="button" className="choice-btn px-3 py-3 text-left" onClick={() => void answerQuiz(option)}>{option}</button>
+                <button key={option} type="button" className="choice-btn px-3 py-3 text-left" disabled={busy} onClick={() => void answerQuiz(option)}>{option}</button>
               ))}
             </div>
           )}
-          {phase === "results" && (
+          {phase === "results" && result && (
             <div className="glass p-4">
-              <div className="text-xs uppercase tracking-[0.16em] text-gold2">{plan.title}</div>
-              <p className="mt-2 text-sm leading-relaxed">{plan.can}</p>
-              <p className="mt-2 text-sm text-cream/70">Ориентир: {plan.when}. В день — {minutes === 60 ? "час и больше" : `${minutes} минут`}.</p>
+              <div className="text-xs uppercase tracking-[0.16em] text-gold2">{LEVEL_COPY[result.level].title}</div>
+              <p className="mt-2 text-sm">Верно {result.correct} из {result.total}.</p>
+              <p className="mt-2 text-sm text-cream/70">Тест проверяет лексику, грамматику и понимание текста. Он не оценивает произношение и не определяет уровень CEFR.</p>
+              <p className="mt-4 text-sm">Выбери спутника</p>
               <div className="mt-4 grid grid-cols-5 gap-1">
                 {config?.mascots.map((item) => (
                   <button key={item.id} type="button" onClick={() => setMascot(item.id)} className={`rounded-2xl border p-1 ${mascot === item.id ? "border-gold" : "border-white/10"}`}>
@@ -434,18 +415,20 @@ export function Onboarding() {
         <div className="mt-4 grid gap-2">
           {phase === "langs" && <GoldButton onClick={() => setPhase("goal")}>Дальше</GoldButton>}
           {phase === "goal" && <GoldButton onClick={() => setPhase("level")}>Дальше</GoldButton>}
-          {phase === "level" && <GoldButton onClick={() => setPhase("time")}>Дальше</GoldButton>}
+          {phase === "level" && languages[0] === "en" && (
+            <button type="button" className="choice-btn px-3 py-3 text-gold2" disabled={busy} onClick={() => void startQuiz()}>Проверить английский · 8 вопросов</button>
+          )}
+          {phase === "level" && <GoldButton disabled={busy} onClick={() => setPhase("time")}>Дальше</GoldButton>}
           {phase === "time" && <GoldButton disabled={busy} onClick={() => void beginFirstLesson(false)}>Начать первый урок</GoldButton>}
           {phase === "langs" && (
             <button type="button" className="text-sm text-cream/60" disabled={busy} onClick={() => void beginFirstLesson(false)}>Пропустить</button>
           )}
-          {phase === "ask" && (
-            <>
-              <GoldButton disabled={busy} onClick={() => void startQuiz()}>Пройти тест</GoldButton>
-              <button type="button" className="text-sm text-gold2" onClick={() => { setPlanLevel(level); setPhase("results"); }}>Пропустить</button>
-            </>
+          {phase === "results" && result && (
+            <GoldButton onClick={() => { setLevel(result.level); setPhase("time"); }}>Принять рекомендацию</GoldButton>
           )}
-          {phase === "results" && <GoldButton onClick={() => setPhase("account")}>К аккаунту</GoldButton>}
+          {(phase === "quiz" || phase === "results") && (
+            <button type="button" className="py-3 text-sm text-gold2" disabled={busy} onClick={() => setPhase("level")}>Выбрать уровень самому</button>
+          )}
           {phase === "account" && user && !inTelegram && (
             <button type="button" className="text-sm text-cream/70" onClick={() => setPhase("trial")}>Продолжить без почты</button>
           )}

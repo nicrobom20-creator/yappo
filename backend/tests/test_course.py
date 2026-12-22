@@ -47,7 +47,10 @@ def test_workshops_are_playable_and_do_not_block_existing_routes():
         assert is_playable(chapters[-1]["nodes"][0]["id"], done)
         for node in workshop["nodes"][1:]:
             steps = steps_for(node["id"], User(language=code))
-            assert [step["type"] for step in steps] == ["vocab", "choice", "listen", "build", "speak"]
+            expected = ["vocab", "choice", "listen", "build", "speak"]
+            if code == "en":
+                expected.insert(-1, "choice")
+            assert [step["type"] for step in steps] == expected
             scene = scene_script(code, "practice-" + node["id"].split("-")[-1])
             assert scene["beats"][0]["model"] == steps[0]["word"]
             assert scene["beats"][1]["model"] == steps[-1]["phrase"]
