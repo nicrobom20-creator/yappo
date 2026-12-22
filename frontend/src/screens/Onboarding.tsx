@@ -273,7 +273,7 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
       <div className="age-screen">
         <div className="flex items-center gap-2">
           <p className="nw-bubble">Привет! Я Яппо. Давай познакомимся?</p>
-          <div className="aspect-square w-1/3"><Companion mascot="parrot" pose="wave" /></div>
+          <div className="aspect-square w-1/3"><Companion studio mascot="parrot" pose="wave" /></div>
         </div>
         <h1>Сколько вам лет?</h1>
         <p className="fine">Подберу уроки и включу нужные настройки безопасности</p>

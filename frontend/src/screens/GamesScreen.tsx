@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError, api, haptic } from "../api";
-import { Parrot } from "../components/Parrot";
+import { Character } from "../components/Character";
 import { ArrowClockwise, ArrowLeft, Cards, Check, Coins, Lightning, Timer, Trophy } from "../components/icons";
-import { prefersReducedMotion } from "../lib/motion";
 import { useApp } from "../state";
 import type { User } from "../types";
 
@@ -64,7 +63,7 @@ export function GamesScreen() {
         <span className="flat-pill is-sun" aria-label="Монеты"><Coins size={16} weight="fill" />{user?.coins ?? 0}</span>
       </header>
       <section className="gm-hero">
-        <Parrot pose="point" className="gm-hero-parrot" still={prefersReducedMotion()} />
+        <Character studio mascot="parrot" pose="point" className="gm-hero-parrot" />
         <p className="world-bubble">Повторим слова из пройденных уроков? За раунд от 50% — монеты.</p>
       </section>
       <div className="gm-list">
@@ -258,7 +257,7 @@ function Mistake({ items, onAnswer, onDone }: { items: MistakeItem[]; onAnswer: 
     <div className="flat-card gm-panel">
       <Step index={index} total={items.length} />
       <div className="gm-parrot-says">
-        <Parrot pose="idle" className="gm-mini-parrot" still />
+        <Character mascot="parrot" pose="idle" className="gm-mini-parrot" />
         <div className="gm-says">
           {item.words.map((word, wordIndex) => (
             <button
@@ -363,7 +362,7 @@ function ResultCard({ result, onAgain, onExit }: { result: Result; onAgain: () =
   const good = result.score >= 50;
   return (
     <div className="gm-result">
-      <Parrot pose={good ? "celebrate" : "idle"} className="gm-result-parrot" still={prefersReducedMotion()} />
+      <Character studio mascot="parrot" pose={good ? "celebrate" : "idle"} className="gm-result-parrot" />
       <p className="complete-bubble">{good ? (result.new_best ? "Новый рекорд! Так держать." : "Отлично, слова на месте.") : "Почти! Ещё раунд — и запомнится."}</p>
       <div className="flat-card complete-card">
         <div className="flat-kicker">Раунд окончен</div>

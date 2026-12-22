@@ -9,10 +9,13 @@ name=$id
 if [ "$id" = yappo ]; then id=parrot; fi
 atlas="$out/$name-studio.webp"
 ffmpeg -v error -y -threads 2 -start_number 1 -i "$frames/frame-%04d.png" \
-  -filter_complex_threads 2 -filter_complex '[0:v]split[color][mask];[mask]alphaextract[a];[color]format=yuv444p,hqdn3d=9:7:0:0[clean];[clean][a]alphamerge,format=rgba,scale=256:256:flags=lanczos,tile=12x5' \
-  -frames:v 1 -c:v libwebp -quality 83 "$atlas"
-# Small stills avoid decoding the full set in menus and wardrobe grids.
-ffmpeg -v error -y -threads 2 -i "$atlas" \
-  -vf "crop=256:256:0:0" -frames:v 1 -c:v libwebp -quality 89 "$out/$id-point.webp" \
-  -vf "crop=256:256:0:512" -frames:v 1 -c:v libwebp -quality 89 "$out/$id-idle.webp" \
-  -vf "crop=256:256:0:1024" -frames:v 1 -c:v libwebp -quality 89 "$out/$id-celebrate.webp"
+  -filter_threads 2 -vf 'format=gbrap,premultiply=inplace=1,scale=256:256:flags=lanczos,unpremultiply=inplace=1,format=rgba,tile=12x5' \
+  -frames:v 1 -c:v libwebp -quality 84 "$atlas"
+# Make the reduced motion poses from the original render, avoiding a second lossy encode.
+for entry in point:0001 idle:0025 celebrate:0049; do
+  pose=${entry%:*}
+  frame=${entry#*:}
+  ffmpeg -v error -y -i "$frames/frame-$frame.png" -filter_threads 2 \
+    -vf "format=gbrap,premultiply=inplace=1,scale=256:256:flags=lanczos,unpremultiply=inplace=1,format=rgba" \
+    -frames:v 1 -c:v libwebp -quality 91 "$out/$id-$pose.webp"
+done

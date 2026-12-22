@@ -22,6 +22,7 @@ def check(browser):
     art = sorted((project / "frontend/public/art").glob("*-720.webp"))
     assert len(art) == 28
     textures = {"/art/" + path.name: [720, 1368] for path in art}
+    textures["/journey/compass.webp"] = [384, 144]
     for prop, size in (("padlock", 128), ("token", 128), ("trunk", 384), ("trunk-open", 384)):
         textures[f"/journey/{prop}.webp"] = [size, size]
     for actor in ["parrot", "bunny", "bear", "fox", "cat", "lumi"]:
@@ -35,7 +36,7 @@ def check(browser):
             return [image.naturalWidth, image.naturalHeight];
         }""", url)
         assert actual == expected, (url, actual, expected)
-    print("PASS 28 backgrounds, 4 reward textures and 18 static poses")
+    print("PASS 28 backgrounds, compass, 4 reward textures and 18 static poses")
     for actor in ["yappo", "bunny", "bear", "fox", "cat", "lumi", "wardrobe"]:
         name = "wardrobe" if actor == "wardrobe" else actor + "-studio"
         columns, rows = (5, 6) if actor == "wardrobe" else (12, 5)

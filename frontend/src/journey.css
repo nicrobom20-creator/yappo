@@ -58,9 +58,48 @@
 .journey-map .nw-sections select { min-width:0; }
 .journey-path { height:clamp(186px,calc(100dvh - 498px),460px); }
 .journey-path>svg { position:absolute; inset:0; width:100%; height:100%; filter:drop-shadow(0 2px 3px #352509d9); }
+.journey-path .map-guide {
+  position:absolute; top:66%; left:75%; transform:translate(-50%,-50%);
+  width:clamp(90px,min(37vw,18dvh),156px); aspect-ratio:1;
+  background:radial-gradient(closest-side,#ffdb8c45,#18103f33 80%,transparent);
+  pointer-events:none; isolation:isolate;
+}
+.map-guide::before {
+  content:""; position:absolute; z-index:-1; inset:81% 10% -11%;
+  background:radial-gradient(ellipse 32% 20% at 50% 46%,#0a052aee,#19154b77 68%,transparent),
+    url(/journey/compass.webp) center/contain no-repeat;
+  filter:drop-shadow(0 5px 5px #0a0326a6);
+}
 .journey-path .nw-parrot {
-  position:absolute; top:68%; left:74%; transform:translate(-50%,-50%);
-  width:clamp(82px,min(33vw,16dvh),138px); filter:drop-shadow(0 6px 6px #100526ab);
+  width:100%; height:100%; position:relative; z-index:0;
+  filter:drop-shadow(0 4px 4px #0d0a3566);
+}
+.map-guide .greet-guide {
+  position:absolute; inset:19% 10% 0; border-radius:42%;
+  background:transparent; border:none; pointer-events:auto;
+  -webkit-tap-highlight-color:transparent; touch-action:manipulation;
+}
+.map-guide .greet-guide:focus-visible { outline:3px solid #fff9ce; outline-offset:3px; }
+.guide-hello {
+  display:flex; justify-content:center; position:absolute; bottom:99%; width:78%; right:-4%;
+}
+.guide-hello>span {
+  position:relative; background:#fff8df; color:#271d43; font-size:clamp(14px,4vw,17px);
+  font-weight:840; line-height:1.28; padding:6px 12px; border-radius:16px;
+  box-shadow:0 3px 0 #f6ba62,0 5px 14px #110d35a3;
+  white-space:nowrap; transform-origin:33% bottom;
+}
+.guide-hello>span::after {
+  content:""; position:absolute; left:25%; bottom:-6px; width:12px; height:12px;
+  background:inherit; border-bottom-left-radius:3px; transform:rotate(-30deg) skewX(-24deg);
+}
+@media (prefers-reduced-motion:no-preference) {
+  .guide-hello>span { animation:hello-pop .35s ease-out both; }
+  @keyframes hello-pop {
+    from { opacity:0; transform:scale(.75) translateY(3px); }
+    60% { transform:scale(1.075); }
+    to { opacity:1; transform:none; }
+  }
 }
 .journey-node {
   position:absolute; transform:translate(-50%,-50%); display:grid; place-items:center;
@@ -100,6 +139,26 @@
   .journey-map .nw-city { margin-top:13px; }
   .journey-map .nw-now { padding:14px 14px 17px; }
 }
+/* Short Telegram windows still need room for the first action above the fixed tabs. */
+@media(max-height:700px) {
+  .journey-map { padding-top:max(8px,env(safe-area-inset-top)); }
+  .journey-map .nw-city { margin-top:9px; }
+  .journey-map .nw-city h1 { margin-top:2px; font-size:clamp(24px,8vw,30px); }
+  .journey-map .nw-meter { margin-top:4px; }
+  .journey-map .nw-sections { margin-top:5px; padding-block:5px; }
+  .journey-path { height:clamp(146px,calc(100dvh - 398px),208px); }
+  .journey-path .map-guide { width:clamp(78px,16dvh,110px); left:76%; }
+  .journey-node.upcoming-0 { width:44px; height:44px; }
+  .journey-map .nw-now { margin-top:9px; padding:11px 15px 15px; gap:3px; border-radius:21px; }
+  .journey-map .nw-now h2 { margin-top:4px; font-size:20px; line-height:1.23; }
+  .journey-goal { font-size:14px; line-height:1.3; }
+  .journey-map .nw-now .nw-go { min-height:46px; margin-top:6px; font-size:15px; }
+}
+@media(max-height:570px) {
+  .journey-map .nw-city { margin-top:5px; }
+  .journey-map .nw-now { padding:9px 13px 13px; gap:2px; }
+  .journey-map .nw-now .nw-go { min-height:44px; margin-top:5px; }
+}
 .journey-story>header { padding:max(15px,env(safe-area-inset-top)) 18px 0; text-shadow:0 1px 6px #05091d; position:relative; z-index:2; }
 .journey-story .journey-steps { margin:16px 3px 0; }
 .in-cafe { background:var(--journey-bg); isolation:isolate; }
@@ -110,10 +169,10 @@
   background:linear-gradient(#070e23e6, #0b102b8c 14%,transparent 34%),url(/journey/cafe.webp) center top / 100% 144% no-repeat;
 }
 .in-cafe .story-guide::before {
-  position:absolute; bottom:11px; left:35%; right:35%; content:""; height:12px; border-radius:50%;
+  position:absolute; bottom:clamp(5px,3%,19px); left:34%; right:34%; content:""; height:13px; border-radius:50%;
   background:#39190499; filter:blur(5px);
 }
-.in-cafe .story-avatar { inset:0; margin:auto auto 0; max-height:270px; width:min(84%,280px); }
+.in-cafe .story-avatar { inset:0; margin:auto auto 0; max-height:312px; width:min(85%,320px); }
 .in-cafe .story-dialog { background:linear-gradient(155deg,#1b2548,#101834 42%,#0a1027 95%); border-top:1px solid #b1c7ff69; border-radius:31px 31px 0 0; box-shadow:0 -8px 20px #11101e22; padding:20px 22px max(16px,env(safe-area-inset-bottom)); }
 .night .in-cafe .story-card { padding:0; margin:0 0 14px; box-shadow:none; border:none; background:none; }
 .in-cafe .story-dialog .story-line { font:680 26px/1.27 Onest,sans-serif; letter-spacing:-.7px; }

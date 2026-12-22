@@ -28,9 +28,11 @@ for model in ("yappo", "cat", "bunny"):
     data = []
     for frame in range(1, 61):
         s.frame_set(frame)
-        x, y = screen(head, (0, -1.08, .03))
-        right, down = screen(head, (1, -1.08, .03))
-        neck = screen(torso, (0, -.81, 1.53 if bird else 1.43))
+        # Match the Look mounts. Yappo leans further forward than the other guides.
+        eye_y, eye_z = (-1.015, .006) if bird else (-1.005, .049)
+        x, y = screen(head, (0, eye_y, eye_z))
+        right, down = screen(head, (1, eye_y, eye_z))
+        neck = screen(torso, (0, -.81, 1.395 if bird else 1.348))
         angle = degrees(atan2(down-y, right-x))
         data.append([round(n, 1) for n in (x, y, angle, *neck)])
     text.append(f"  {model}: [")

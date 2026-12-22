@@ -70,7 +70,11 @@ def run(browser):
     expect(p.locator(".lesson-actor.rig-think")).to_be_visible()
     expect(p.locator(".choice-bad")).to_contain_text("Coffee")
     expect(p.locator(".choice-good")).to_contain_text("Water")
-    p.route("**/mascots/yappo-studio.webp", lambda route: route.abort())
+    p.route("**/mascots/yappo-studio.webp*", lambda route: route.abort())
+    p.goto(BASE + "/story/en-1-story")
+    expect(p.locator(".story-avatar .studio-still img")).to_be_visible()
+    expect(p.locator(".story-avatar .studio-motion")).to_have_count(0)
+    p.route("**/mascots/parrot-*.webp*", lambda route: route.abort())
     p.goto(BASE + "/story/en-1-story")
     expect(p.locator(".story-avatar svg")).to_be_visible()
     assert not errors, errors

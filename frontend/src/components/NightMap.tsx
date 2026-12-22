@@ -19,6 +19,34 @@ const LAND: Record<string, string> = {
   it: "ИТАЛИЯ",
 };
 
+const GREETING: Record<string, string> = {
+  en: "Hello!", fr: "Salut !", de: "Hallo!", es: "¡Hola!", zh: "你好！", it: "Ciao!",
+};
+
+function MapCompanion({ user, talking }: { user: User; talking: boolean }) {
+  const [pose, setPose] = useState<"wave" | "idle" | "celebrate">("wave");
+  const greeting = pose === "celebrate";
+  useEffect(() => {
+    if (pose === "idle") return;
+    const timeout = window.setTimeout(() => setPose("idle"), greeting ? 2200 : 2500);
+    return () => window.clearTimeout(timeout);
+  }, [pose, greeting]);
+  return (
+    <div className="map-guide">
+      <Character studio outfits={user.outfits} className="nw-parrot" talking={talking}
+        mascot={user.mascot || "parrot"} pose={pose} />
+      <button className="greet-guide" type="button" aria-label="Поздороваться со спутником" onClick={() => {
+        if (greeting) return;
+        haptic("light");
+        setPose("celebrate");
+      }} />
+      <span className="guide-hello" role="status">
+        {greeting && <span lang={user.language}>{GREETING[user.language] || "Привет!"}</span>}
+      </span>
+    </div>
+  );
+}
+
 export function NightMap({
   user,
   cities,
@@ -145,7 +173,7 @@ export function NightMap({
         </button>}
         {done.length > 0 && <button type="button" className="journey-node past"
           aria-label={`Повторить · ${done[done.length - 1].title}`} onClick={() => onStart(done[done.length - 1])}><Check size={21} /></button>}
-        <Character studio outfits={user?.outfits} className="nw-parrot aspect-square" talking={talking} mascot={user.mascot || "parrot"} pose="wave" />
+        <MapCompanion key={artKey} user={user} talking={talking} />
       </div>
       {city?.state === "locked" ? (
         <article className="nw-now">

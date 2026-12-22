@@ -13,6 +13,8 @@ def run(browser, language, mascot):
     page = context.new_page()
     page.set_default_timeout(7000)
     errors = []
+    strips = []
+    page.on("request", lambda r: strips.append(r.url) if "-studio.webp" in r.url else None)
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.route("https://**", lambda r: r.abort())
     page.route("**/api/tts*", lambda r: r.fulfill(status=503, body=""))
@@ -31,9 +33,36 @@ def run(browser, language, mascot):
             page.screenshot(path=str(Path(folder) / (mascot + "-" + name + ".png")))
 
     page.goto(BASE + "/")
+    guide = page.locator(".map-guide")
+    guide.locator(".studio-still" if mascot == "cat" else ".studio-motion").wait_for()
     if mascot == "parrot":
-        page.locator(".nw-parrot .studio-frame").wait_for()
         check("map")
+    if language in ("en", "de"):
+        page.evaluate("document.fonts.ready")
+        for width, height in ((320, 530), (375, 627), (390, 844)):
+            page.set_viewport_size({"width": width, "height": height})
+            page.wait_for_function("""() => {
+                const rect = sel => document.querySelector(sel).getBoundingClientRect();
+                return rect(".nw-now .nw-go").bottom < rect(".flat-nav").top &&
+                    rect(".journey-node.upcoming-0").bottom <= rect(".greet-guide").top;
+            }""")
+        page.set_viewport_size({"width": 375, "height": 812})
+    page.get_by_role("button", name="Поздороваться со спутником").click()
+    response = guide.get_by_role("status")
+    response.locator("span").wait_for()
+    assert response.inner_text().strip() == {
+        "en": "Hello!", "fr": "Salut !", "es": "¡Hola!", "de": "Hallo!", "zh": "你好！", "it": "Ciao!"
+    }[language]
+    assert response.locator("span").get_attribute("lang") == language
+    if mascot == "cat":
+        assert not strips
+        assert not guide.evaluate("el => el.getAnimations({subtree:true}).length")
+    if language == "en":
+        guide.locator(".studio-joy").wait_for()
+        guide.locator(".studio-idle").wait_for()
+        assert not response.inner_text()
+        assert len(strips) == 1
+
     page.get_by_text("Практика дня", exact=True).click()
     rig = page.locator(".journey-daily .rig-" + mascot)
     rig.wait_for()

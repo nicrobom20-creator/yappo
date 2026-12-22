@@ -36,7 +36,8 @@ function Clothes({ items, head, bird }: { items: string[]; head: boolean; bird: 
       const pin = item.startsWith("pin-") ? pins[item.slice(4)] : "";
       const tile = pieces.indexOf(pin ? "pin" : item);
       if (tile < 0) return null;
-      const scale = bird && ["glasses", "shades"].includes(item) ? .85 : 1;
+      const scale = !bird ? 1 : ["glasses", "shades"].includes(item) ? 1.055
+        : ["cap", "studiocap", "sunhat", "beret"].includes(item) ? 1.14 : 1;
       return <g key={item} transform={`scale(${scale})`} data-piece={item}>
         <svg x="-128" y="-128" width="256" height="256" overflow="hidden"
           viewBox={`${tile % 5 * 256} ${Math.floor(tile / 5) * 256} 256 256`}>
@@ -70,24 +71,38 @@ function Wardrobe({ mascot, items, row, animated }: Pick<Props, "mascot" | "anim
   </svg>;
 }
 
+function Frame({ mascot, source, items, state, animated, onLoad, onError, pending = false }: {
+  mascot: MascotId; source: string; items: string[]; state: keyof typeof rows;
+  animated: boolean; onLoad?: () => void; onError: () => void; pending?: boolean;
+}) {
+  return (
+    <span className={pending ? "studio-box" : "studio-box loaded"}>
+      <span key={items.length ? "dressed" : "plain"} className={pending ? undefined : `studio-frame studio-${state} ${animated ? "studio-motion" : "studio-still"}`}>
+        <img src={`/mascots/${source}.webp?v=2`} alt="" draggable={false} onLoad={onLoad} onError={onError} />
+        {items.length > 0 && !pending && <Wardrobe items={items} mascot={mascot} row={rows[state]} animated={animated} />}
+      </span>
+    </span>
+  );
+}
+
 export function StudioCharacter({ mascot, pose, talking, fallback, items, animated: studio }: Props) {
   const staticMode = useSyncExternalStore(subscribe, () => reduced.matches);
-  const animated = studio && !staticMode;
-  const [loaded, setLoaded] = useState("");
+  const [atlas, setAtlas] = useState<"loading" | "ready" | "failed">("loading");
+  const [brokenStill, setBrokenStill] = useState("");
+  const animated = studio && !staticMode && atlas !== "failed";
   const state = talking ? "speak" : pose === "jump" || pose === "celebrate" ? "joy"
     : pose === "wave" || pose === "point" || pose === "run" ? "wave"
     : pose === "listen" || pose === "think" ? "listen" : "idle";
   const still = state === "wave" ? "point" : state === "joy" ? "celebrate" : "idle";
-  const source = animated ? (mascot === "parrot" ? "yappo" : mascot) + "-studio" : mascot + "-" + still;
-  const row = animated ? rows[state] : still === "point" ? 0 : still === "celebrate" ? 4 : 2;
+  const source = mascot + "-" + still;
+  // The small matching render doubles as a poster on slow connections. The SVG is
+  // only necessary if neither render can be displayed. No atlas in reduced motion.
   return <>
-    {loaded !== source && fallback}
-    <span className={`studio-box ${loaded === source ? "loaded" : ""}`}>
-      <span key={items.length ? "dressed" : "plain"} className={`studio-frame studio-${state} ${animated ? "studio-motion" : "studio-still"}`}>
-        <img key={source} src={`/mascots/${source}.webp`} alt="" draggable={false}
-          onLoad={() => setLoaded(source)} onError={() => setLoaded("")} />
-        {items.length > 0 && <Wardrobe items={items} mascot={mascot} row={row} animated={animated} />}
-      </span>
-    </span>
+    {(!animated || atlas !== "ready") && (brokenStill === source ? fallback :
+      <Frame key={source} mascot={mascot} items={items} source={source} animated={false}
+        state={still === "idle" ? "idle" : state} onError={() => setBrokenStill(source)} />)}
+    {animated && <Frame key="atlas" mascot={mascot} items={items} state={state} animated
+      source={(mascot === "parrot" ? "yappo" : mascot) + "-studio"} pending={atlas !== "ready"}
+      onLoad={() => setAtlas("ready")} onError={() => setAtlas("failed")} />}
   </>;
 }
