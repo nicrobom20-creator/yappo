@@ -1,3 +1,4 @@
+import { DailyGoal } from "../components/DailyGoal";
 import { motion } from "framer-motion";
 import { AccountFields } from "../components/AccountFields";
 import { useState } from "react";
@@ -26,7 +27,12 @@ const GOALS = [
   ["fun", "Для души"],
 ] as const;
 
-const MINUTES = [5, 10, 15];
+const STEP_INDEX: Partial<Record<Phase, number>> = {
+  langs: 1,
+  goal: 2,
+  level: 3,
+  time: 4,
+};
 
 type Phase = "age" | "langs" | "level" | "goal" | "time" | "quiz" | "results" | "account" | "trial";
 type AgeBand = "under14" | "teen" | "adult";
@@ -54,7 +60,7 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
   const [languages, setLanguages] = useState<string[]>(["en"]);
   const [level, setLevel] = useState("start");
   const [goal, setGoal] = useState("fun");
-  const [minutes, setMinutes] = useState(15);
+  const [minutes, setMinutes] = useState(10);
   const [mascot, setMascot] = useState<MascotId>("parrot");
   const [questions, setQuestions] = useState<Question[]>([]);
   const [quizAt, setQuizAt] = useState(0);
@@ -294,9 +300,19 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
   }
 
   return (
-    <div className="relative min-h-dvh overflow-hidden">
+    <div className="onboard-night relative min-h-[var(--tg-viewport-stable-height,100dvh)] overflow-hidden">
       <CityScene language={languages[0]} />
-      <div className="relative z-10 flex min-h-dvh flex-col px-4 pb-8 pt-[max(16px,env(safe-area-inset-top))]">
+      <div className="relative z-10 flex min-h-[var(--tg-viewport-stable-height,100dvh)] flex-col px-4 pb-[calc(28px+env(safe-area-inset-bottom))] pt-[max(16px,env(safe-area-inset-top))]">
+        {STEP_INDEX[phase] && (
+          <div className="onb-progress-wrap">
+            <div className="onb-progress" aria-hidden>
+              {[1, 2, 3, 4].map((step) => (
+                <i key={step} className={step <= (STEP_INDEX[phase] || 0) ? "is-on" : ""} />
+              ))}
+            </div>
+            <div className="onb-step">Шаг {STEP_INDEX[phase]} из 4</div>
+          </div>
+        )}
         <div className="flex items-end gap-3">
           <div className="h-28 w-24 shrink-0">
             <Companion mascot={mascotNow} pose={phase === "results" ? "celebrate" : "wave"} />
@@ -305,7 +321,7 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
             {prompt}
           </motion.div>
         </div>
-        <div className="mt-4 flex-1 overflow-y-auto">
+        <div className={phase === "time" ? "mt-4" : "mt-4 flex-1 overflow-y-auto"}>
           {phase === "langs" && (
             <div className="grid gap-2">
               {(config?.languages || [{ code: "en", name: "Английский", native: "English", city: "Лондон", country: "", tts: "en-GB", available: true }]).map((item) => {
@@ -343,15 +359,10 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
               ))}
             </div>
           )}
-          {phase === "time" && (
-            <div className="grid grid-cols-2 gap-2">
-              {MINUTES.map((value) => (
-                <button key={value} type="button" onClick={() => setMinutes(value)} className={`choice-btn px-3 py-3 ${minutes === value ? "choice-on" : ""}`}>
-                  {value === 60 ? "1 час и более" : `${value} мин`}
-                </button>
-              ))}
-            </div>
-          )}
+          {phase === "time" && <>
+            <DailyGoal value={minutes} onChange={setMinutes}/>
+            <p className="onb-time-hint">Цель можно изменить в профиле</p>
+          </>}
           {phase === "quiz" && questions[quizAt] && (
             <div className="grid gap-2">
               {questions[quizAt].options.map((option) => (
@@ -366,7 +377,7 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
               <p className="mt-2 text-sm text-cream/70">Тест проверяет лексику, грамматику и понимание текста. Он не оценивает произношение и не определяет уровень CEFR.</p>
               <p className="mt-4 text-sm">Выбери спутника</p>
               <div className="mt-4 grid grid-cols-5 gap-1">
-                {config?.mascots.map((item) => (
+                {config?.mascots.filter(item => !item.secret || user?.mascots_unlocked?.includes(item.id) || user?.mascot === item.id).map((item) => (
                   <button key={item.id} type="button" onClick={() => setMascot(item.id)} className={`rounded-2xl border p-1 ${mascot === item.id ? "border-gold" : "border-white/10"}`}>
                     <Companion mascot={item.id} pose="idle" className="h-16 w-full" />
                   </button>
@@ -429,7 +440,7 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
             <button type="button" className="choice-btn px-3 py-3 text-gold2" disabled={busy} onClick={() => void startQuiz()}>Проверить английский · 8 вопросов</button>
           )}
           {phase === "level" && <GoldButton disabled={busy} onClick={() => setPhase("time")}>Дальше</GoldButton>}
-          {phase === "time" && <GoldButton disabled={busy} onClick={() => void beginFirstLesson(false)}>Начать первый урок</GoldButton>}
+          {phase === "time" && <GoldButton disabled={busy} onClick={() => void beginFirstLesson(false)}>{busy ? "Открываем урок…" : "Начать первый урок"}</GoldButton>}
           {phase === "langs" && (
             <button type="button" className="text-sm text-cream/60" disabled={busy} onClick={() => void beginFirstLesson(false)}>Пропустить</button>
           )}

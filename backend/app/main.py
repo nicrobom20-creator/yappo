@@ -10,10 +10,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -35,7 +35,8 @@ from app.admin_service import (
 )
 from app import checkpoints
 from app.config import get_settings
-from app.db import SessionLocal, get_session, init_db
+from app import db as database
+from app.db import get_session, init_db
 from app.models import Payment, User
 from app.payments import apply_payment_event
 from app.practice import grade_placement, placement_questions
@@ -98,7 +99,7 @@ class DemoAuthIn(BaseModel):
 class ProfileIn(BaseModel):
     language: str | None = None
     mascot: str | None = None
-    daily_goal: int | None = None
+    daily_goal: StrictInt | None = None
     reminder_time: str | None = None
     timezone: str | None = None
     english_level: str | None = None
@@ -166,6 +167,21 @@ class CompleteIn(BaseModel):
     answers: list[int] = Field(min_length=1, max_length=4)
 
 
+class LessonNextIn(BaseModel):
+    lesson_id: str = Field("", max_length=64)
+
+
+class LessonAnswerIn(BaseModel):
+    lesson_id: str = Field(min_length=1, max_length=64)
+    step_id: str = Field(min_length=1, max_length=64)
+    answer: str | list[str] = Field(max_length=400)
+
+
+class CertIssueIn(BaseModel):
+    level: str = Field(max_length=8)
+    name: str = Field("", max_length=80)
+
+
 class HintIn(BaseModel):
     lesson_id: str
     step_index: int = 0
@@ -230,6 +246,53 @@ def current_user(
 
 def _token(user: User) -> str:
     return sign_session(user.id, get_settings().app_secret)
+
+
+def _cookie_secure() -> bool:
+    return get_settings().public_base_url.strip().lower().startswith("https://")
+
+
+def _set_partner_cookies(response: Response, raw: str, csrf: str) -> None:
+    secure = _cookie_secure()
+    max_age = int(get_settings().partner_session_days or 14) * 86400
+    response.set_cookie("yappo_partner", raw, httponly=True, secure=secure, samesite="lax", max_age=max_age, path="/")
+    response.set_cookie("yappo_partner_csrf", csrf, httponly=False, secure=secure, samesite="lax", max_age=max_age, path="/")
+
+
+def _check_form_csrf(request: Request) -> None:
+    cookie = request.cookies.get("yappo_form", "")
+    header = request.headers.get("x-csrf-token", "")
+    if not cookie or not header or cookie != header:
+        raise HTTPException(status_code=403, detail="Обновите страницу и попробуйте ещё раз")
+
+
+def current_partner(request: Request, session: Session = Depends(get_session)):
+    from app.models import Partner
+    from app.partner_auth import partner_from_token, session_csrf
+
+    raw = request.cookies.get("yappo_partner", "")
+    partner = partner_from_token(session, raw)
+    if partner is None:
+        raise HTTPException(status_code=401, detail="Нужно войти")
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        csrf = request.cookies.get("yappo_partner_csrf", "")
+        header = request.headers.get("x-csrf-token", "")
+        expected = session_csrf(session, raw)
+        if not csrf or not header or csrf != header or csrf != expected:
+            raise HTTPException(status_code=403, detail="Сессия устарела. Обновите страницу")
+    return partner
+
+
+def portal_user(request: Request, session: Session = Depends(get_session)) -> User:
+    # Never authorize an education or administration endpoint with a partner session.
+    auth = request.headers.get("authorization")
+    if auth or not request.cookies.get("yappo_partner"):
+        return current_user(request=request, session=session)
+    partner = current_partner(request, session)
+    user = session.get(User, partner.user_id)
+    if user is None:
+        raise HTTPException(401, "Нужно войти")
+    return user
 
 
 def staff_user(
@@ -328,8 +391,8 @@ async def _reminder_loop(stop: asyncio.Event) -> None:
 
     settings = get_settings()
     while not stop.is_set():
-        if SessionLocal is not None and settings.bot_token:
-            session = SessionLocal()
+        if database.SessionLocal is not None and settings.bot_token:
+            session = database.SessionLocal()
             try:
                 await dispatch_reminders(get_bot(), session)
                 from app.bot import dispatch_care
@@ -350,7 +413,6 @@ async def _payment_loop(stop: asyncio.Event) -> None:
     import os
     from datetime import datetime
 
-    from app import db as database
     from app.payments import pending_to_reconcile, reconcile_payment
 
     logger.info("payment reconcile loop started pid=%s", os.getpid())
@@ -379,7 +441,6 @@ async def _premium_reminder_loop(stop: asyncio.Event) -> None:
     """Hourly check for the 3, 2, 1 day notes and the expiry-day note."""
     from datetime import datetime
 
-    from app import db as database
     from app.bot import send_premium_reminder
     from app.premium_reminders import claim_reminder, due_reminders, release_reminder
 
@@ -697,6 +758,66 @@ def create_app() -> FastAPI:
     def certificate(user: User = Depends(current_user), session: Session = Depends(get_session)):
         return certificate_payload(session, user)
 
+    @app.get("/api/level")
+    def level_get(user: User = Depends(current_user), session: Session = Depends(get_session)):
+        from app.adaptive import next_lesson_meta, rating_payload
+
+        from app.adaptive_practice import _english
+        try:
+            _english(session, user)
+        except ServiceError as error:
+            _raise(error)
+        payload = rating_payload(session, user)
+        payload["next"] = next_lesson_meta(session, user)
+        session.commit()
+        return payload
+
+    @app.post("/api/lesson/next")
+    def lesson_next(body: LessonNextIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+        from app.adaptive_practice import next_practice
+        try:
+            return next_practice(session, user)
+        except ServiceError as error:
+            _raise(error)
+
+    @app.post("/api/lesson/answer")
+    def lesson_answer(body: LessonAnswerIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+        from app.adaptive_practice import grade
+        try:
+            return grade(session, user, body.lesson_id, body.step_id, body.answer)
+        except ServiceError as error:
+            _raise(error)
+
+    @app.get("/api/certificates")
+    def certificates_list(user: User = Depends(current_user), session: Session = Depends(get_session)):
+        from app.cefr_certs import list_certificates
+
+        payload = list_certificates(session, user)
+        session.commit()
+        return payload
+
+    @app.post("/api/certificates/issue")
+    def certificates_issue(body: CertIssueIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+        from app.cefr_certs import issue_certificate
+
+        try:
+            from app.adaptive_practice import _english
+            _english(session, user)
+            payload = issue_certificate(session, user, body.level, body.name)
+            session.commit()
+        except ServiceError as error:
+            _raise(error)
+        return payload
+
+    @app.get("/api/certificates/{code_or_id}")
+    def certificates_verify(code_or_id: str, session: Session = Depends(get_session)):
+        from app.cefr_certs import verify_certificate
+
+        try:
+            return verify_certificate(session, code_or_id)
+        except ServiceError as error:
+            _raise(error)
+
     @app.get("/api/chest")
     def chest_get(user: User = Depends(current_user)):
         return chest_status(user)
@@ -850,7 +971,7 @@ def create_app() -> FastAPI:
     @app.post("/api/onboarding")
     def onboarding(body: ProfileIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
         try:
-            _apply_profile(user, body.model_dump(), require=True)
+            _apply_profile(user, body.model_dump(), require=True, session=session)
             session.commit()
         except ServiceError as error:
             _raise(error)
@@ -859,7 +980,7 @@ def create_app() -> FastAPI:
     @app.patch("/api/settings")
     def settings_patch(body: ProfileIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
         try:
-            _apply_profile(user, body.model_dump(exclude_unset=True), require=False)
+            _apply_profile(user, body.model_dump(exclude_unset=True), require=False, session=session)
             session.commit()
         except ServiceError as error:
             _raise(error)
@@ -1255,6 +1376,7 @@ def create_app() -> FastAPI:
         raise HTTPException(status_code=400, detail=status)
 
     app.add_api_route(partners_bot.PATH, partners_bot.receive, methods=["POST"])
+    app.add_api_route(partners_bot.LEGACY_PATH, partners_bot.receive, methods=["POST"], include_in_schema=False)
 
     @app.post("/webhooks/telegram")
     async def telegram_webhook(request: Request):
@@ -1273,8 +1395,8 @@ def create_app() -> FastAPI:
         refunded = ((data.get("message") or {}).get("refunded_payment")) or None
         if isinstance(refunded, dict) and refunded.get("telegram_payment_charge_id"):
             payer = ((data.get("message") or {}).get("from") or {}).get("id")
-            if payer and SessionLocal is not None:
-                refund_session = SessionLocal()
+            if payer and database.SessionLocal is not None:
+                refund_session = database.SessionLocal()
                 try:
                     from app.stars import apply_stars_refund
 
@@ -1466,13 +1588,158 @@ def create_app() -> FastAPI:
         token: str
 
     @app.get("/api/partners/offer")
-    def partners_offer():
+    def partners_offer(response: Response):
+        import secrets
+
         from app.partners import public_offer
 
-        offer = public_offer()
+        token = secrets.token_urlsafe(24)
+        response.set_cookie(
+            "yappo_form",
+            token,
+            httponly=False,
+            secure=_cookie_secure(),
+            samesite="lax",
+            max_age=3600,
+            path="/",
+        )
+        payload = public_offer()
         if app.state.partners_username:
-            offer["partners_bot_username"] = app.state.partners_username
-        return offer
+            payload["partners_bot_username"] = app.state.partners_username
+        payload["csrf"] = token
+        payload["smtp"] = bool((get_settings().smtp_host or "").strip())
+        return payload
+
+    class PartnerRegisterIn(BaseModel):
+        channel: str
+        password: str = Field(max_length=128)
+        email: str = ""
+        phone: str = ""
+        audience: int = 0
+
+    class PartnerLoginIn(BaseModel):
+        login: str
+        password: str = Field(max_length=128)
+
+    class PartnerCodeIn(BaseModel):
+        code: str = ""
+        login: str = ""
+        password: str = ""
+
+    @app.post("/api/partners/register")
+    def partners_register(body: PartnerRegisterIn, request: Request, response: Response, session: Session = Depends(get_session)):
+        from app.models import Partner
+        from app.partner_auth import open_session, register_partner
+        from app.ratelimit import client_ip, limiter
+
+        _check_form_csrf(request)
+        if not limiter.allow(f"partner-reg:{client_ip(request)}", 8, 3600):
+            raise HTTPException(status_code=429, detail="Слишком много регистраций. Попробуйте позже")
+        try:
+            result = register_partner(
+                session,
+                channel=body.channel,
+                password=body.password,
+                email=body.email,
+                phone=body.phone,
+                audience=body.audience,
+            )
+            partner = session.get(Partner, result["partner_id"])
+            raw, csrf = open_session(session, partner)
+        except ServiceError as error:
+            _raise(error)
+        _set_partner_cookies(response, raw, csrf)
+        result["csrf"] = csrf
+        return result
+
+    @app.post("/api/partners/login")
+    def partners_login(body: PartnerLoginIn, request: Request, response: Response, session: Session = Depends(get_session)):
+        from app.partner_auth import login_partner, open_session
+        from app.ratelimit import client_ip, limiter
+
+        _check_form_csrf(request)
+        if not limiter.allow(f"partner-login:{client_ip(request)}", 10, 60):
+            raise HTTPException(status_code=429, detail="Слишком много попыток входа. Подождите минуту")
+        try:
+            partner = login_partner(session, body.login, body.password)
+            raw, csrf = open_session(session, partner)
+        except ServiceError as error:
+            _raise(error)
+        _set_partner_cookies(response, raw, csrf)
+        return {"ok": True, "csrf": csrf, "status": partner.status}
+
+    @app.post("/api/partners/logout")
+    def partners_logout(request: Request, response: Response, session: Session = Depends(get_session)):
+        from app.partner_auth import drop_session, session_csrf
+
+        raw = request.cookies.get("yappo_partner", "")
+        if raw:
+            csrf = request.cookies.get("yappo_partner_csrf", "")
+            header = request.headers.get("x-csrf-token", "")
+            expected = session_csrf(session, raw)
+            if not csrf or not header or csrf != header or csrf != expected:
+                raise HTTPException(status_code=403, detail="Сессия устарела. Обновите страницу")
+        drop_session(session, raw)
+        response.delete_cookie("yappo_partner", path="/")
+        response.delete_cookie("yappo_partner_csrf", path="/")
+        return {"ok": True}
+
+    @app.post("/api/partners/verify-email")
+    def partners_verify_email(body: PartnerCodeIn, partner=Depends(current_partner), session: Session = Depends(get_session)):
+        from app.partner_auth import confirm_email
+
+        try:
+            confirm_email(session, partner, body.code)
+        except ServiceError as error:
+            _raise(error)
+        return {"ok": True}
+
+    @app.post("/api/partners/resend")
+    def partners_resend(partner=Depends(current_partner), session: Session = Depends(get_session)):
+        from app.partner_auth import phone_link, request_email_code
+
+        if partner.email and not partner.email_verified:
+            request_email_code(session, partner.email, "verify")
+            return {"ok": True, "need": "email"}
+        if partner.phone and not partner.phone_verified:
+            return {"ok": True, "need": "phone", "link": phone_link(session, partner, "verify")}
+        return {"ok": True}
+
+    @app.post("/api/partners/password/forgot")
+    def partners_forgot(body: PartnerCodeIn, request: Request, session: Session = Depends(get_session)):
+        from app.models import Partner
+        from app.partner_auth import normalize_phone, phone_link, request_email_code
+        from app.ratelimit import client_ip, limiter
+
+        _check_form_csrf(request)
+        if not limiter.allow(f"partner-reset:{client_ip(request)}", 5, 3600):
+            raise HTTPException(status_code=429, detail="Слишком много запросов. Попробуйте позже")
+        login = (body.login or "").strip()
+        if "@" in login:
+            try:
+                request_email_code(session, login, "reset")
+            except ServiceError:
+                return {"need": "email"}
+            return {"need": "email"}
+        try:
+            phone = normalize_phone(login)
+        except ServiceError:
+            return {"need": "phone"}
+        found = session.scalar(select(Partner).where(Partner.phone == phone))
+        if found is None:
+            return {"need": "phone"}
+        return {"need": "phone", "link": phone_link(session, found, "reset")}
+
+    @app.post("/api/partners/password/reset")
+    def partners_reset(body: PartnerCodeIn, request: Request, session: Session = Depends(get_session)):
+        from app.partner_auth import reset_with_code
+
+        _check_form_csrf(request)
+        try:
+            reset_with_code(session, body.login, body.code, body.password)
+        except ServiceError as error:
+            _raise(error)
+        return {"ok": True}
 
     @app.post("/api/partners/auth/widget")
     async def partners_widget(request: Request, session: Session = Depends(get_session)):
@@ -1507,7 +1774,7 @@ def create_app() -> FastAPI:
     @app.get("/api/partners/me")
     def partners_me(
         period: str = "half",
-        user: User = Depends(current_user),
+        user: User = Depends(portal_user),
         session: Session = Depends(get_session),
     ):
         from app.partners import dashboard, partner_view
@@ -1536,7 +1803,7 @@ def create_app() -> FastAPI:
             _raise(error)
 
     @app.post("/api/partners/apply")
-    def partners_apply(body: PartnerApplyIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    def partners_apply(body: PartnerApplyIn, user: User = Depends(portal_user), session: Session = Depends(get_session)):
         from app.partners import apply_for_program, partner_view
 
         try:
@@ -1546,7 +1813,7 @@ def create_app() -> FastAPI:
         return partner_view(session, user)
 
     @app.post("/api/partners/links")
-    def partners_add_link(body: PartnerLinkIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    def partners_add_link(body: PartnerLinkIn, user: User = Depends(portal_user), session: Session = Depends(get_session)):
         from app.partners import add_link, partner_view
 
         try:
@@ -1556,7 +1823,7 @@ def create_app() -> FastAPI:
         return partner_view(session, user)
 
     @app.post("/api/partners/requisites")
-    def partners_requisites(body: PartnerPayIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    def partners_requisites(body: PartnerPayIn, user: User = Depends(portal_user), session: Session = Depends(get_session)):
         from app.partners import partner_view, save_requisites
 
         try:
@@ -1566,13 +1833,13 @@ def create_app() -> FastAPI:
         return partner_view(session, user)
 
     @app.get("/api/partners/payouts")
-    def partners_payouts(user: User = Depends(current_user), session: Session = Depends(get_session)):
+    def partners_payouts(user: User = Depends(portal_user), session: Session = Depends(get_session)):
         from app.partners import partner_view, payout_history
 
         return {"items": payout_history(session, user), "profile": partner_view(session, user)}
 
     @app.post("/api/partners/payouts")
-    def partners_payout_request(body: PartnerPayoutIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    def partners_payout_request(body: PartnerPayoutIn, user: User = Depends(portal_user), session: Session = Depends(get_session)):
         from app.partners import partner_view, payout_history, request_payout
 
         try:
@@ -1633,6 +1900,160 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="Нет такого действия")
         try:
             set_payout_status(session, payout_id, status, actor=_staff.telegram_id)
+        except ServiceError as error:
+            _raise(error)
+        return admin_snapshot(session)
+
+    class PromoCreateIn(BaseModel):
+        code: str = ""
+
+    class PromoActiveIn(BaseModel):
+        active: bool = True
+
+    class PromoRedeemIn(BaseModel):
+        code: str = ""
+
+    class PartnerNotifyIn(BaseModel):
+        notify_sales: bool = True
+
+    class AdminPromoIn(BaseModel):
+        coins: int | None = None
+        wardrobe_item_id: str | None = None
+        wardrobe: list[str] | None = None
+        secret_character_id: str | None = None
+        mascot: str | None = None
+        premium_days: int | None = None
+        max_uses: int | None = None
+        expires_at: str | None = None
+        active: bool | None = None
+        tier: str | None = None
+        reward: dict | None = None
+
+    class AdminTierIn(BaseModel):
+        tier: str = ""
+        audience_tier: str = ""
+
+    @app.get("/api/partners/promo-codes")
+    def partners_promo_list(partner=Depends(current_partner), session: Session = Depends(get_session)):
+        from app.promo import list_partner_codes
+
+        user = session.get(User, partner.user_id)
+        try:
+            return list_partner_codes(session, user)
+        except ServiceError as error:
+            _raise(error)
+
+    @app.post("/api/partners/promo-codes")
+    def partners_promo_create(body: PromoCreateIn, partner=Depends(current_partner), session: Session = Depends(get_session)):
+        from app.promo import create_partner_code, list_partner_codes
+
+        user = session.get(User, partner.user_id)
+        try:
+            create_partner_code(session, user, body.code)
+            return list_partner_codes(session, user)
+        except ServiceError as error:
+            _raise(error)
+
+    @app.patch("/api/partners/promo-codes/{code_id}")
+    def partners_promo_patch(
+        code_id: int,
+        body: PromoActiveIn,
+        partner=Depends(current_partner),
+        session: Session = Depends(get_session),
+    ):
+        from app.promo import list_partner_codes, set_partner_code_active
+
+        user = session.get(User, partner.user_id)
+        try:
+            set_partner_code_active(session, user, code_id, body.active)
+            return list_partner_codes(session, user)
+        except ServiceError as error:
+            _raise(error)
+
+    @app.get("/api/partners/analytics")
+    def partners_analytics(days: int = 30, partner=Depends(current_partner), session: Session = Depends(get_session)):
+        from app.partners import analytics
+
+        user = session.get(User, partner.user_id)
+        try:
+            return analytics(session, user, days)
+        except ServiceError as error:
+            _raise(error)
+
+    @app.post("/api/partners/notify-link")
+    def partners_notify_link(partner=Depends(current_partner), session: Session = Depends(get_session)):
+        from app.partners import issue_notify_link
+
+        user = session.get(User, partner.user_id)
+        try:
+            return issue_notify_link(session, user, verified_username=app.state.partners_username or "")
+        except ServiceError as error:
+            _raise(error)
+
+    @app.patch("/api/partners/notify")
+    def partners_notify_toggle(body: PartnerNotifyIn, partner=Depends(current_partner), session: Session = Depends(get_session)):
+        from app.partners import set_notify_sales
+
+        user = session.get(User, partner.user_id)
+        try:
+            return set_notify_sales(session, user, body.notify_sales)
+        except ServiceError as error:
+            _raise(error)
+
+    @app.post("/api/promo/redeem")
+    def promo_redeem(body: PromoRedeemIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session)):
+        from app.promo import redeem_promo
+        from app.ratelimit import limiter
+        from app.services import serialize_user
+
+        if not limiter.allow(f"promo:{user.id}", 5, 3600):
+            raise HTTPException(status_code=429, detail="Слишком много попыток. Подождите час и попробуйте снова")
+        try:
+            result = redeem_promo(session, user, body.code)
+        except ServiceError as error:
+            _raise(error)
+        result["user"] = serialize_user(session, user)
+        return result
+
+    @app.get("/api/admin/promo-codes")
+    def admin_promo_codes(_staff: Access = Depends(owner_only), session: Session = Depends(get_session)):
+        from app.promo import admin_list_codes
+
+        return {"items": admin_list_codes(session)}
+
+    @app.patch("/api/admin/promo-codes/{code_id}")
+    def admin_promo_patch(
+        code_id: int,
+        body: AdminPromoIn,
+        _staff: Access = Depends(owner_only),
+        session: Session = Depends(get_session),
+    ):
+        from app.promo import admin_list_codes, admin_patch_code
+
+        try:
+            from app.models import AuditEntry
+            session.add(AuditEntry(actor=_staff.telegram_id, action="promo.edit", target=code_id,
+                                   detail=",".join(sorted(body.model_fields_set))[:96]))
+            admin_patch_code(session, code_id, body.model_dump(exclude_unset=True))
+        except ServiceError as error:
+            _raise(error)
+        return {"items": admin_list_codes(session)}
+
+    @app.patch("/api/admin/partners/{partner_id}/tier")
+    def admin_partner_tier(
+        partner_id: int,
+        body: AdminTierIn,
+        _staff: Access = Depends(owner_only),
+        session: Session = Depends(get_session),
+    ):
+        from app.partners import admin_snapshot
+        from app.promo import admin_set_tier
+
+        try:
+            from app.models import AuditEntry
+            session.add(AuditEntry(actor=_staff.telegram_id, action="partner.tier", target=partner_id,
+                                   detail=(body.tier or body.audience_tier)[:96]))
+            admin_set_tier(session, partner_id, body.tier or body.audience_tier)
         except ServiceError as error:
             _raise(error)
         return admin_snapshot(session)

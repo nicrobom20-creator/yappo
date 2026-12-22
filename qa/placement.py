@@ -50,10 +50,17 @@ def exercise(browser, mode):
                 p.get_by_text("Не удалось проверить ответы", exact=False).wait_for()
                 click("Выбрать уровень самому")
                 click("Дальше")
+        p.get_by_text("Шаг 4 из 4", exact=True).wait_for()
+        minutes = p.get_by_label("Своё время в минутах")
+        minutes.fill("37")
+        p.get_by_label("Увеличить на 5 минут").click()
+        assert minutes.input_value() == "42"
+        assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         with p.expect_response(lambda r: r.url.endswith("/api/onboarding")) as saved:
             click("Начать первый урок")
         assert saved.value.ok
         me = saved.value.json()
+        assert me["daily_goal"] == 42
         assert me["placement_level"] == ("confident" if mode == "accept" else "base")
         assert me["language"] == ("zh" if mode == "other" else "en")
         assert not errors, errors

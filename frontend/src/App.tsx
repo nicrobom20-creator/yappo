@@ -7,6 +7,7 @@ import { OPEN_IN_BOT } from "./api";
 import { prefersReducedMotion } from "./lib/motion";
 import { useApp } from "./state";
 
+const AdaptiveScreen = lazy(() => import("./screens/AdaptiveScreen"));
 const MapScreen = lazy(() => import("./screens/MapScreen").then((m) => ({ default: m.MapScreen })));
 const Onboarding = lazy(() => import("./screens/Onboarding").then((m) => ({ default: m.Onboarding })));
 const ChatScreen = lazy(() => import("./screens/ChatScreen").then((m) => ({ default: m.ChatScreen })));
@@ -38,6 +39,8 @@ const MistakesScreen = lazy(() => import("./screens/FeatureScreens").then((m) =>
 const PostcardScreen = lazy(() => import("./screens/FeatureScreens").then((m) => ({ default: m.PostcardScreen })));
 const GiftScreen = lazy(() => import("./screens/FeatureScreens").then((m) => ({ default: m.GiftScreen })));
 const SubscriptionScreen = lazy(() => import("./screens/FeatureScreens").then((m) => ({ default: m.SubscriptionScreen })));
+const PartnerAccount = lazy(() => import("./screens/PartnerAccount").then(m => ({ default: m.PartnerAccount })));
+const CertVerify = lazy(() => import("./screens/CertVerifyScreen").then(m => ({ default: m.CertVerifyScreen })));
 const PartnersPage = lazy(() => import("./screens/PartnersPage").then((m) => ({ default: m.PartnersPage })));
 
 export function App() {
@@ -71,6 +74,7 @@ export function App() {
     { path: "/league", element: <LeagueScreen /> },
     { path: "/duel", element: <DuelScreen /> },
     { path: "/chest", element: <ChestScreen /> },
+    { path: "/adaptive", element: <AdaptiveScreen /> },
     { path: "/certificate", element: <CertificateScreen /> },
     { path: "/creator", element: <CreatorScreen /> },
     { path: "/games", element: <GamesScreen /> },
@@ -87,10 +91,16 @@ export function App() {
     window.location.replace("https://t.me/vraelstudio");
     return null;
   }
+  if (location.pathname.startsWith("/cert/")) {
+    return <Suspense fallback={<Splash label="Проверяем грамоту…" />}><CertVerify /></Suspense>;
+  }
   if (location.pathname === "/partners" || location.pathname.startsWith("/partners/")) {
+    const accountRoute = /^\/partners\/(login|register|forgot|promo)(\/|$)/.test(location.pathname);
+    const cookieLogin = document.cookie.split("; ").some(item => item.startsWith("yappo_partner_csrf="));
+    const useAccount = accountRoute || (cookieLogin && !localStorage.getItem("yappo_partner_token") && location.pathname !== "/partners/enter");
     return (
       <Suspense fallback={<Splash label="Открываем кабинет…" />}>
-        <PartnersPage />
+        {useAccount ? <PartnerAccount /> : <PartnersPage />}
       </Suspense>
     );
   }

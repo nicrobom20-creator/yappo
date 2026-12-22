@@ -5,7 +5,7 @@ import "./character.css";
 import { Outfit } from "./Outfit";
 
 type Friend = Exclude<MascotId, "parrot">;
-const fur = { bear: "#be7952", cat: "#a6a2ff", fox: "#ff9153", bunny: "#fff3df" };
+const fur = { lumi: "#ffd979", bear: "#be7952", cat: "#a6a2ff", fox: "#ff9153", bunny: "#fff3df" };
 
 function Ear({ id }: { id: Friend }) {
   if (id === "bunny") return <><ellipse cx="92" cy="70" rx="26" ry="66" /><ellipse cx="92" cy="64" rx="12" ry="44" stroke="none" fill="#ffa8aa" /></>;

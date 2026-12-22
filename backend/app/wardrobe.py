@@ -38,6 +38,10 @@ CATALOG = [
     {"id": "lantern", "name": "Фонарь", "price": 180, "premium": True, "blurb": "Тёплый свет у плеча. Только с Premium.", "slot": "accessory", "rarity": "legendary", "set": None},
     {"id": "velvet", "name": "Бархат", "price": 170, "premium": True, "blurb": "Бархатный ворот. Только с Premium.", "slot": "neck", "rarity": "legendary", "set": None},
     {"id": "signet", "name": "Печатка", "price": 160, "premium": True, "blurb": "Золотая печатка. Только с Premium.", "slot": "accessory", "rarity": "legendary", "set": None},
+    {"id": "micpin", "name": "Значок эфира", "price": 0, "premium": False, "promo": True, "blurb": "Открывается промокодом партнёра.", "slot": "accessory", "rarity": "rare", "set": None},
+    {"id": "studiocap", "name": "Кепка студии", "price": 0, "premium": False, "promo": True, "blurb": "Редкий набор автора. Только по промокоду.", "slot": "head", "rarity": "epic", "set": "studio"},
+    {"id": "goldmic", "name": "Золотой микрофон", "price": 0, "premium": False, "promo": True, "blurb": "Редкий набор автора. Только по промокоду.", "slot": "accessory", "rarity": "epic", "set": "studio"},
+    {"id": "nightjacket", "name": "Ночной пиджак", "price": 0, "premium": False, "promo": True, "blurb": "Редкий набор автора. Только по промокоду.", "slot": "body", "rarity": "epic", "set": "studio"},
 ]
 
 SETS = [
@@ -45,6 +49,7 @@ SETS = [
     {"id": "newyork", "name": "Нью-Йорк", "items": ["hoodie", "scarf"], "bonus_coins": 30},
     {"id": "sydney", "name": "Сидней", "items": ["linen", "star"], "bonus_coins": 30},
     {"id": "rome", "name": "Рим", "items": ["wrap"], "bonus_coins": 40},
+    {"id": "studio", "name": "Студия", "items": ["studiocap", "goldmic", "nightjacket"], "bonus_coins": 50},
 ]
 
 BOOSTS = [
@@ -172,7 +177,8 @@ def shop_payload(session: Session, user: User) -> dict:
                 **item,
                 "owned": item["id"] in owned,
                 "equipped": item["id"] in worn,
-                "locked": item["premium"] and not premium,
+                "promo": bool(item.get("promo")),
+                "locked": (item["premium"] and not premium) or (bool(item.get("promo")) and item["id"] not in owned),
             }
             for item in [*CATALOG, *PINS.values()]
         ],
@@ -198,6 +204,8 @@ def buy_item(session: Session, user: User, item_id: str) -> dict:
     item = _by_id(item_id)
     if item is None:
         raise ServiceError(404, "Такой вещи нет")
+    if item.get("promo"):
+        raise ServiceError(403, "Эта вещь открывается промокодом партнёра")
     if item["premium"] and not is_premium(user):
         raise ServiceError(403, "Этот наряд только с Premium")
     owned = _owned(session, user)
@@ -209,6 +217,17 @@ def buy_item(session: Session, user: User, item_id: str) -> dict:
     session.add(OwnedItem(user_id=user.id, item_id=item_id))
     session.flush()
     return shop_payload(session, user)
+
+
+def grant_item(session: Session, user: User, item_id: str) -> bool:
+    """Put a catalog piece into the wardrobe. Already owned is a no-op."""
+    if _by_id(item_id) is None:
+        return False
+    if item_id in _owned(session, user):
+        return False
+    session.add(OwnedItem(user_id=user.id, item_id=item_id))
+    session.flush()
+    return True
 
 
 def grant_chapter_gift(session: Session, user: User, index: int) -> str | None:

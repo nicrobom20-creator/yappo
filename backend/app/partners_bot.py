@@ -2,7 +2,7 @@
 import asyncio
 import logging
 
-from aiogram import Bot, Dispatcher
+from aiogram import F, Bot, Dispatcher
 from aiogram.filters import Command
 from aiogram.types import BotCommand, Message
 from fastapi import HTTPException, Request
@@ -10,6 +10,7 @@ from fastapi import HTTPException, Request
 from app.security import telegram_webhook_ok, telegram_webhook_token
 
 PATH = "/webhooks/partners"
+LEGACY_PATH = "/partners-bot/webhook"
 logger = logging.getLogger("yappo.partners_bot")
 
 
@@ -17,6 +18,16 @@ def create_dispatcher() -> Dispatcher:
     from app.bot import cmd_partner
 
     dispatcher = Dispatcher()
+    @dispatcher.message(Command("start", magic=F.args.startswith("pn_")))
+    async def notifications(message: Message, command):
+        if message.chat.type != "private":
+            return
+        from app.bot import _session
+        from app.partners import bind_notify_chat
+        with _session() as session:
+            text = bind_notify_chat(session, command.args[3:], message.chat.id)
+        await message.answer(text)
+
     dispatcher.message.register(cmd_partner, Command("start", "partner", "cabinet"))
 
     @dispatcher.message()
@@ -48,6 +59,8 @@ async def configure(app, settings):
         await asyncio.sleep(wait)
         try:
             current = await bot.get_webhook_info()
+            if current.url == base + LEGACY_PATH:
+                url = current.url
             if current.url and current.url != url:
                 logger.warning("partners bot already has a different webhook, leaving it unchanged")
                 return

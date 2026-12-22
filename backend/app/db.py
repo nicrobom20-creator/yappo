@@ -49,26 +49,40 @@ def get_engine():
     return _engine
 
 
+def _apply_ddl(engine, statements: list[str]) -> None:
+    if not statements:
+        return
+    with engine.begin() as conn:
+        for stmt in statements:
+            conn.execute(text(stmt))
+
+
 def init_db() -> None:
     from app import models  # noqa: F401
 
     engine = get_engine()
     Base.metadata.create_all(engine)
-    _migrate_users(engine)
-    _migrate_usage(engine)
-    _migrate_payments(engine)
-    _migrate_game_results(engine)
-    if "language" not in {col["name"] for col in inspect(engine).get_columns("duels")}:
+    inspector = inspect(engine)
+    tables = set(inspector.get_table_names())
+    _migrate_users(engine, inspector, tables)
+    _migrate_usage(engine, inspector, tables)
+    _migrate_payments(engine, inspector, tables)
+    _migrate_game_results(engine, inspector, tables)
+    _migrate_partners(engine, inspector, tables)
+    _migrate_mistakes(engine, inspector, tables)
+    _migrate_promo(engine, inspector, tables)
+    if "language" not in {col["name"] for col in inspector.get_columns("duels")}:
         with engine.begin() as conn:
             conn.execute(text("ALTER TABLE duels ADD COLUMN language VARCHAR(8) NOT NULL DEFAULT 'en'"))
     _backfill_public_ids()
     _backfill_wardrobe()
 
 
-def _migrate_users(engine) -> None:
+def _migrate_users(engine, inspector=None, tables: set[str] | None = None) -> None:
     """create_all does not add columns to a table that already exists."""
-    inspector = inspect(engine)
-    if "users" not in inspector.get_table_names():
+    inspector = inspector or inspect(engine)
+    tables = tables if tables is not None else set(inspector.get_table_names())
+    if "users" not in tables:
         return
     have = {column["name"] for column in inspector.get_columns("users")}
     dialect = engine.dialect.name
@@ -117,33 +131,126 @@ def _migrate_users(engine) -> None:
         "mistake_ping": "DATE",
         "partner_id": "INTEGER",
         "partner_link_id": "INTEGER",
+        "cefr": "VARCHAR(8) DEFAULT ''",
+        "level_override": "VARCHAR(8) DEFAULT ''",
+        "adaptive_answers": "INTEGER NOT NULL DEFAULT 0",
+        "last_lesson_key": "VARCHAR(64) DEFAULT ''",
     }
-    with engine.begin() as conn:
-        for name, ddl in columns.items():
-            if name not in have:
-                conn.execute(text(f"ALTER TABLE users ADD COLUMN {name} {ddl}"))
-        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_users_email ON users (email)"))
-        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_users_public_id ON users (public_id)"))
+    stmts = [f"ALTER TABLE users ADD COLUMN {name} {ddl}" for name, ddl in columns.items() if name not in have]
+    idxs = {idx["name"] for idx in inspector.get_indexes("users")}
+    if "uq_users_email" not in idxs:
+        stmts.append("CREATE UNIQUE INDEX IF NOT EXISTS uq_users_email ON users (email)")
+    if "uq_users_public_id" not in idxs:
+        stmts.append("CREATE UNIQUE INDEX IF NOT EXISTS uq_users_public_id ON users (public_id)")
+    _apply_ddl(engine, stmts)
 
 
-def _migrate_usage(engine) -> None:
-    inspector = inspect(engine)
-    if "usage_days" not in inspector.get_table_names():
+def _migrate_partners(engine, inspector=None, tables: set[str] | None = None) -> None:
+    inspector = inspector or inspect(engine)
+    tables = tables if tables is not None else set(inspector.get_table_names())
+    if "partners" not in tables:
+        return
+    have = {column["name"] for column in inspector.get_columns("partners")}
+    dialect = engine.dialect.name
+    flag = "BOOLEAN NOT NULL DEFAULT FALSE" if dialect == "postgresql" else "INTEGER NOT NULL DEFAULT 0"
+    when = "TIMESTAMP" if dialect == "postgresql" else "DATETIME"
+    columns = {
+        "email": "VARCHAR(255) DEFAULT ''",
+        "phone": "VARCHAR(20) DEFAULT ''",
+        "password_hash": "VARCHAR(255) DEFAULT ''",
+        "email_verified": flag,
+        "phone_verified": flag,
+        "verified_telegram_id": "BIGINT",
+        "failed_logins": "INTEGER NOT NULL DEFAULT 0",
+        "locked_until": when,
+        "contact_token": "VARCHAR(64) DEFAULT ''",
+        "contact_purpose": "VARCHAR(16) DEFAULT ''",
+        "pending_chat": "BIGINT",
+        "code_hash": "VARCHAR(64) DEFAULT ''",
+        "code_expires": when,
+        "code_tries": "INTEGER NOT NULL DEFAULT 0",
+        "audience_tier": "VARCHAR(16) DEFAULT ''",
+        "tg_chat_id": "BIGINT",
+        "notify_sales": "BOOLEAN NOT NULL DEFAULT TRUE" if dialect == "postgresql" else "INTEGER NOT NULL DEFAULT 1",
+        "notify_token": "VARCHAR(64) DEFAULT ''",
+        "notify_expires": when,
+    }
+    stmts = [f"ALTER TABLE partners ADD COLUMN {name} {ddl}" for name, ddl in columns.items() if name not in have]
+    idxs = {idx["name"] for idx in inspector.get_indexes("partners")}
+    if "ix_partners_email" not in idxs:
+        stmts.append("CREATE INDEX IF NOT EXISTS ix_partners_email ON partners (email)")
+    if "ix_partners_phone" not in idxs:
+        stmts.append("CREATE INDEX IF NOT EXISTS ix_partners_phone ON partners (phone)")
+    if "ix_partners_notify_token" not in idxs:
+        stmts.append("CREATE INDEX IF NOT EXISTS ix_partners_notify_token ON partners (notify_token)")
+    _apply_ddl(engine, stmts)
+
+
+def _migrate_promo(engine, inspector=None, tables: set[str] | None = None) -> None:
+    """New promo tables come from create_all. Existing ones only gain missing columns."""
+    inspector = inspector or inspect(engine)
+    tables = tables if tables is not None else set(inspector.get_table_names())
+    dialect = engine.dialect.name
+    flag = "BOOLEAN NOT NULL DEFAULT TRUE" if dialect == "postgresql" else "INTEGER NOT NULL DEFAULT 1"
+    flag_off = "BOOLEAN NOT NULL DEFAULT FALSE" if dialect == "postgresql" else "INTEGER NOT NULL DEFAULT 0"
+    when = "TIMESTAMP" if dialect == "postgresql" else "DATETIME"
+    stmts: list[str] = []
+    if "partner_promo_codes" in tables:
+        have = {column["name"] for column in inspector.get_columns("partner_promo_codes")}
+        columns = {
+            "tier": "VARCHAR(16) DEFAULT 'micro'",
+            "reward_json": "TEXT DEFAULT '{}'",
+            "max_uses": "INTEGER",
+            "uses": "INTEGER NOT NULL DEFAULT 0",
+            "expires_at": when,
+            "active": flag,
+            "created_at": when,
+        }
+        stmts.extend(f"ALTER TABLE partner_promo_codes ADD COLUMN {name} {ddl}" for name, ddl in columns.items() if name not in have)
+        idxs = {idx["name"] for idx in inspector.get_indexes("partner_promo_codes")}
+        if "uq_partner_promo_codes_code" not in idxs:
+            stmts.append("CREATE UNIQUE INDEX IF NOT EXISTS uq_partner_promo_codes_code ON partner_promo_codes (code)")
+        if "ix_partner_promo_codes_partner" not in idxs:
+            stmts.append("CREATE INDEX IF NOT EXISTS ix_partner_promo_codes_partner ON partner_promo_codes (partner_id)")
+    if "promo_redemptions" in tables:
+        have = {column["name"] for column in inspector.get_columns("promo_redemptions")}
+        columns = {
+            "attributed": flag_off,
+            "reward_snapshot_json": "TEXT DEFAULT '{}'",
+            "created_at": when,
+        }
+        stmts.extend(f"ALTER TABLE promo_redemptions ADD COLUMN {name} {ddl}" for name, ddl in columns.items() if name not in have)
+        idxs = {idx["name"] for idx in inspector.get_indexes("promo_redemptions")}
+        if "uq_promo_redemptions_user" not in idxs:
+            stmts.append("CREATE UNIQUE INDEX IF NOT EXISTS uq_promo_redemptions_user ON promo_redemptions (user_id)")
+        if "uq_promo_redemptions_user_code" not in idxs:
+            stmts.append("CREATE UNIQUE INDEX IF NOT EXISTS uq_promo_redemptions_user_code ON promo_redemptions (user_id, code_id)")
+    if "promo_attempts" in tables:
+        idxs = {idx["name"] for idx in inspector.get_indexes("promo_attempts")}
+        if "ix_promo_attempts_user" not in idxs:
+            stmts.append("CREATE INDEX IF NOT EXISTS ix_promo_attempts_user ON promo_attempts (user_id)")
+        if "ix_promo_attempts_created" not in idxs:
+            stmts.append("CREATE INDEX IF NOT EXISTS ix_promo_attempts_created ON promo_attempts (created_at)")
+    _apply_ddl(engine, stmts)
+
+
+def _migrate_usage(engine, inspector=None, tables: set[str] | None = None) -> None:
+    inspector = inspector or inspect(engine)
+    tables = tables if tables is not None else set(inspector.get_table_names())
+    if "usage_days" not in tables:
         return
     have = {column["name"] for column in inspector.get_columns("usage_days")}
     columns = {
         "hints": "INTEGER NOT NULL DEFAULT 0",
         "call_seconds": "INTEGER NOT NULL DEFAULT 0",
     }
-    with engine.begin() as conn:
-        for name, ddl in columns.items():
-            if name not in have:
-                conn.execute(text(f"ALTER TABLE usage_days ADD COLUMN {name} {ddl}"))
+    _apply_ddl(engine, [f"ALTER TABLE usage_days ADD COLUMN {name} {ddl}" for name, ddl in columns.items() if name not in have])
 
 
-def _migrate_payments(engine) -> None:
-    inspector = inspect(engine)
-    if "payments" not in inspector.get_table_names():
+def _migrate_payments(engine, inspector=None, tables: set[str] | None = None) -> None:
+    inspector = inspector or inspect(engine)
+    tables = tables if tables is not None else set(inspector.get_table_names())
+    if "payments" not in tables:
         return
     have = {column["name"] for column in inspector.get_columns("payments")}
     dialect = engine.dialect.name
@@ -157,16 +264,33 @@ def _migrate_payments(engine) -> None:
         "gift_code": "VARCHAR(16) DEFAULT ''",
         "gift_claimed_by": "INTEGER",
     }
-    with engine.begin() as conn:
-        for name, ddl in columns.items():
-            if name not in have:
-                conn.execute(text(f"ALTER TABLE payments ADD COLUMN {name} {ddl}"))
-        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_charge_id ON payments (charge_id)"))
+    stmts = [f"ALTER TABLE payments ADD COLUMN {name} {ddl}" for name, ddl in columns.items() if name not in have]
+    idxs = {idx["name"] for idx in inspector.get_indexes("payments")}
+    if "uq_payments_charge_id" not in idxs:
+        stmts.append("CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_charge_id ON payments (charge_id)")
+    _apply_ddl(engine, stmts)
 
 
-def _migrate_game_results(engine) -> None:
-    inspector = inspect(engine)
-    if "game_results" not in inspector.get_table_names():
+def _migrate_mistakes(engine, inspector=None, tables: set[str] | None = None) -> None:
+    inspector = inspector or inspect(engine)
+    tables = tables if tables is not None else set(inspector.get_table_names())
+    if "mistakes" not in tables:
+        return
+    have = {column["name"] for column in inspector.get_columns("mistakes")}
+    dialect = engine.dialect.name
+    when = "TIMESTAMP" if dialect == "postgresql" else "DATETIME"
+    columns = {
+        "error_type": "VARCHAR(16) DEFAULT ''",
+        "interval_days": "INTEGER NOT NULL DEFAULT 1",
+        "due_at": when,
+    }
+    _apply_ddl(engine, [f"ALTER TABLE mistakes ADD COLUMN {name} {ddl}" for name, ddl in columns.items() if name not in have])
+
+
+def _migrate_game_results(engine, inspector=None, tables: set[str] | None = None) -> None:
+    inspector = inspector or inspect(engine)
+    tables = tables if tables is not None else set(inspector.get_table_names())
+    if "game_results" not in tables:
         return
     have = {column["name"] for column in inspector.get_columns("game_results")}
     columns = {
@@ -174,10 +298,7 @@ def _migrate_game_results(engine) -> None:
         "day_plays": "INTEGER NOT NULL DEFAULT 0",
         "day_coins": "INTEGER NOT NULL DEFAULT 0",
     }
-    with engine.begin() as conn:
-        for name, ddl in columns.items():
-            if name not in have:
-                conn.execute(text(f"ALTER TABLE game_results ADD COLUMN {name} {ddl}"))
+    _apply_ddl(engine, [f"ALTER TABLE game_results ADD COLUMN {name} {ddl}" for name, ddl in columns.items() if name not in have])
 
 
 def _backfill_wardrobe() -> None:

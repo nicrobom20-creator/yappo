@@ -67,9 +67,10 @@ PUBLIC_COMMANDS = [
     BotCommand(command="paysupport", description="Вопросы по оплате"),
     BotCommand(command="support", description="Поддержка"),
     BotCommand(command="partner", description="Партнёрская программа"),
+    BotCommand(command="promo", description="Ввести промокод"),
     BotCommand(command="help", description="Как пользоваться"),
 ]
-BOT_DESCRIPTION = "Язык в Telegram: сцены, испытания и разговор. Поддержка: @vraelstudio"
+BOT_DESCRIPTION = "Язык в Telegram. Сцены, испытания и разговор. Поддержка @vraelstudio"
 
 
 def _public_base() -> str:
@@ -83,6 +84,51 @@ def _stars_rows() -> list[list[InlineKeyboardButton]]:
         [InlineKeyboardButton(text=f"Оплатить месяц · {stars['month']} Stars", callback_data="stars:month")],
         [InlineKeyboardButton(text=f"Оплатить год · {stars['year']} Stars", callback_data="stars:year")],
     ]
+
+
+def partners_url(base: str | None = None) -> str:
+    root = (base if base is not None else _public_base()).strip().rstrip("/")
+    return f"{root}/partners" if root else "/partners"
+
+
+def bot_description(base: str | None = None) -> str:
+    """Learning pitch plus the partner line. Telegram allows 512 characters."""
+    text = f"{BOT_DESCRIPTION}\nСтать партнёром и получать 50%: {partners_url(base)}"
+    return text[:512]
+
+
+def bot_short_description(base: str | None = None) -> str:
+    """Short pitch with the partner URL when it still fits in 120 characters."""
+    url = partners_url(base)
+    for text in (
+        f"Язык в Telegram. Партнёрам 50%: {url}",
+        f"Партнёрам 50%: {url}",
+        "Язык в Telegram. Партнёрам 50% с каждой оплаты.",
+    ):
+        if len(text) <= 120:
+            return text
+    return BOT_DESCRIPTION
+
+
+HOW_CB = "learner:how"
+HOW_IT_WORKS = (
+    "Как всё устроено\n\n"
+    "Выбери язык и цель от 5 до 45 минут в день. На карте открой первую сцену. "
+    "Послушай собеседника и попробуй ответить. Микрофон можно пропустить.\n\n"
+    "В «Практике дня» повторяй фразы, а в гардеробе выбирай вещи для спутника. "
+    "Для списка команд отправь /help."
+)
+
+
+def start_keyboard() -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    url = get_settings().webapp_url.strip()
+    if url.startswith("https://"):
+        rows.append([InlineKeyboardButton(text="🦊 Открыть Yappo", web_app=WebAppInfo(url=url))])
+    elif url.startswith("http://"):
+        rows.append([InlineKeyboardButton(text="🦊 Открыть Yappo", url=url)])
+    rows.append([InlineKeyboardButton(text="📖 Как всё устроено", callback_data=HOW_CB)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def info_keyboard() -> InlineKeyboardMarkup:
@@ -177,6 +223,31 @@ async def cmd_start(message: Message, command: CommandObject) -> None:
         )
         session.commit()
         payload = (command.args or "").strip()
+        if payload.startswith(("pverify_", "preset_", "pn_")) and message.chat.type != "private":
+            return
+        if payload.startswith("pn_"):
+            from app.partners import bind_notify_chat
+
+            text = bind_notify_chat(session, payload[3:], message.chat.id)
+            await message.answer(text)
+            return
+        if payload.startswith("pverify_") or payload.startswith("preset_"):
+            from app.partner_auth import begin_bot_contact
+            from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
+
+            token = payload.split("_", 1)[1]
+            purpose = "verify" if payload.startswith("pverify_") else "reset"
+            found = begin_bot_contact(session, token, message.chat.id, purpose)
+            if found is None:
+                await message.answer("Ссылка для подтверждения номера уже не действует. Запросите новую в кабинете.")
+                return
+            keyboard = ReplyKeyboardMarkup(
+                keyboard=[[KeyboardButton(text="Отправить номер", request_contact=True)]],
+                resize_keyboard=True,
+                one_time_keyboard=True,
+            )
+            await message.answer("Нажмите кнопку и отправьте номер, который указали в кабинете.", reply_markup=keyboard)
+            return
         from app.analytics import CAMPAIGNS
 
         if payload in CAMPAIGNS:
@@ -208,20 +279,37 @@ async def cmd_start(message: Message, command: CommandObject) -> None:
                 text = "Открой Yappo, чтобы проверить Premium."
             await message.answer(text, reply_markup=premium_keyboard())
             return
-        name = user.first_name or "друг"
-        stars = stars_prices(get_settings())
+        name = user.first_name
+        greeting = f"Привет, {name}!" if name else "Привет!"
         text = (
-            f"Привет, {name}! Я Yappo.\n\n"
-            "Короткие испытания, сюжет в городе и живой разговор — как с человеком, который не торопит.\n"
-            "Открой приложение, выбери язык и спутника.\n\n"
-            f"Premium — звёздами Telegram: {stars['month']} Stars в месяц или {stars['year']} Stars в год. "
-            "Кнопки «Оплатить» открывают счёт."
+            f"{greeting} Я Yappo.\n\n"
+            "Открой приложение, выбери язык и начни с короткого диалога. "
+            "Для знакомства с возможностями нажми «Как всё устроено».\n\n"
+            "Тарифы и оплата звёздами Telegram доступны в /premium."
         )
         if joined:
-            text += "\n\nТебя пригласил друг: тебе и другу уже начислили бонусный XP."
-        await message.answer(text, reply_markup=info_keyboard())
+            text += "\n\nПриглашение принято. Бонусный опыт уже начислен."
+        await message.answer(text, reply_markup=start_keyboard())
     finally:
         session.close()
+
+
+@router.message(F.contact, F.chat.type == "private")
+async def partner_contact(message: Message) -> None:
+    if message.contact is None or message.from_user is None:
+        return
+    if message.contact.user_id != message.from_user.id:
+        await message.answer("Нужен именно ваш номер, с этого аккаунта.")
+        return
+    from app.partner_auth import confirm_contact
+
+    session = _session()
+    try:
+        text = confirm_contact(session, message.chat.id, message.contact.phone_number or "", message.from_user.id)
+    finally:
+        session.close()
+    if text:
+        await message.answer(text)
 
 
 @router.message(Command("help"))
@@ -229,6 +317,7 @@ async def cmd_help(message: Message) -> None:
     await message.answer(
         "Yappo учит язык маленькими шагами.\n"
         "/start — открыть приложение\n"
+        "/promo КОД — применить промокод\n"
         "/premium — оплатить Premium звёздами.\n"
         "/pricing — тарифы\n"
         "/reminders on или off — напоминания\n"
@@ -242,6 +331,13 @@ async def cmd_help(message: Message) -> None:
         "Ссылку для друга найдёшь в приложении, в разделе «Друзья».",
         reply_markup=info_keyboard(),
     )
+
+
+@router.callback_query(F.data == HOW_CB)
+async def how_it_works_click(query: CallbackQuery) -> None:
+    await query.answer()
+    if query.message is not None:
+        await query.message.answer(HOW_IT_WORKS, reply_markup=start_keyboard())
 
 
 def pricing_text() -> str:
@@ -392,6 +488,41 @@ async def cmd_subscription(message: Message) -> None:
     else:
         keyboard = info_keyboard()
     await message.answer(text, reply_markup=keyboard)
+
+
+@router.message(Command("promo"), F.chat.type == "private")
+async def cmd_promo(message: Message, command: CommandObject) -> None:
+    if message.from_user is None:
+        return
+    code = (command.args or "").strip()
+    if not code:
+        await message.answer(
+            "Промокод партнёра вводят так: /promo CODE\n"
+            "Например: /promo YAPPO-GO\n"
+            "Код можно также ввести в приложении: Профиль или Гардероб → «Ввести промокод»."
+        )
+        return
+    session = _session()
+    try:
+        user, _joined = get_or_create_user(
+            session,
+            message.from_user.id,
+            message.from_user.username or "",
+            message.from_user.first_name or "",
+        )
+        session.commit()
+        from app.promo import redeem_promo
+
+        try:
+            result = redeem_promo(session, user, code)
+        except ServiceError as error:
+            await message.answer(str(error.detail))
+            return
+        lines = result.get("lines") or []
+        extra = "\n".join(f"• {line}" for line in lines) if lines else "Награды уже были у вас."
+        await message.answer(f"Промокод {result['code']} принят.\n{extra}")
+    finally:
+        session.close()
 
 
 @router.message(Command("partner"))
@@ -646,3 +777,13 @@ async def on_stars_paid(message: Message) -> None:
                 await notify_premium_activated(owner)
     finally:
         session.close()
+
+FALLBACK_TEXT = (
+    "Нажми «Открыть Yappo», чтобы продолжить урок или поговорить со спутником. "
+    "Список команд доступен в /help."
+)
+
+
+@router.message(F.text, F.chat.type == "private")
+async def on_fallback_text(message: Message) -> None:
+    await message.answer(FALLBACK_TEXT, reply_markup=start_keyboard())

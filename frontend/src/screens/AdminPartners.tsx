@@ -5,10 +5,16 @@ type Snapshot = {
   summary: { active: number; pending: number; revenue: string; owed: string; held: string; payout_requests: number };
   rules: { share: string; hold_days: number; min_payout: string; stars_fee_rate: string; rollypay_fee_rate: string };
   partners: {
-    id: number; channel: string; username: string; audience: number; status: string; frozen: boolean;
+    id: number; channel: string; username: string; audience: number; audience_tier?: string; tier?: string; status: string; frozen: boolean;
     fraud_note: string; signups: number; purchases: number; revenue: string; owed: string; held: string; method: string; mask: string;
   }[];
   payouts: { id: number; channel: string; amount: string; method: string; mask: string; status: string; created_at: string; paid_at: string }[];
+};
+
+type PromoRow = {
+  id: number; code: string; channel: string; partner_id: number; tier: string; active: boolean; uses: number;
+  max_uses: number | null; expires_at: string | null;
+  reward: { coins: number; wardrobe: string[]; premium_days: number; mascot: string };
 };
 
 function rub(value: string) {
@@ -17,11 +23,13 @@ function rub(value: string) {
 
 export function AdminPartners({ notify }: { notify: (message: string) => void }) {
   const [data, setData] = useState<Snapshot | null>(null);
+  const [codes, setCodes] = useState<PromoRow[]>([]);
   const [query, setQuery] = useState("");
   const [onlyPending, setOnlyPending] = useState(false);
 
   function load() {
     api<Snapshot>("/api/admin/partners").then(setData).catch((error: Error) => notify(error.message));
+    api<{ items: PromoRow[] }>("/api/admin/promo-codes").then((payload) => setCodes(payload.items)).catch(() => undefined);
   }
 
   useEffect(() => { load(); }, []);
@@ -67,6 +75,22 @@ export function AdminPartners({ notify }: { notify: (message: string) => void })
             </div>
             <p className="mt-1 text-xs">Регистрации {row.signups} · покупки {row.purchases} · выручка {rub(row.revenue)} · к выплате {rub(row.owed)}</p>
             {row.fraud_note && <p className="text-xs text-amber-200">{row.fraud_note}</p>}
+            <label className="mt-2 block text-xs text-[#f3f6ee]/70">Уровень охвата
+              <select
+                className="admin-field mt-1 w-full"
+                value={row.audience_tier || row.tier || "micro"}
+                onChange={(event) => {
+                  void api<Snapshot>(`/api/admin/partners/${row.id}/tier`, { method: "PATCH", body: JSON.stringify({ tier: event.target.value }) })
+                    .then(setData)
+                    .catch((error: Error) => notify(error.message));
+                }}
+              >
+                <option value="micro">micro · до 10 тыс.</option>
+                <option value="medium">medium · 10–50 тыс.</option>
+                <option value="large">large · 50–200 тыс.</option>
+                <option value="top">top · 200 тыс.+</option>
+              </select>
+            </label>
             {row.status === "pending" && (
               <div className="mt-2 flex gap-2">
                 <button type="button" className="admin-btn h-10 flex-1" onClick={() => void act(`/api/admin/partners/${row.id}/approve`).catch((error: Error) => notify(error.message))}>Одобрить</button>
@@ -91,7 +115,59 @@ export function AdminPartners({ notify }: { notify: (message: string) => void })
         ))}
         {!requests.length && <p className="text-xs text-[#f3f6ee]/60">Открытых заявок нет.</p>}
       </div>
+      <h2 className="mt-5 font-display text-2xl">Промокоды партнёров</h2>
+      <div className="mt-2 grid gap-2">
+        {codes.map((row) => (
+          <PromoAdmin key={row.id} row={row} notify={notify} onSaved={(items) => setCodes(items)} />
+        ))}
+        {!codes.length && <p className="text-xs text-[#f3f6ee]/60">Кодов пока нет.</p>}
+      </div>
     </div>
+  );
+}
+
+function PromoAdmin({ row, notify, onSaved }: { row: PromoRow; notify: (message: string) => void; onSaved: (items: PromoRow[]) => void }) {
+  const [coins, setCoins] = useState(String(row.reward.coins || 0));
+  const [item, setItem] = useState(row.reward.wardrobe?.[0] || "");
+  const [mascot, setMascot] = useState(row.reward.mascot || "");
+  const [days, setDays] = useState(String(row.reward.premium_days || 0));
+  const [maxUses, setMaxUses] = useState(row.max_uses ? String(row.max_uses) : "");
+  const [expires, setExpires] = useState(row.expires_at ? row.expires_at.slice(0, 10) : "");
+  return (
+    <article className="admin-card p-3">
+      <b>{row.code}</b>
+      <p className="text-xs text-[#f3f6ee]/70">{row.channel} · {row.tier} · активаций {row.uses}</p>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <input className="admin-field" value={coins} onChange={(event) => setCoins(event.target.value)} placeholder="Монеты" />
+        <input className="admin-field" value={item} onChange={(event) => setItem(event.target.value)} placeholder="Вещь гардероба" />
+        <input className="admin-field" value={mascot} onChange={(event) => setMascot(event.target.value)} placeholder="Спутник" />
+        <input className="admin-field" value={days} onChange={(event) => setDays(event.target.value)} placeholder="Дни Premium" />
+        <input className="admin-field" value={maxUses} onChange={(event) => setMaxUses(event.target.value)} placeholder="Лимит активаций" />
+        <input className="admin-field" value={expires} onChange={(event) => setExpires(event.target.value)} placeholder="До даты ГГГГ-ММ-ДД" />
+      </div>
+      <div className="mt-2 flex gap-2">
+        <button type="button" className="admin-btn h-10 flex-1" onClick={() => {
+          void api<{ items: PromoRow[] }>(`/api/admin/promo-codes/${row.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              coins: Number(coins || 0),
+              wardrobe_item_id: item,
+              secret_character_id: mascot,
+              premium_days: Number(days || 0),
+              max_uses: maxUses ? Number(maxUses) : 0,
+              expires_at: expires || "",
+              active: row.active,
+            }),
+          }).then((payload) => onSaved(payload.items)).catch((error: Error) => notify(error.message));
+        }}>Сохранить</button>
+        <button type="button" className="admin-choice h-10 flex-1" onClick={() => {
+          void api<{ items: PromoRow[] }>(`/api/admin/promo-codes/${row.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({ active: !row.active }),
+          }).then((payload) => onSaved(payload.items)).catch((error: Error) => notify(error.message));
+        }}>{row.active ? "Выключить" : "Включить"}</button>
+      </div>
+    </article>
   );
 }
 

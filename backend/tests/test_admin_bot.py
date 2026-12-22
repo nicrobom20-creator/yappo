@@ -97,3 +97,26 @@ def test_owner_start_replies_and_stranger_is_refused(client, monkeypatch):
     assert client.get("/health").status_code == 200
     assert client.post("/admin-bot/webhook", json={"update_id": 1}).status_code == 503
     get_settings.cache_clear()
+
+
+def test_legacy_partner_buttons_require_owner_and_keep_audit(session):
+    from types import SimpleNamespace
+    from app.admin_bot import partner_buttons
+    from app.models import AuditEntry, Partner
+
+    user = User(telegram_id=54321, referral_code="sample")
+    session.add(user)
+    session.flush()
+    partner = Partner(user_id=user.id, status="pending", channel="Local")
+    session.add(partner)
+    session.commit()
+    query = SimpleNamespace(from_user=SimpleNamespace(id=42), data=f"pa:ok:{partner.id}",
+                            message=None, answer=AsyncMock())
+    access = SimpleNamespace(is_owner=False, telegram_id=42)
+    asyncio.run(partner_buttons(query, session, access))
+    assert partner.status == "pending"
+    access.is_owner = True
+    asyncio.run(partner_buttons(query, session, access))
+    asyncio.run(partner_buttons(query, session, access))
+    assert partner.status == "active"
+    assert session.query(AuditEntry).filter_by(target=partner.id, actor=42).count() == 1

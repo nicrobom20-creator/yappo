@@ -154,6 +154,10 @@ export function PartnersPage() {
           </div>
         )}
       </header>
+      {page === "landing" && !authed && <div className="p-account-links">
+        <a href="/partners/login">Войти по почте или телефону</a>
+        <a href="/partners/register">Создать кабинет</a>
+      </div>}
       {page === "landing" && note && <p className="p-muted" role="status">{note}</p>}
       {page === "landing" && <Landing offer={offer} bot={bot} authed={authed} onApply={() => authed ? navigate("/partners/dashboard") : window.location.assign(botHref)} />}
       {page !== "landing" && (

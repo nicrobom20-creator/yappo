@@ -1,3 +1,4 @@
+import { PromoRedeem } from "../components/PromoRedeem";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
@@ -76,6 +77,8 @@ export function ProfileScreen() {
         <div className="bar"><i style={{ width: `${ratio}%`, background: "linear-gradient(90deg,#8b7cff,#6bf5a0)" }} /></div>
         <p className="fine">Опыт {user.level_xp} / {user.level_goal}</p>
       </div>
+      {user.language === "en" && <Link className="nw-ghost" to="/adaptive">Практика по уровню и грамоты</Link>}
+      <PromoRedeem />
       <h2 id="passport">Паспорт путешественника</h2>
       <div className="passport">
         {chapters.map((chapter) => (

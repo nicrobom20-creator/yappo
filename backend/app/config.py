@@ -19,6 +19,7 @@ class Settings(BaseSettings):
         default="", repr=False,
         validation_alias=AliasChoices("PARTNERS_BOT_TOKEN", "YAPPO_PARTNERS_BOT_TOKEN", "partners_bot_token"),
     )
+    partners_bot_username: str = ""
     owner_telegram_id: int = 0
     yappo_channel: str = "@yappolang"
     app_secret: str = "dev-only-change-me"
@@ -64,6 +65,13 @@ class Settings(BaseSettings):
     partner_stars_fee_rate: str = "0.10"
     # Used only when a RollyPay payment does not include its own fee.
     partner_rollypay_fee_rate: str = "0.10"
+    partner_session_days: int = 14
+
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = Field(default="", repr=False)
+    smtp_from: str = ""
 
     reminder_poll_seconds: int = 30
     webhook_max_age_seconds: int = 300

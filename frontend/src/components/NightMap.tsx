@@ -213,6 +213,8 @@ export function NightMap({
         </button>
       )}
       <div className="nw-links">
+        <button type="button" onClick={() => navigate("/words")}>Слова</button>
+        <button type="button" onClick={() => navigate("/chest")}>Сундук</button>
         <button type="button" onClick={() => navigate("/games")}>Игры</button>
         <button type="button" onClick={() => navigate("/shop")}>Гардероб</button>
         <button type="button" onClick={() => navigate("/pet")}>Дом Яппо</button>

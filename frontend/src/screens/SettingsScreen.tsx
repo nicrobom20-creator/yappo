@@ -1,3 +1,4 @@
+import { DailyGoal } from "../components/DailyGoal";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
@@ -41,7 +42,7 @@ export function SettingsScreen() {
       const next = await api<User>("/api/settings", {
         method: "PATCH",
         body: JSON.stringify({
-          daily_goal: goal,
+          daily_goal: goal === user?.daily_goal ? undefined : goal,
           reminders: Boolean(time),
           reminder_time: time || user?.reminder_time,
           timezone: zone,
@@ -68,13 +69,8 @@ export function SettingsScreen() {
         <button className="text-sm text-cream/75" onClick={() => navigate(-1)}>← профиль</button>
         <h1 className="mt-4 font-display text-5xl leading-none">Ритм и спутник</h1>
         <p className="mt-2 text-sm text-cream/70">Яппо напомнит об уроке в Telegram, если сегодня ты ещё не занимался. Время указано для выбранного часового пояса.</p>
-        <div className="mt-4 grid grid-cols-3 gap-2">
-          {[5, 10, 15, 20, 30, 45, 60].map((minutes) => (
-            <button key={minutes} onClick={() => setGoal(minutes)} className={`choice-btn py-3 ${goal === minutes ? "choice-on" : ""}`}>
-              {minutes === 60 ? "1 ч" : `${minutes} мин`}
-            </button>
-          ))}
-        </div>
+        <h2 className="mt-5 mb-2 font-bold">Минут в день</h2>
+        <DailyGoal value={goal} onChange={setGoal} />
         <fieldset className="mt-3">
           <legend className="text-xs text-cream/60">Время напоминания</legend>
           <div className="mt-1 flex items-center gap-2">
@@ -121,7 +117,7 @@ export function SettingsScreen() {
         </div>
         <h2 className="mt-6 font-display text-3xl">Спутник</h2>
         <div className="mt-2 grid grid-cols-5 gap-2">
-          {config?.mascots.map((item) => (
+          {config?.mascots.filter(item => !item.secret || user?.mascots_unlocked?.includes(item.id) || user?.mascot === item.id).map((item) => (
             <button key={item.id} onClick={() => setMascot(item.id)} className={`rounded-2xl border p-1 ${mascot === item.id ? "border-gold" : "border-transparent"}`}>
               <Companion mascot={item.id} pose={mascot === item.id ? "wave" : "idle"} className="h-16 w-full" />
               <div className="text-[10px]">{item.name}</div>

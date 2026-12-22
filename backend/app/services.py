@@ -46,7 +46,8 @@ _CLOCK = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _LEVELS = {"start", "words", "base", "talk", "confident"}
 _STUDY_GOALS = {"people", "fun", "growth", "travel", "family", "career", "other"}
-_MINUTES = {5, 10, 15, 20, 30, 45, 60}
+MIN_DAILY_GOAL = 5
+MAX_DAILY_GOAL = 45
 
 
 class ServiceError(Exception):
@@ -231,6 +232,7 @@ def serialize_user(session: Session, user: User, now: datetime | None = None) ->
             "unlocked": code in unlocked,
             "unlocked_at": unlocked.get(code, ""),
         })
+    from app.promo import unlocked_mascots
     mascot = MASCOTS.get(user.mascot, {})
     language = LANGUAGES.get(user.language, {})
     return {
@@ -242,6 +244,7 @@ def serialize_user(session: Session, user: User, now: datetime | None = None) ->
         "city": language.get("city", ""),
         "mascot": user.mascot,
         "mascot_name": mascot.get("name", ""),
+        "mascots_unlocked": unlocked_mascots(session, user),
         "xp": user.xp,
         "level": level,
         "level_xp": into,
@@ -484,7 +487,7 @@ def _check_zone(name: str) -> str:
     return name
 
 
-def _apply_profile(user: User, data: dict, *, require: bool) -> None:
+def _apply_profile(user: User, data: dict, *, require: bool, session: Session | None = None) -> None:
     language = data.get("language", None)
     mascot = data.get("mascot", None)
     goal = data.get("daily_goal", None)
@@ -499,10 +502,14 @@ def _apply_profile(user: User, data: dict, *, require: bool) -> None:
     if mascot is not None:
         if mascot not in MASCOTS:
             raise ServiceError(400, "Такого спутника нет")
+        if MASCOTS[mascot].get("secret") and mascot != user.mascot:
+            from app.promo import mascot_unlocked
+            if session is None or not mascot_unlocked(session, user, mascot):
+                raise ServiceError(403, "Этот спутник пока закрыт")
         user.mascot = mascot
     if goal is not None:
-        if goal not in _MINUTES:
-            raise ServiceError(400, "Цель — 5, 10, 15, 20, 30, 45 или 60 минут")
+        if type(goal) is not int or not MIN_DAILY_GOAL <= goal <= MAX_DAILY_GOAL:
+            raise ServiceError(400, f"Цель — от {MIN_DAILY_GOAL} до {MAX_DAILY_GOAL} минут в день")
         user.daily_goal = goal
     level = data.get("english_level", None)
     if level:

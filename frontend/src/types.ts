@@ -1,4 +1,4 @@
-export type MascotId = "bunny" | "bear" | "parrot" | "fox" | "cat";
+export type MascotId = "bunny" | "bear" | "parrot" | "fox" | "cat" | "lumi";
 export type Pose = "listen" | "idle" | "wave" | "point" | "run" | "jump" | "celebrate" | "think";
 
 export interface PublicMascot {
@@ -7,6 +7,7 @@ export interface PublicMascot {
   trait: string;
   blurb: string;
   map_line: string;
+  secret?: boolean;
 }
 
 export interface PublicLanguage {
@@ -63,6 +64,7 @@ export interface User {
   language_name: string;
   city: string;
   mascot: MascotId | "";
+  mascots_unlocked?: string[];
   mascot_name: string;
   xp: number;
   level: number;
@@ -317,4 +319,17 @@ export interface QuestStory {
   target: number;
   done: boolean;
   unlocked: boolean;
+}
+
+export interface CefrCertificate {
+  id: number;
+  code: string;
+  name: string;
+  level: string;
+  scores: Record<string, number>;
+  issued_at: string;
+  verify_path: string;
+  valid: boolean;
+  issuer?: string;
+  title?: string;
 }

@@ -88,3 +88,17 @@ def test_private_partner_login_and_scoped_session(client, monkeypatch):
     assert client.post(path, headers=headers, json={"update_id": 3, "message": msg}).is_success
     assert client.get("/api/partners/me", headers=auth).json()["status"] == "pending"
     get_settings.cache_clear()
+
+
+def test_same_service_retains_existing_partner_webhook(monkeypatch, client):
+    state = SimpleNamespace(partners_username=None)
+    cfg = Settings(partners_bot_token=DUMMY, public_base_url="https://school.example/", bot_mode="webhook")
+    remote = AsyncMock()
+    monkeypatch.setattr(partners_bot, "Bot", lambda token: remote)
+    url = "https://school.example/partners-bot/webhook"
+    remote.get_webhook_info.return_value = SimpleNamespace(url=url)
+    remote.get_me.return_value = SimpleNamespace(username="ExamplePartnersBot")
+    asyncio.run(partners_bot.configure(SimpleNamespace(state=state), cfg))
+    assert state.partners_username == "ExamplePartnersBot"
+    assert remote.set_webhook.await_args.args[0] == url
+    assert client.post("/partners-bot/webhook", json={}).status_code == 403

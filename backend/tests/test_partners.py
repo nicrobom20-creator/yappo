@@ -270,3 +270,307 @@ def test_concurrent_confirmation_and_payout_reservation(session, monkeypatch):
     assert session.scalar(select(func.count(PartnerAccrual.id))) == 2
     assert session.scalar(select(func.count(PartnerPayout.id))) == 1
     assert balances(session, partner.id, date + timedelta(days=30))["available"] == "999.00"
+def test_init_db_is_idempotent_on_sqlite(session):
+    from app.db import init_db
+
+    init_db()
+    init_db()
+    from app.models import PartnerPromoCode, PromoRedemption
+
+    assert session.scalar(select(func.count()).select_from(PartnerPromoCode)) == 0
+    assert session.scalar(select(func.count()).select_from(PromoRedemption)) == 0
+
+
+def test_partner_creates_own_code_and_blocks_reserved_and_duplicates(session):
+    from app.promo import create_partner_code, list_partner_codes, set_partner_code_active
+
+    owner, partner, _link = _partner(session)
+    partner.audience = 12000
+    session.commit()
+    created = create_partner_code(session, owner, " travel-go ")
+    assert created["code"] == "TRAVEL-GO"
+    assert created["tier"] == "medium"
+    assert created["reward"]["coins"] == 200
+    assert "micpin" in created["reward"]["wardrobe"]
+    try:
+        create_partner_code(session, owner, "TRAVEL-GO")
+        raise AssertionError("duplicate")
+    except ServiceError as error:
+        assert error.status == 409
+        assert "занят" in error.detail
+    try:
+        create_partner_code(session, owner, "ADMIN")
+        raise AssertionError("reserved")
+    except ServiceError as error:
+        assert error.status == 400
+    try:
+        create_partner_code(session, owner, "ab")
+        raise AssertionError("short")
+    except ServiceError as error:
+        assert error.status == 400
+    for index in range(4):
+        create_partner_code(session, owner, f"CODE{index}")
+    try:
+        create_partner_code(session, owner, "SIXTH1")
+        raise AssertionError("limit")
+    except ServiceError as error:
+        assert error.status == 400
+    box = list_partner_codes(session, owner)
+    assert box["active"] == 5
+    set_partner_code_active(session, owner, created["id"], False)
+    again = create_partner_code(session, owner, "SIXTH1")
+    assert again["code"] == "SIXTH1"
+
+
+def test_redeem_grants_tier_rewards_and_first_touch(session):
+    from app.models import OwnedItem
+    from app.promo import create_partner_code, mascot_unlocked, redeem_promo
+    from app.wardrobe import shop_payload
+
+    owner, partner, _link = _partner(session)
+    partner.audience = 250000
+    session.commit()
+    create_partner_code(session, owner, "TOPFAN")
+    buyer, _ = get_or_create_user(session, 8201, "fan", "Лена", "")
+    session.commit()
+    result = redeem_promo(session, buyer, "topfan")
+    session.refresh(buyer)
+    assert result["ok"] is True
+    assert buyer.coins == 500
+    assert buyer.partner_id == partner.id
+    assert result["attributed"] is True
+    assert mascot_unlocked(session, buyer, "lumi")
+    assert "Люми" in result["message"] or any("Люми" in line or "спутник" in line for line in result["lines"])
+
+    partner.audience = 80000
+    partner.audience_tier = "large"
+    session.commit()
+    create_partner_code(session, owner, "STUDIO1")
+    other, _ = get_or_create_user(session, 8202, "two", "Оля", "")
+    session.commit()
+    redeem_promo(session, other, "STUDIO1")
+    session.refresh(other)
+    assert other.coins == 350
+    assert other.premium_until is not None
+    owned = set(session.scalars(select(OwnedItem.item_id).where(OwnedItem.user_id == other.id)))
+    assert {"studiocap", "goldmic", "nightjacket"} <= owned
+    shop = shop_payload(session, other)
+    jacket = next(item for item in shop["items"] if item["id"] == "nightjacket")
+    assert jacket["owned"] is True
+    from app.wardrobe import equip_item
+
+    worn = equip_item(session, other, "nightjacket")
+    assert worn["equipped"]["body"] == "nightjacket"
+
+
+def test_redeem_does_not_overwrite_attribution_and_blocks_self_and_second_code(session):
+    from app.promo import create_partner_code, redeem_promo
+
+    owner, partner, _link = _partner(session)
+    create_partner_code(session, owner, "FIRST1")
+    other_owner, _ = get_or_create_user(session, 7002, "second", "Второй", "")
+    other_partner = Partner(user_id=other_owner.id, status="active", channel="Second", payout_method="rub", payout_requisites="2200123412344412")
+    session.add(other_partner)
+    session.flush()
+    session.add(PartnerLink(partner_id=other_partner.id, code="secondch", title="Второй"))
+    session.commit()
+    create_partner_code(session, other_owner, "SECOND")
+    buyer = _buyer(session, 8301, "p_engdaily")
+    assert buyer.partner_id == partner.id
+    result = redeem_promo(session, buyer, "SECOND")
+    session.refresh(buyer)
+    assert buyer.partner_id == partner.id
+    assert result["attributed"] is False
+    try:
+        redeem_promo(session, buyer, "FIRST1")
+        raise AssertionError("second redeem")
+    except ServiceError as error:
+        assert error.status == 409
+        assert "один раз" in error.detail
+    try:
+        redeem_promo(session, owner, "FIRST1")
+        raise AssertionError("self")
+    except ServiceError as error:
+        assert error.status == 400
+        assert "Свой" in error.detail
+
+
+def test_redeem_rate_limit_and_inactive_code(session):
+    from app.promo import create_partner_code, redeem_promo, set_partner_code_active
+
+    owner, _partner_row, _link = _partner(session)
+    created = create_partner_code(session, owner, "LIVECOD")
+    buyer, _ = get_or_create_user(session, 8401, "lim", "Лимит", "")
+    session.commit()
+    for _ in range(5):
+        try:
+            redeem_promo(session, buyer, "NOPECODE")
+        except ServiceError as error:
+            assert error.status in {400, 404}
+    try:
+        redeem_promo(session, buyer, "LIVECOD")
+        raise AssertionError("rate")
+    except ServiceError as error:
+        assert error.status == 429
+        assert "час" in error.detail
+    set_partner_code_active(session, owner, created["id"], False)
+    fresh, _ = get_or_create_user(session, 8402, "off", "Выкл", "")
+    session.commit()
+    try:
+        redeem_promo(session, fresh, "LIVECOD")
+        raise AssertionError("inactive")
+    except ServiceError as error:
+        assert error.status == 404
+
+
+def test_analytics_rank_and_notify_bind(session):
+    from app.partners import analytics, bind_notify_chat, issue_notify_link
+    from app.promo import create_partner_code, redeem_promo
+
+    owner, partner, _link = _partner(session)
+    create_partner_code(session, owner, "STATCOD")
+    buyer = _buyer(session, 8501, "p_engdaily")
+    payment = _paid(session, buyer, order_id="yp_an")
+    accrue_for_payment(session, payment, buyer, event={"fee": "0"})
+    session.commit()
+    fan, _ = get_or_create_user(session, 8502, "codefan", "Код", "")
+    session.commit()
+    redeem_promo(session, fan, "STATCOD")
+    box = analytics(session, owner, 30)
+    assert box["days"] == 30
+    assert box["funnel"]["starts"] == 2
+    assert box["funnel"]["clicks"] >= 1
+    assert any(row["kind"] == "promo" for row in box["comparison"])
+    assert box["rank"]["name"] == "Bronze"
+    issued = issue_notify_link(session, owner)
+    assert "pn_" in issued["url"]
+    session.refresh(partner)
+    text = bind_notify_chat(session, partner.notify_token, 424242)
+    assert "привязан" in text.lower() or "Telegram" in text
+    session.refresh(partner)
+    assert partner.tg_chat_id == 424242
+    assert partner.notify_token == ""
+    assert partner.notify_sales is True
+    assert "YappoLang_Bot" in issued["url"]
+
+
+def test_admin_can_override_tier_and_reward(session):
+    from app.promo import admin_patch_code, admin_set_tier, create_partner_code
+
+    owner, partner, _link = _partner(session)
+    created = create_partner_code(session, owner, "ADMINRW")
+    admin_set_tier(session, partner.id, "top")
+    session.refresh(partner)
+    assert partner.audience_tier == "top"
+    patched = admin_patch_code(session, created["id"], {
+        "coins": 42,
+        "wardrobe_item_id": "micpin",
+        "secret_character_id": "lumi",
+        "premium_days": 2,
+        "max_uses": 9,
+        "active": True,
+    })
+    assert patched["reward"]["coins"] == 42
+    assert patched["reward"]["wardrobe"] == ["micpin"]
+    assert patched["reward"]["mascot"] == "lumi"
+    assert patched["max_uses"] == 9
+
+
+def test_promo_api_redeem_and_partner_crud(client, monkeypatch):
+    from app.config import get_settings
+    from app.db import SessionLocal
+    from app.models import Partner, User
+    from app.partners import review_partner
+    from app.security import sign_session
+
+    monkeypatch.setenv("OWNER_TELEGRAM_ID", "42")
+    get_settings.cache_clear()
+    offer = client.get("/api/partners/offer")
+    csrf = offer.json()["csrf"]
+    headers = {"x-csrf-token": csrf}
+    created = client.post("/api/partners/register", json={
+        "channel": "Promo Channel",
+        "email": "promo@example.com",
+        "password": "YappoNightWalk-42",
+        "audience": 15000,
+    }, headers=headers)
+    assert created.status_code == 200, created.text
+    csrf = created.json()["csrf"]
+    headers = {"x-csrf-token": csrf}
+    database = SessionLocal()
+    try:
+        partner = database.scalar(select(Partner).where(Partner.email == "promo@example.com"))
+        partner.email_verified = True
+        database.commit()
+        review_partner(database, partner.id, approve=True, actor=42)
+        partner_id = partner.id
+    finally:
+        database.close()
+    listed = client.get("/api/partners/promo-codes")
+    assert listed.status_code == 200, listed.text
+    made = client.post("/api/partners/promo-codes", json={"code": "api-code"}, headers=headers)
+    assert made.status_code == 200, made.text
+    assert any(item["code"] == "API-CODE" for item in made.json()["items"])
+    bad = client.post("/api/partners/promo-codes", json={"code": "??"}, headers=headers)
+    assert bad.status_code == 400
+
+    user = client.post("/api/auth/register", json={"email": "reader@example.com", "password": "secretpass", "name": "Читатель"})
+    assert user.status_code == 200, user.text
+    token = user.json()["token"]
+    redeemed = client.post("/api/promo/redeem", json={"code": "api-code"}, headers={"Authorization": f"Bearer {token}"})
+    assert redeemed.status_code == 200, redeemed.text
+    assert redeemed.json()["reward"]["coins"] == 200
+    again = client.post("/api/promo/redeem", json={"code": "api-code"}, headers={"Authorization": f"Bearer {token}"})
+    assert again.status_code == 409
+    empty = client.post("/api/promo/redeem", json={"code": ""}, headers={"Authorization": f"Bearer {token}"})
+    assert empty.status_code in {400, 409, 429}
+
+    owner = client.post("/api/auth/admin", json={"init_data": "nope"})
+    assert owner.status_code in {401, 403}
+    database = SessionLocal()
+    try:
+        staff = User(telegram_id=42, referral_code="adm42", first_name="Админ")
+        database.add(staff)
+        database.commit()
+        database.refresh(staff)
+        staff_headers = {"Authorization": f"Bearer {sign_session(staff.id, 'test-secret')}"}
+    finally:
+        database.close()
+    snap = client.get("/api/admin/promo-codes", headers=staff_headers)
+    assert snap.status_code == 200, snap.text
+    code_id = snap.json()["items"][0]["id"]
+    patched = client.patch(f"/api/admin/promo-codes/{code_id}", json={"coins": 15, "active": True}, headers=staff_headers)
+    assert patched.status_code == 200, patched.text
+    tiered = client.patch(f"/api/admin/partners/{partner_id}/tier", json={"tier": "large"}, headers=staff_headers)
+    assert tiered.status_code == 200, tiered.text
+    analytics = client.get("/api/partners/analytics?days=7")
+    assert analytics.status_code == 200, analytics.text
+    assert analytics.json()["days"] == 7
+    get_settings.cache_clear()
+
+
+def test_sale_notice_after_commit_only(session, monkeypatch):
+    _, partner, _ = _partner(session)
+    partner.tg_chat_id = 42000
+    buyer = _buyer(session, 9201, "p_engdaily")
+    payment = _paid(session, buyer)
+    notices = []
+    monkeypatch.setattr("app.partners.notify_partner_event", lambda s, p, k, **kw: notices.append(k))
+    assert accrue_for_payment(session, payment, buyer) == "ok"
+    assert not notices
+    session.rollback()
+    session.commit()
+    assert not notices
+    other = _paid(session, buyer, order_id="repeated")
+    assert accrue_for_payment(session, other, buyer) == "ok"
+    session.commit()
+    assert accrue_for_payment(session, other, buyer) == "duplicate"
+    session.commit()
+    assert notices == ["sale"]
+
+
+def test_sbp_requisites_from_existing_partner(session):
+    from app.partners import save_requisites
+    owner, _, _ = _partner(session)
+    row = save_requisites(session, owner, "sbp", "+7 000 000 00 00")
+    assert row.payout_method == "sbp"
