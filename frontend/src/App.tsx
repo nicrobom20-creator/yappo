@@ -1,10 +1,11 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { lazy, Suspense, useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, type ReactNode } from "react";
 import { useLocation, useNavigate, useRoutes } from "react-router-dom";
 import { readStartParam } from "./api";
 import { BottomNav } from "./components/Shell";
 import { OPEN_IN_BOT } from "./api";
 import { prefersReducedMotion } from "./lib/motion";
+import { connectMusic, setMusicScene } from "./lib/music";
 import { useApp } from "./state";
 
 const AdaptiveScreen = lazy(() => import("./screens/AdaptiveScreen"));
@@ -46,6 +47,10 @@ export function App() {
   const { ready, error, user, boot, toast } = useApp();
   const location = useLocation();
   const navigate = useNavigate();
+  useEffect(connectMusic, []);
+  useLayoutEffect(() => {
+    setMusicScene(ready && user?.onboarded ? location.pathname : "");
+  }, [location.pathname, ready, user?.onboarded]);
   const hideNav = /^\/(trial|story|premium|friends|settings|board|admin|daily|call|subscription|pet|postcard|gift|mistakes|rescue)/.test(location.pathname);
 
   useEffect(() => {

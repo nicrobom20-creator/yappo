@@ -3,6 +3,7 @@ import { lessonVoice } from "./lessonVoice";
 import { ApiError, showNotice } from "../api";
 import type { ChatResult } from "../types";
 import { phraseHit, normalizePhrase } from "./phrase";
+import { holdMusic } from "./music";
 import { sfx } from "./sound";
 
 export { phraseHit, normalizePhrase };
@@ -290,6 +291,7 @@ export async function speakAloud(text: string, lang: string, rate = 1, playing?:
   stopSpeech();
   const controller = new AbortController();
   speechSession = controller;
+  const releaseMusic = holdMusic();
   const playback = rate > 0 && rate < 1 ? rate : 1;
   const timer = window.setTimeout(() => {
     controller.abort();
@@ -318,6 +320,7 @@ export async function speakAloud(text: string, lang: string, rate = 1, playing?:
   } catch {
     // The written line remains usable in WebViews with partial Web Speech support.
   } finally {
+    releaseMusic();
     clearTimeout(timer);
     if (speechSession === controller) {
       speechSession = undefined;
@@ -584,6 +587,7 @@ function captureAudio(lang: string, tick: Tick, processing: () => void, turn?: T
   const visibility = () => { if (document.hidden) cancel(); };
   const Ctor = !inTelegram() && (window.SpeechRecognition || window.webkitSpeechRecognition);
   const tag = languageTag(lang);
+  const releaseMusic = holdMusic();
   const clip = Ctor ? browserRecognition(Ctor, tag, tick, processing, controller.signal)
     : recordClip(tick, processing, controller.signal, !!turn);
   const result = "blob" in clip ? clip.blob.then(blob => uploadClip(blob, tag, controller, turn))
@@ -591,6 +595,7 @@ function captureAudio(lang: string, tick: Tick, processing: () => void, turn?: T
   document.addEventListener("visibilitychange", visibility);
   window.addEventListener("pagehide", cancel);
   return { stop: clip.stop, cancel, result: result.finally(() => {
+    releaseMusic();
     document.removeEventListener("visibilitychange", visibility);
     window.removeEventListener("pagehide", cancel);
   }) };

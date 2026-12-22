@@ -59,7 +59,14 @@ def run(browser, code, mascot, city, name):
     p.locator(".wr-name").first.wait_for()
     check("wardrobe")
     p.get_by_label("Примерить · Очки", exact=True).click()
-    p.locator("dialog[open] [data-worn~=glasses] circle").first.wait_for()
+    p.locator("dialog[open] [data-piece=glasses] image").first.wait_for(state="attached")
+    p.wait_for_function("""() => {
+        const dialog = document.querySelector("dialog[open]");
+        const img = dialog.querySelector(".studio-motion img");
+        const gear = dialog.querySelector(".studio-motion .studio-items");
+        return img && gear && img.getBoundingClientRect().width > 0 &&
+          Math.abs(img.getBoundingClientRect().left - gear.getBoundingClientRect().left) < 1;
+    }""")
     check("glasses")
     assert not errors and not writes, (errors, writes)
     print("PASS", name, mascot, "reload, souvenir, preview without spending", flush=True)

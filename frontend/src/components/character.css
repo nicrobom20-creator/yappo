@@ -46,12 +46,12 @@
   .rig-wave .rig-hand { animation:coach-greet var(--period) ease-in-out infinite; }
   .rig-point .rig-hand { animation:coach-point 3.4s ease-in-out infinite; }
   .rig-listen .rig-head { animation:coach-listen 2.8s ease-in-out infinite; }
-  .rig-listen.rig-parrot > span { transform-origin:50% 82%; animation:coach-listen 2.8s ease-in-out infinite; }
-  .rig-think.rig-parrot > span { transform-origin:50% 82%; animation:rig-tilt .55s ease-out both; }
+  .rig-listen.rig-parrot > span:not(.studio-box) { transform-origin:50% 82%; animation:coach-listen 2.8s ease-in-out infinite; }
+  .rig-think.rig-parrot > span:not(.studio-box) { transform-origin:50% 82%; animation:rig-tilt .55s ease-out both; }
   .rig-think.rig-parrot .parrot { transform:none; }
   .rig-speaking .rig-head { animation:coach-say 1.15s ease-in-out infinite; }
   .rig-speaking .p-beak { animation:coach-beak .75s ease-in-out infinite; }
-  .rig-celebrate.rig-parrot > span { transform-origin:50% 90%; animation:rig-hop .7s ease-out 2; }
+  .rig-celebrate.rig-parrot > span:not(.studio-box) { transform-origin:50% 90%; animation:rig-hop .7s ease-out 2; }
   .rig-celebrate.rig-parrot .parrot svg { animation:parrot-bob 3s ease-in-out infinite; }
   .rig-celebrate.rig-parrot .dressed-bird .parrot svg { animation:none; }
   .rig-idle .p-wave { transform-origin:168px 145px; animation:coach-rest 4.1s ease-in-out infinite; }
@@ -108,7 +108,7 @@
 .studio-idle { --row:-200%; --cycle:3.4s; }
 .studio-listen { --row:-300%; --cycle:2.7s; }
 .studio-joy { --row:-400%; --cycle:1.1s; }
-.rig .studio-frame img {
+.rig .studio-frame img, .rig .studio-items {
   position:absolute;
   left:0;
   top:var(--row);
@@ -119,8 +119,10 @@
   object-fit:fill;
   pointer-events:none;
 }
+.rig .studio-frame .studio-items { top:0; height:100%; }
+.rig .studio-still img,.rig .studio-still .studio-items { top:0; width:100%; height:100%; }
 @media (prefers-reduced-motion:no-preference) {
-  .rig .studio-frame img { animation:studio-frames var(--cycle) steps(12,end) infinite; }
-  .rig .studio-joy img { animation-iteration-count:2; }
+  .rig .studio-motion > * { animation:studio-frames var(--cycle) steps(12,end) infinite; }
+  .rig .studio-joy > * { animation-iteration-count:2; }
 }
 @keyframes studio-frames { to { transform:translateX(-100%); } }

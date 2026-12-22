@@ -1,3 +1,4 @@
+import { MusicSettings } from "../components/MusicControls";
 import { DailyGoal } from "../components/DailyGoal";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -71,6 +72,7 @@ export function SettingsScreen() {
         <p className="mt-2 text-sm text-cream/70">Яппо напомнит об уроке в Telegram, если сегодня ты ещё не занимался. Время указано для выбранного часового пояса.</p>
         <h2 className="mt-5 mb-2 font-bold">Минут в день</h2>
         <DailyGoal value={goal} onChange={setGoal} />
+        <MusicSettings />
         <fieldset className="mt-3">
           <legend className="text-xs text-cream/60">Время напоминания</legend>
           <div className="mt-1 flex items-center gap-2">

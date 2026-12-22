@@ -315,7 +315,7 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
         )}
         <div className="flex items-end gap-3">
           <div className="h-28 w-24 shrink-0">
-            <Companion mascot={mascotNow} pose={phase === "results" ? "celebrate" : "wave"} />
+            <Companion studio mascot={mascotNow} pose={phase === "results" ? "celebrate" : "wave"} />
           </div>
           <motion.div key={phase + quizAt} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="glass flex-1 p-3 text-sm leading-relaxed">
             {prompt}

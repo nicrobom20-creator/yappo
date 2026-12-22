@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { haptic } from "../api";
 import { NavLink } from "react-router-dom";
 import { ArrowLeft, ChatCircleDots, Fire, MapTrifold, ShieldCheck, SpeakerHigh, SpeakerSlash, Star, User as UserGlyph } from "./icons";
-import { isMuted, setMuted, startAmbient } from "../lib/sound";
+import { isMuted, setMuted } from "../lib/sound";
 
 const ITEMS = [
   { to: "/", label: "Мир", icon: MapTrifold },
@@ -26,7 +26,6 @@ export function MuteButton() {
       onClick={() => {
         const next = !muted;
         setMuted(next);
-        if (!next) startAmbient();
       }}
     >
       {muted ? <SpeakerSlash size={18} weight="bold" /> : <SpeakerHigh size={18} weight="bold" />}

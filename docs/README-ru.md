@@ -118,21 +118,11 @@ API, бот, колбэки и собранный Mini App слушают пор
 
 Фронтенд можно вынести отдельно на Netlify или GitHub Pages: `npm run build`, каталог `frontend/dist`. Адрес API задаётся при сборке в `VITE_API_URL` (см. `frontend/.env.example`), без слэша в конце. Если переменная пустая, запросы идут на тот же адрес, что и сайт.
 
-## Анимация спутников
+## Анимация спутников и музыка
 
-Пока спутники — свои SVG с позами idle, wave, point, run, jump, celebrate, think. Когда появятся файлы аниматора, положите их сюда:
+Карта, уроки и примерочная используют кадры шести моделей Blender. На мобильном устройстве проигрываются готовые WebP. Для режима сокращённого движения предусмотрены статичные позы, при недоступности текстуры остаётся векторный персонаж.
 
-```
-frontend/public/rive/parrot.riv
-frontend/public/rive/bunny.riv
-frontend/public/rive/bear.riv
-frontend/public/rive/fox.riv
-frontend/public/rive/cat.riv
-```
-
-Контракт Rive: state machine `Mascot`, числовой вход `pose` — 0 idle, 1 wave, 2 point, 3 run, 4 jump, 5 celebrate, 6 think. Если файла нет или он не открылся, остаётся запасная анимация.
-
-Города — живописные фоны без текста в `frontend/public/art/` (webp 360/540/720). Спутники — вырезанные позы в `frontend/public/mascots/`.
+[Инструкция по сборке графики, гардероба и музыки](STUDIO_AUDIO.md) описывает также настройки громкости и проверки в браузере.
 
 ## Админ
 

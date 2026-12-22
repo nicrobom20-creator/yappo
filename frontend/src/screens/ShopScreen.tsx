@@ -145,7 +145,7 @@ export function ShopScreen() {
             <button type="button" aria-label="Закрыть примерку" className="p-3" onClick={() => fitting.current?.close()}><X size={20}/></button>
           </div>
           <div className="mx-auto h-56 w-56 max-w-full">
-            <Companion mascot={mascot} pose="wave" outfits={tryOn} pet="grown" />
+            <Companion studio mascot={mascot} pose="wave" outfits={tryOn} pet="grown" />
           </div>
           <p className="my-3 text-center">{preview.owned ? "В твоём гардеробе" : preview.blurb}</p>
           {previewError && <p role="alert">{previewError}</p>}
@@ -162,7 +162,7 @@ export function ShopScreen() {
       </dialog>
       <section className="wr-stage" aria-label="Примерочная">
         <div className="wr-mirror">
-          <Companion mascot={mascot} pose="idle" outfits={worn} className="wr-parrot" />
+          <Companion studio mascot={mascot} pose="idle" outfits={worn} className="wr-parrot" />
         </div>
         <ul className="wr-slots">
           {SLOTS.map((slot) => {

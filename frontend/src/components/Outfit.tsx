@@ -29,7 +29,7 @@ function Face({ item, width }: {item: string; width: number}) {
 
 const jackets: Record<string,string> = { trench:"#dea567", hoodie:"#438be8", linen:ivory, wrap:"#ff6159", cape:"#b83353" };
 const neck: Record<string,string> = { scarf:"#46b1eb", ribbon:"#fc657c", velvet:"#9c5eb8" };
-const pins: Record<string,string> = {
+export const pins: Record<string,string> = {
   london:"LON",newyork:"NYC",sydney:"SYD",rome:"ROM",edinburgh:"EDI",
   seville:"SVQ",madrid:"MAD",mexico:"MEX",buenosaires:"BUE",barcelona:"BCN",
   paris:"PAR",lyon:"LYS",brussels:"BRU",nice:"NCE",montreal:"YUL",
@@ -51,7 +51,7 @@ function Accessory({ item }: {item: string}) {
   return null;
 }
 
-export function Outfit({ items, bird, head }: {items: string[]; bird: boolean; head: boolean}) {
+export function Outfit({ items, bird, head, studio = false }: {items: string[]; bird: boolean; head: boolean; studio?: boolean}) {
   const includes = (id: string) => items.includes(id);
   const hat = (Object.keys(hats) as (keyof typeof hats)[]).find(includes);
   const jacket = Object.keys(jackets).find(includes);
@@ -59,9 +59,9 @@ export function Outfit({ items, bird, head }: {items: string[]; bird: boolean; h
   const face = ["bloom","glasses","shades","earrings","blush"].find(includes);
   return <g stroke={ink} strokeWidth="5" strokeLinejoin="round" strokeLinecap="round" data-worn={items.join(" ")}>
     {head ? <>
-      {hat && <g transform={bird ? "translate(120 58) scale(.86)" : "translate(140 87)"}>{hats[hat]}</g>}
-      {face && <g transform={bird ? "translate(122 92)" : "translate(140 140)"}><Face item={face} width={bird ? 24 : 48}/></g>}
-    </> : <g transform={bird ? "translate(120 149) scale(.78 .91)" : "translate(140 198) scale(1 .72)"}>
+      {hat && <g transform={studio ? "translate(0 -38) scale(.91)" : bird ? "translate(120 58) scale(.86)" : "translate(140 87)"}>{hats[hat]}</g>}
+      {face && <g transform={studio ? undefined : bird ? "translate(122 92)" : "translate(140 140)"}><Face item={face} width={studio ? (bird ? 22 : 26) : bird ? 24 : 48}/></g>}
+    </> : <g transform={studio ? undefined : bird ? "translate(120 149) scale(.78 .91)" : "translate(140 198) scale(1 .72)"}>
       {jacket && <g>
         <path d={jacket==="cape" ? "M-50 0L-85 89L0 75L85 89L50 0Z" : "M-51-3Q-81 85 0 85Q81 85 51-3Z"} fill={jackets[jacket]}/>
         {jacket === "hoodie" ? <path d="M-16 0V30M16 0V30M-25 67L-15 45H15L25 67Z" fill="#2872ca"/> :

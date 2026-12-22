@@ -1,5 +1,6 @@
+import { MusicButton } from "./MusicControls";
 import { useLessonVoice } from "../lib/lessonVoice";
-import { ArrowRight, CaretDown, Check, Fire, LockKey, Star } from "./icons";
+import { ArrowRight, CaretDown, Check, Fire, Star } from "./icons";
 import { Character } from "./Character";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -27,7 +28,6 @@ export function NightMap({
   onCity,
   onSection,
   onStart,
-  onAmbient,
 }: {
   user: User;
   cities: WorldCity[];
@@ -37,7 +37,6 @@ export function NightMap({
   onCity: (city: WorldCity) => void;
   onSection: (id: string) => void;
   onStart: (stop: WorldStop) => void;
-  onAmbient: () => void;
 }) {
   const navigate = useNavigate();
   const talking = useLessonVoice();
@@ -74,7 +73,7 @@ export function NightMap({
   } catch { /* Older WebViews may not ship all time zones. */ }
 
   return (
-    <div className="nw journey-map" onPointerDown={onAmbient}>
+    <div className="nw journey-map">
       <img
         className="nw-bg"
         src={art}
@@ -83,7 +82,7 @@ export function NightMap({
       />
       <div className="nw-shade" />
       <header className="nw-top">
-        <div className="nw-brand"><Character studio mascot="parrot" pose="wave" className="h-10 w-10" /><b>Yappo</b></div>
+        <div className="nw-brand"><Character mascot="parrot" pose="wave" className="h-10 w-10" /><b>Yappo</b></div>
         <button type="button" className="nw-pill" onClick={() => navigate("/settings")} aria-label="Язык обучения">
           <span>{user.language.toUpperCase()}</span><CaretDown size={12} />
         </button>
@@ -91,6 +90,7 @@ export function NightMap({
         <span className="nw-pill" aria-label={`Серия · ${user.streak}`}><Fire size={19} color="#ff8660" weight="fill" />{user.streak}</span>
       </header>
       <div className="nw-city">
+        <MusicButton />
         <p>{land} · РАЗДЕЛ {section?.index || 1}</p>
         <h1><button type="button" onClick={() => setChoosing(!choosing)} aria-expanded={choosing} aria-label="Выбрать город">
           {city?.def.name || section?.cityName || "Город"} <CaretDown size={17} />
@@ -136,7 +136,7 @@ export function NightMap({
         {section?.locked.slice(0, 2).map((item, index) => (
           <button type="button" key={item.id} className={`journey-node upcoming-${index}`} aria-label={`Закрыто · ${item.title}`}
             onClick={() => showNotice(`«${item.title}» откроется после предыдущих заданий`)}>
-            {index === 0 && artKey === "london" ? <img src="/journey/bus.webp" alt="" /> : <LockKey weight="fill" size={18} />}
+            {index === 0 && artKey === "london" ? <img src="/journey/bus.webp" alt="" /> : <img className="journey-lock" src="/journey/padlock.webp" alt="" />}
           </button>
         ))}
         {current && city?.state !== "locked" && <button type="button" className="journey-node here"

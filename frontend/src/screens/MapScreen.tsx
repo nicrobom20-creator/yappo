@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { api, haptic } from "../api";
 import { NightMap } from "../components/NightMap";
 import { takeUnlock } from "../lib/motion";
-import { sfx, startAmbient } from "../lib/sound";
+import { sfx } from "../lib/sound";
 import { buildCities, cityOfChapter, finishedCount, lessonHref, mascotBubble, pickSectionId, viewSection, type WorldCity, type WorldStop } from "../lib/world";
 import { useApp } from "../state";
 import type { Chapter, PathData } from "../types";
@@ -66,7 +66,6 @@ export function MapScreen() {
       onCity={pickCity}
       onSection={id => { sessionStorage.setItem(mapKey, id); setSectionId(id); }}
       onStart={(stop) => onStartLesson(stop, navigate)}
-      onAmbient={() => startAmbient()}
     />
   );
 }

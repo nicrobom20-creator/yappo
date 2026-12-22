@@ -10,18 +10,23 @@ export function ChestScreen() {
   const navigate = useNavigate();
   const [opened, setOpened] = useState(false);
   const [prize, setPrize] = useState<number | null>(null);
-  const [burst, setBurst] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     api<{ opened: boolean }>("/api/chest").then((data) => setOpened(data.opened)).catch((error: Error) => notify(error.message));
   }, []);
 
   async function open() {
-    const data = await api<{ coins: number; user: User }>("/api/chest", { method: "POST" });
-    setUser(data.user);
-    setPrize(data.coins);
-    setOpened(true);
-    setBurst(true);
+    if (busy || opened) return;
+    setBusy(true);
+    try {
+      const data = await api<{ coins: number; user: User }>("/api/chest", { method: "POST" });
+      setUser(data.user);
+      setPrize(data.coins);
+      setOpened(true);
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -30,11 +35,16 @@ export function ChestScreen() {
         <button type="button" className="text-sm text-cream/70" onClick={() => navigate("/profile")}>← профиль</button>
         <h1 className="mt-2 font-display text-4xl">Сундук</h1>
         <p className="text-sm text-cream/70">Один раз в день. Внутри монеты для гардероба.</p>
-        <div className={`mx-auto mt-8 grid h-40 w-40 place-items-center rounded-3xl border border-gold/50 bg-[#3a2a16] text-6xl ${burst ? "chest-pop" : ""}`}><span role="img" aria-label="Подарок">🎁</span></div>
-        {prize != null && <p className="mt-4 text-center text-gold2">+{prize} монет</p>}
+        <div className="journey-prize mt-8">
+          <img className={prize != null ? "chest-pop" : ""} src={opened ? "/journey/trunk-open.webp" : "/journey/trunk.webp"}
+            alt={opened ? "Открытый сундук" : "Сундук с монетами"} />
+        </div>
+        {prize != null && <p role="status" className="mt-4 flex items-center justify-center gap-2 text-gold2">
+          <img width="30" height="30" src="/journey/token.webp" alt="" />+{prize} монет
+        </p>}
         <div className="mt-6">
-          <GoldButton disabled={opened} onClick={() => void open().catch((error: Error) => notify(error.message))}>
-            {opened ? "Уже открыт сегодня" : "Открыть"}
+          <GoldButton disabled={opened || busy} onClick={() => void open().catch((error: Error) => notify(error.message))}>
+            {opened ? "Уже открыт сегодня" : busy ? "Открываем…" : "Открыть"}
           </GoldButton>
         </div>
       </div>
