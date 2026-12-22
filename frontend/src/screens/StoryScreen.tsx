@@ -1,13 +1,13 @@
 import { useLessonVoice } from "../lib/lessonVoice";
 import { StudyCheck, type Completion } from "../components/StudyCheck";
 import { motion } from "framer-motion";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, haptic } from "../api";
 import { CityScene } from "../components/CityScene";
 import { Character } from "../components/Character";
 import { CafeQuestion, SceneResult } from "../components/CafePractice";
-import { ArrowLeft } from "../components/icons";
+import { ArrowLeft, ArrowRight, SpeakerHigh } from "../components/icons";
 import { MuteButton } from "../components/Shell";
 import { SpeakGate } from "../components/SpeakGate";
 import { useGesture, useLessonMute } from "../components/LessonStage";
@@ -22,6 +22,7 @@ export function StoryScreen() {
   const navigate = useNavigate();
   const talking = useLessonVoice();
   const { user, setUser, notify } = useApp();
+  const stage = useRef<HTMLDivElement>(null);
   const [story, setStory] = useState<Story | null>(null);
   const [index, setIndex] = useState(0);
   const [listening, setListening] = useState(false);
@@ -45,6 +46,37 @@ export function StoryScreen() {
     return stopSpeech;
   }, [line, checking, done]);
 
+  // Measure at the tap, after assets have loaded and the WebView has settled.
+  // Read every box before writing any transforms.
+  const layout = useRef(new Map<HTMLElement, DOMRect>());
+  function prepareTransition() {
+    const root = stage.current;
+    if (!root?.classList.contains("in-cafe") || prefersReducedMotion()) return;
+    const elements = root.querySelectorAll<HTMLElement>(".story-avatar, .london-counter, .london-backdrop, .story-dialog");
+    layout.current = new Map(Array.from(elements, el => [el, el.getBoundingClientRect()]));
+  }
+
+  useLayoutEffect(() => {
+    const boxes = Array.from(layout.current, ([el, from]) => ({ el, from, to: el.getBoundingClientRect() }));
+    layout.current.clear();
+    if (prefersReducedMotion()) return;
+    for (const { el, from, to } of boxes) {
+      if (!el.isConnected || !from.height || !to.height || !el.animate) continue;
+      const scale = el.classList.contains("story-dialog") ? 1 : from.height / to.height;
+      const axis = el.classList.contains("story-avatar") ? "scale" : "scaleY";
+      const transform = `translateY(${from.top - to.top}px) ${axis}(${scale})`;
+      el.animate([{ transform }, { transform: "none" }], {
+        duration: 300, easing: "cubic-bezier(.22,.7,.25,1)",
+      });
+    }
+  }, [index, spoken]);
+
+  function rehearse(text: string) {
+    prepareTransition();
+    setReaction(undefined);
+    setSpoken(text);
+  }
+
   if (!user) return null;
   const mascot = (user.mascot || "parrot") as MascotId;
   const gloss = line?.speaker === "npc" ? story?.lines[index + 1] : undefined;
@@ -67,7 +99,7 @@ export function StoryScreen() {
     const nextIndex = index + (glossShown ? 2 : 1);
     haptic("light");
     if (nextIndex >= story.lines.length) setChecking(true);
-    else { setSpoken(""); setIndex(nextIndex); }
+    else { prepareTransition(); setSpoken(""); setIndex(nextIndex); }
   }
 
   function deferLine() {
@@ -93,29 +125,32 @@ export function StoryScreen() {
 
   const foreign = line.speaker === "npc";
   const cafe = story.id === "en-1-story";
+  const welcome = cafe && index === 0 && !foreign;
   const localScene = !cafe && story.practice && story.city;
   const reply = foreign && story.practice?.phrase === line.text ? story.practice : null;
   const choosing = reply && !spoken;
   const positions = story.lines.flatMap((item, i) =>
     item.speaker === "mascot" && story.lines[i-1]?.speaker === "npc" ? [] : [i]);
   const answering = spoken && spoken !== line.text;
+  const progress = <div className="journey-steps" aria-label="Шаги сцены">
+    {positions.map(n => <i key={n} className={n <= index ? "filled" : ""}/>)}
+    <b>{positions.indexOf(index)+1} / {positions.length}</b>
+  </div>;
 
   return (
-    <div className={`story-stage journey-story relative flex min-h-dvh flex-col ${cafe ? "in-cafe" : localScene ? "local-scene" : ""}`}>
+    <div ref={stage} className={`story-stage journey-story relative flex min-h-dvh flex-col ${welcome ? "coffee-opening" : ""} ${cafe ? "in-cafe" : localScene ? "local-scene" : ""}`}>
       {localScene && <img className="story-painting" src={`/art/${story.city}-720.webp`} alt="" />}
       {!localScene && !cafe && <CityScene language={user.language} cityKey={story.city} lesson />}
       <header>
         <div className="journey-header">
           <button type="button" className="journey-round" aria-label="На карту" onClick={() => navigate("/")}><ArrowLeft size={20}/></button>
-          <div><h1>{story.title}</h1><small>{story.city_name || user.city} · Уровень {user.level}</small></div>
+          {cafe ? progress : <div><h1>{story.title}</h1><small>{story.city_name || user.city} · Уровень {user.level}</small></div>}
           <MuteButton />
         </div>
-        <div className="journey-steps" aria-label="Шаги сцены">
-          {positions.map(n => <i key={n} className={n <= index ? "filled" : ""}/>)}
-          <b>{positions.indexOf(index)+1} / {positions.length}</b>
-        </div>
+        {!cafe && progress}
       </header>
       <div className="story-guide" aria-hidden="true">
+        {cafe && <img className="london-backdrop" alt="" src="/journey/london-window.webp" />}
         <Character studio
           className="story-avatar"
           outfits={user.outfits}
@@ -123,12 +158,34 @@ export function StoryScreen() {
           pose={gesture}
           talking={talking}
         />
+        {cafe && <div className="london-counter" />}
       </div>
       <div className="story-dialog relative z-20 flex flex-col items-center px-4 pb-[max(18px,env(safe-area-inset-bottom))]">
-        {choosing ? <CafeQuestion task={reply} voice={user.consent_voice} lang={user.language} name={line.name}
+        {welcome ? <section className="story-card coffee-welcome">
+          <div className="coffee-label">
+            <svg viewBox="0 0 36 24" width="25" aria-hidden="true">
+              <rect width="36" height="24" fill="#223f96"/>
+              <path d="M0 0L36 24M36 0L0 24" stroke="white" strokeWidth="5"/>
+              <path d="M0 0L36 24M36 0L0 24" stroke="#f74957" strokeWidth="2"/>
+              <path d="M18 0V24M0 12H36" stroke="white" strokeWidth="8"/>
+              <path d="M18 0V24M0 12H36" stroke="#f74957" strokeWidth="5"/>
+            </svg>
+            {story.city_name || "Лондон"} · Уровень {user.level}
+          </div>
+          <h1>
+            <button type="button" onClick={() => void speakAloud("Hello, London!", "en-GB")} aria-label="Послушать Hello, London!">
+              <span lang="en">Hello, <em>London!</em></span>
+              <SpeakerHigh size={19} weight="fill" />
+            </button>
+          </h1>
+          <p>{line.text}</p>
+          <button type="button" className="nw-go" onClick={next}>
+            Начать диалог <ArrowRight size={22} />
+          </button>
+        </section> : choosing ? <CafeQuestion task={reply} voice={user.consent_voice} lang={user.language} name={line.name}
           react={ok => setReaction(ok ? "celebrate" : "think")}
-          choose={text => { setReaction(undefined); if (user.consent_voice) setSpoken(text); else next(); }}
-          repeat={() => { setReaction(undefined); setSpoken(line.text); }} /> : <>
+          choose={text => user.consent_voice ? rehearse(text) : next()}
+          repeat={() => rehearse(line.text)} /> : <>
         <motion.div
           key={index}
           initial={prefersReducedMotion() ? false : { opacity: 0, y: 5 }}

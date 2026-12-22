@@ -41,7 +41,11 @@ export function CafeQuestion({ task, voice, choose, repeat, lang, name, react }:
         {op.id === picked && (picked === task.answer ? <Check /> : <X />)}
       </button>)}
     </fieldset>
-    {hint && <p role="status">{task.hint}</p>}
+    <div className="reply-info">
+      <span aria-hidden="true">{task.hint}</span>
+      {hint ? <p role="status">{task.hint}</p> :
+        picked === task.answer && <p role="status" className="reply-meaning"><Check size={17} />{task.meaning}</p>}
+    </div>
     {picked === task.answer && answer
       ? <button className="nw-go" onClick={() => choose(answer.text)}>{voice ? "Произнести ответ" : "Дальше"} <ArrowRight size={19}/></button>
       : <div className="cafe-foot">

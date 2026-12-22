@@ -55,7 +55,7 @@ def run(browser):
     assert p.evaluate("Math.abs(loops[0].buffer.duration - 80) < .1")
     assert p.evaluate("loops[0].buffer.getChannelData(0).some(sample => Math.abs(sample) > .1)")
     assert len(requests) == 1
-    expect(p.locator(".nw-parrot .studio-frame img")).to_be_visible()
+    expect(p.locator(".nw-parrot .studio-frame")).to_be_visible()
 
     def state(value):
         p.wait_for_function("value => loops.at(-1)?.context.state === value", arg=value)

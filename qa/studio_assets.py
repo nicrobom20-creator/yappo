@@ -28,6 +28,8 @@ def check(browser):
     for actor in ["parrot", "bunny", "bear", "fox", "cat", "lumi"]:
         for state in ("idle", "point", "celebrate"):
             textures[f"/mascots/{actor}-{state}.webp"] = [256, 256]
+    for key, size in (("apron",960),("walnut",442),("counter",442),("window",1152)):
+        textures[f"/journey/london-{key}.webp"] = [960, size]
     for url, expected in textures.items():
         actual = p.evaluate("""async url => {
             const image = new Image();
@@ -69,6 +71,35 @@ def check(browser):
           return issues;
         }""", [name, columns, rows])
         assert not result, (name, result)
+    joints = json.loads((project / "frontend/src/components/joints.json").read_text())
+    assert set(joints) == {"yappo", "fox", "bunny", "cat", "bear", "lumi"}
+    for actor, rig in joints.items():
+        assert rig["left"][0] < rig["head"][0] < rig["right"][0]
+        assert rig["eyes"][1] < rig["mouth"][1] < rig["chest"][1]
+        areas = p.evaluate("""async actor => {
+            const img = new Image();
+            img.src = '/mascots/' + actor + '-joints.webp';
+            await img.decode();
+            if (img.width !== 1536 || img.height !== 1536) return [];
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 512;
+            const ctx = canvas.getContext("2d", {willReadFrequently:true});
+            return Array.from({length:9}, (_,i) => {
+                ctx.clearRect(0,0,512,512);
+                ctx.drawImage(img, (i%3)*512, Math.floor(i/3)*512,512,512,0,0,512,512);
+                const data = ctx.getImageData(0,0,512,512).data;
+                let area=0;
+                for(let j=3;j<data.length;j+=4){
+                    if (data[j]<128) continue;
+                    const x=(j>>2)%512, y=j>>11;
+                    if (x===0 || y===0 || x===511 || y===511) return -1;
+                    area++;
+                }
+                return area;
+            });
+        }""", actor)
+        assert len(areas) == 9 and min(areas) > 60, (actor, areas)
+    print("PASS 54 joint passes, pivots, foreground and background")
     p.close()
     print("PASS 360 character frames and 30 wardrobe tiles, size, coverage, edges and catalog")
 

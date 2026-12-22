@@ -22,7 +22,17 @@
   margin-bottom: -30px;
   padding-bottom: 30px;
 }
-.learn-counter { background-position: center top; background-size: 100% 144%; }
+.learn-counter { background-position: center 38%; }
+.learn-bar {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: calc(33px + min(7vw,34px));
+  background: url(/journey/london-walnut.webp) center bottom / 100% auto no-repeat, #da8054;
+  border-top: 2px solid #ffbc7f;
+  box-shadow: 0 -7px 20px #803f4140;
+}
 .learn-scene::after {
   content: "";
   position: absolute;
@@ -79,7 +89,7 @@
   background: radial-gradient(ellipse 32% 20% at 50% 46%,#0a052aee,#19154b77 68%,transparent),
               url(/journey/compass.webp) center/contain no-repeat;
 }
-.learn-counter .learn-guide { align-items: flex-end; padding-bottom: 0; }
+.learn-counter .learn-guide { align-items: flex-end; padding-bottom: 2px; position: relative; }
 .learn-counter .lesson-actor::before {
   background: radial-gradient(ellipse 49% 19% at 50% 48%, #321408ee, transparent);
 }
@@ -309,8 +319,8 @@
   .cafe-question .journey-inline button { min-height: 40px; padding: 6px 9px; }
   .cafe-question h2 { font-size: 19px; margin-block: 4px; }
   .cafe-question legend { padding-block: 4px 2px; }
-  .cafe-question [role=status] { margin-top: 5px; }
-  .cafe-foot { margin-top: 2px; }
+  .cafe-question .reply-info { margin-top: 5px; }
+  .cafe-question .cafe-foot,.cafe-question .nw-go { margin-top: 3px; min-height: 46px; }
   .learn-guide { padding-block: 6px 12px; }
   .learn-translation summary { margin-bottom: 0; }
 }

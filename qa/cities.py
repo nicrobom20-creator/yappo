@@ -62,8 +62,8 @@ def run(browser, code, mascot, city, name):
     p.locator("dialog[open] [data-piece=glasses] image").first.wait_for(state="attached")
     p.wait_for_function("""() => {
         const dialog = document.querySelector("dialog[open]");
-        const img = dialog.querySelector(".studio-motion img");
-        const gear = dialog.querySelector(".studio-motion .studio-items");
+        const img = dialog.querySelector(".studio-motion .face");
+        const gear = dialog.querySelector(".actor-head .studio-items");
         return img && gear && img.getBoundingClientRect().width > 0 &&
           Math.abs(img.getBoundingClientRect().left - gear.getBoundingClientRect().left) < 1;
     }""")

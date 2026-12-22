@@ -51,7 +51,7 @@ def check(browser):
     """)
     p.goto(BASE + "/story/en-1-story")
     p.locator(".story-avatar.rig-speaking").wait_for()
-    p.get_by_text("Дальше", exact=True).click()
+    p.get_by_text("Начать диалог", exact=True).click()
     p.get_by_text("Повторить за Оливером", exact=True).click()
     p.locator(".story-avatar.rig-point.rig-speaking").wait_for()
     p.get_by_label("Сказать вслух").click()

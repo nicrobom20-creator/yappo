@@ -1,9 +1,10 @@
-import { useId, useState, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { useMotionPreference } from "../lib/motion";
 import type { MascotId, Pose } from "../types";
 import { Outfit, pins } from "./Outfit";
 import pieces from "./wardrobePieces.json";
 import { anchors } from "./studioAnchors";
+import joints from "./joints.json";
 
 const rows = { wave: 0, speak: 1, idle: 2, listen: 3, joy: 4 };
 
@@ -44,60 +45,90 @@ function Clothes({ items, head, bird }: { items: string[]; head: boolean; bird: 
   </g>;
 }
 
-// All attachment points are projected from the same Blender frame as the mascot.
-function Wardrobe({ mascot, items, row, animated }: Pick<Props, "mascot" | "animated" | "items"> & { row: number }) {
-  const id = useId().replace(/:/g, "");
+type State = keyof typeof rows;
+type Socket = typeof joints.yappo;
+
+function Wardrobe({ mascot, items, head, socket }: Pick<Props, "mascot" | "items"> & { head: boolean; socket: Socket }) {
+  if (!items.length) return null;
+  const [x, y, angle] = head ? socket.eyes : socket.chest;
   const bird = mascot === "parrot";
-  const rig = bird ? "yappo" : mascot === "bunny" ? "bunny" : "cat";
-  const poses = anchors[rig][row];
-  return <svg className="studio-items" viewBox={`0 0 ${animated ? 3072 : 256} 256`} focusable="false">
-    {(animated ? poses : poses.slice(0, 1)).map(([x, y, angle, cx, cy], index) =>
-      <g key={index} transform={`translate(${256 * index} 0)`}>
-        <g transform={`translate(${cx} ${cy}) scale(${bird ? ".84 .81" : ".78 .71"})`}>
-          {index === 0 ? <g id={id + "body"}><Clothes items={items} bird={bird} head={false} /></g>
-            : <use href={`#${id}body`} />}
-        </g>
-        <g transform={`translate(${x} ${y}) rotate(${angle}) scale(${mascot === "bunny" ? .92 : 1})`}>
-          {index === 0 ? <g id={id + "head"}><Clothes items={items} bird={bird} head /></g>
-            : <use href={`#${id}head`} />}
-        </g>
-      </g>
-    )}
+  const scale = head ? mascot === "bunny" ? ".92" : "1" : bird ? ".84 .81" : ".78 .71";
+  return <svg className="studio-items" viewBox="0 0 256 256" focusable="false">
+    <g transform={`translate(${x*2.56} ${y*2.56}) rotate(${angle || 0}) scale(${scale})`}>
+      <Clothes items={items} bird={bird} head={head} />
+    </g>
   </svg>;
 }
 
-function Frame({ mascot, source, items, state, animated, onLoad, onError, pending = false }: {
-  mascot: MascotId; source: string; items: string[]; state: keyof typeof rows;
-  animated: boolean; onLoad?: () => void; onError: () => void; pending?: boolean;
-}) {
-  return (
-    <span className={pending ? "studio-box" : "studio-box loaded"}>
-      <span key={items.length ? "dressed" : "plain"} className={pending ? undefined : `studio-frame studio-${state} ${animated ? "studio-motion" : "studio-still"}`}>
-        <img src={`/mascots/${source}.webp?v=2`} alt="" draggable={false} onLoad={onLoad} onError={onError} />
-        {items.length > 0 && !pending && <Wardrobe items={items} mascot={mascot} row={rows[state]} animated={animated} />}
+function Poster({ mascot, items, state, onError }: Pick<Props, "mascot" | "items"> & { state: State; onError: () => void }) {
+  const rig = mascot === "parrot" ? "yappo" : mascot === "bunny" ? "bunny" : "cat";
+  const [x, y, angle, cx, cy] = anchors[rig][rows[state]][0];
+  const socket = { ...joints[rig], eyes: [x/2.56, y/2.56, angle], chest: [cx/2.56, cy/2.56] };
+  const still = state === "wave" ? "point" : state === "joy" ? "celebrate" : "idle";
+  return <span className="studio-box loaded">
+    <span className={`studio-frame studio-still studio-${state}`}>
+      <img src={`/mascots/${mascot}-${still}.webp?v=2`} alt="" draggable={false} onError={onError} />
+      <Wardrobe mascot={mascot} items={items} head={false} socket={socket}/>
+      <Wardrobe mascot={mascot} items={items} head socket={socket}/>
+    </span>
+  </span>;
+}
+
+const pivot = ([x, y]: number[]) => `${x}% ${y}%`;
+
+// One decoded image. The shoulders and head turn about the projected Blender
+// joints. Keeping the elements mounted across poses lets CSS retarget mid-turn.
+function Puppet({ mascot, items, state, src }: Pick<Props, "mascot" | "items"> & { state: State; src: string }) {
+  const socket = joints[mascot === "parrot" ? "yappo" : mascot];
+  const style = {
+    "--parts": `url("${src}")`, "--neck": pivot(socket.head),
+    "--left": pivot(socket.left), "--right": pivot(socket.right),
+    "--mouth": pivot(socket.mouth), "--eyes": pivot(socket.eyes),
+  } as CSSProperties;
+  return <span className="studio-box loaded">
+    <span className={`studio-frame studio-motion studio-${state}`} style={style}>
+      <span className="actor-pose">
+        <span className="part feet" />
+        <span className="actor-breath">
+          <span className="part torso" />
+          {mascot === "parrot" && items.every(item => face.includes(item) || hats.includes(item)) &&
+            <span className="cafe-apron" />}
+          <Wardrobe mascot={mascot} items={items} head={false} socket={socket} />
+          <span className="arm-left"><span className="part paw-left" /></span>
+          <span className="arm-right"><span className="part paw-right" /></span>
+          <span className="actor-neck">
+            <span className="actor-head">
+              <span className="part face" />
+              <span className="part eyes" />
+              <span className="part lids" />
+              <span className="actor-jaw"><span className="part mouth" /></span>
+              <span className="part muzzle" />
+              <Wardrobe mascot={mascot} items={items} head socket={socket} />
+            </span>
+          </span>
+        </span>
       </span>
     </span>
-  );
+  </span>;
 }
 
 export function StudioCharacter({ mascot, pose, talking, fallback, items, animated: studio }: Props) {
-  const { reduced: staticMode } = useMotionPreference();
+  const { reduced } = useMotionPreference();
   const [atlas, setAtlas] = useState<"loading" | "ready" | "failed">("loading");
   const [brokenStill, setBrokenStill] = useState("");
-  const animated = studio && !staticMode && atlas !== "failed";
   const state = talking ? "speak" : pose === "jump" || pose === "celebrate" ? "joy"
     : pose === "wave" || pose === "point" || pose === "run" ? "wave"
     : pose === "listen" || pose === "think" ? "listen" : "idle";
-  const still = state === "wave" ? "point" : state === "joy" ? "celebrate" : "idle";
-  const source = mascot + "-" + still;
-  // The small matching render doubles as a poster on slow connections. The SVG is
-  // only necessary if neither render can be displayed. No atlas in reduced motion.
+  const src = `/mascots/${mascot === "parrot" ? "yappo" : mascot}-joints.webp`;
+  const animate = studio && !reduced && atlas !== "failed";
+  const still = state === "joy" || state === "wave" ? state : "idle";
+  // A loading poster starts in the neutral position of the moving rig.
+  const poster = animate ? "idle" : still;
   return <>
-    {(!animated || atlas !== "ready") && (brokenStill === source ? fallback :
-      <Frame key={source} mascot={mascot} items={items} source={source} animated={false}
-        state={still === "idle" ? "idle" : state} onError={() => setBrokenStill(source)} />)}
-    {animated && <Frame key="atlas" mascot={mascot} items={items} state={state} animated
-      source={(mascot === "parrot" ? "yappo" : mascot) + "-studio"} pending={atlas !== "ready"}
+    {animate && <img className="actor-preload" alt="" src={src} decoding="async"
       onLoad={() => setAtlas("ready")} onError={() => setAtlas("failed")} />}
+    {animate && atlas === "ready" ? <Puppet mascot={mascot} items={items} state={state} src={src}/>
+      : brokenStill === poster ? fallback
+      : <Poster key={poster} mascot={mascot} items={items} state={poster} onError={() => setBrokenStill(poster)} />}
   </>;
 }

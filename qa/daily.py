@@ -14,7 +14,7 @@ def run(browser, language, mascot):
     page.set_default_timeout(7000)
     errors = []
     strips = []
-    page.on("request", lambda r: strips.append(r.url) if "-studio.webp" in r.url else None)
+    page.on("request", lambda r: strips.append(r.url) if "-joints.webp" in r.url else None)
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.route("https://**", lambda r: r.abort())
     page.route("**/api/tts*", lambda r: r.fulfill(status=503, body=""))

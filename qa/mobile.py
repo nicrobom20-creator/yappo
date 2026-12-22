@@ -39,9 +39,17 @@ def exercise(browser, code, name):
                     task = story["practice"]
                     right = next(op["text"] for op in task["options"] if op["id"] == task["answer"])
                     wrong = next(op["text"] for op in task["options"] if op["id"] != task["answer"])
-                    label(wrong).click()
-                    label(task["hint"]).wait_for()
                     if code == "en":
+                        label(wrong).wait_for()
+                        p.wait_for_function("""() => !document.querySelector('.story-dialog').getAnimations().length""")
+                        assert p.evaluate("""() => window.counterFrames.length > 0 &&
+                          window.counterFrames.every(([gap,width]) => Math.abs(gap) < 10 && width >= 355)""")
+                        before = p.locator(".story-avatar").bounding_box()
+                    label(wrong).click()
+                    p.get_by_role("status").filter(has_text=task["hint"]).wait_for()
+                    if code == "en":
+                        after = p.locator(".story-avatar").bounding_box()
+                        assert abs(after["y"] - before["y"]) < 1 and after["height"] == before["height"]
                         p.set_viewport_size({"width": 320, "height": 530})
                         assert p.locator(".cafe-foot").evaluate("el => el.getBoundingClientRect().bottom <= innerHeight")
                         p.set_viewport_size({"width": 360, "height": 740})
@@ -52,7 +60,23 @@ def exercise(browser, code, name):
                 if i+1 < len(lines) and lines[i+1]["speaker"] == "mascot":
                     i += 1
             else:
-                label("Дальше").click()
+                if i == 0 and code == "en":
+                    label("Начать диалог").wait_for()
+                    p.evaluate("""() => {
+                      window.counterFrames = [];
+                      const counter = document.querySelector('.london-counter');
+                      const dialog = document.querySelector('.story-dialog');
+                      function sample() {
+                        const {width, bottom} = counter.getBoundingClientRect();
+                        window.counterFrames.push([bottom-dialog.getBoundingClientRect().top, width]);
+                        if (document.querySelector('.coffee-opening') || dialog.getAnimations().length)
+                          requestAnimationFrame(sample);
+                      }
+                      requestAnimationFrame(sample);
+                    }""")
+                    label("Начать диалог").click()
+                else:
+                    label("Дальше").click()
             i += 1
         p.locator("fieldset").get_by_text(spoken, exact=True).click()
         label("Проверить").click()

@@ -51,7 +51,7 @@ export function LessonStage({ title, city, cafe, index, count, pose, speech, aud
   useLessonMute();
   useLayoutEffect(() => { window.scrollTo(0, 0); }, [index]);
   const location = city || cityOf(user?.language || "");
-  const image = cafe ? "/journey/cafe.webp" : location === "london" ? "/journey/street.webp" : `/art/${location}-720.webp`;
+  const image = cafe ? "/journey/london-window.webp" : location === "london" ? "/journey/street.webp" : `/art/${location}-720.webp`;
   return <main className="learning">
     <div className={`learn-scene ${cafe ? "learn-counter" : ""}`} style={{ backgroundImage: `url(${image})` }}>
       <header className="journey-header">
@@ -65,6 +65,7 @@ export function LessonStage({ title, city, cafe, index, count, pose, speech, aud
         </div>
         <MuteButton />
       </header>
+      {cafe && <div className="learn-bar" aria-hidden="true" />}
       <div className="learn-guide">
         <Character studio className="lesson-actor" mascot={user?.mascot || "parrot"} outfits={user?.outfits}
           pose={gesture} talking={talking} />

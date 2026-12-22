@@ -162,17 +162,66 @@
 .journey-story>header { padding:max(15px,env(safe-area-inset-top)) 18px 0; text-shadow:0 1px 6px #05091d; position:relative; z-index:2; }
 .journey-story .journey-steps { margin:16px 3px 0; }
 .in-cafe { background:var(--journey-bg); isolation:isolate; }
-/* Anchor the counter to the character's feet when the dialogue changes height. */
-.in-cafe .story-guide { margin:0; min-height:100px; z-index:1; }
-.in-cafe .story-guide::after {
-  content:""; position:absolute; inset:calc(-96px - env(safe-area-inset-top)) 0 -31px; z-index:-1;
-  background:linear-gradient(#070e23e6, #0b102b8c 14%,transparent 34%),url(/journey/cafe.webp) center top / 100% 144% no-repeat;
+.in-cafe .story-guide {
+  margin:0;
+  min-height:100px;
+  z-index:1;
+  container-type:size;
+}
+.in-cafe .journey-steps { margin:0 12px; }
+.in-cafe .journey-steps b { font-size:14px; }
+.in-cafe .journey-steps i { height:7px; }
+.in-cafe .journey-header .journey-round, .in-cafe .journey-header .flat-pill {
+  background:#131435ba;
+  border:1px solid #ffffff55;
+  box-shadow:0 2px 6px #16082455;
+}
+.london-backdrop {
+  position:absolute;
+  bottom:-5px;
+  width:100%;
+  height:calc(100% + 74px + env(safe-area-inset-top));
+  object-fit:fill;
+  z-index:-1;
 }
 .in-cafe .story-guide::before {
-  position:absolute; bottom:clamp(5px,3%,19px); left:34%; right:34%; content:""; height:13px; border-radius:50%;
-  background:#39190499; filter:blur(5px);
+  content:"";
+  position:absolute;
+  inset:calc(-74px - env(safe-area-inset-top)) 0 0;
+  background:linear-gradient(#121334dd 0%, #21184488 13%, #3b204c00 31%);
 }
-.in-cafe .story-avatar { inset:0; margin:auto auto 0; max-height:312px; width:min(85%,320px); }
+.london-counter {
+  position:absolute;
+  width:100%;
+  left:0;
+  aspect-ratio:960 / 442;
+  bottom:-5px;
+  background:url(/journey/london-counter.webp) center bottom / 100% 100% no-repeat;
+}
+.in-cafe .story-avatar {
+  inset:0;
+  margin:auto auto 0;
+  width:min(81%, 105cqh);
+  height:min(81cqw,100%);
+  max-height:none;
+  filter:drop-shadow(0 6px 6px #2c123766);
+}
+.coffee-opening .story-avatar {
+  width:min(94%, 99cqh);
+  height:min(94cqw,100%);
+  max-height:430px;
+}
+.in-cafe .story-dialog { margin-top:-1px; }
+.in-cafe :is(.story-dialog,.london-backdrop,.london-counter,.story-avatar) { transform-origin:50% 0; }
+.in-cafe .london-counter::after {
+  content:"";
+  position:absolute;
+  bottom:-32px;
+  inset-inline:0;
+  height:33px;
+  background:linear-gradient(#ac532c,#6a2f26);
+}
+.in-cafe .cafe-apron { background:center/contain no-repeat url(/journey/london-apron.webp); }
 :is(.in-cafe,.local-scene) .story-dialog { background:linear-gradient(155deg,#1b2548,#101834 42%,#0a1027 95%); border-top:1px solid #b1c7ff69; border-radius:31px 31px 0 0; box-shadow:0 -8px 20px #11101e22; padding:20px 22px max(16px,env(safe-area-inset-bottom)); }
 .night :is(.in-cafe,.local-scene) .story-card { padding:0; margin:0 0 14px; box-shadow:none; border:none; background:none; }
 :is(.in-cafe,.local-scene) .story-dialog .story-line { font:680 26px/1.27 Onest,sans-serif; letter-spacing:-.7px; }
@@ -191,8 +240,15 @@
 .night :is(.cafe-question,.journey-daily) .choice-btn:not(.choice-good,.choice-bad,.choice-on) { background:linear-gradient(160deg,#2b365b9d,#192343cc); border-color:#98aed14f; }
 .night :is(.cafe-question,.journey-daily) .choice-key { display:grid; place-items:center; width:30px; height:30px; border-radius:10px; background:#d3e1ff16; color:#dce7ff; font-weight:720; font-size:14px; flex:none; margin:0; }
 .cafe-question .choice-btn svg { margin-left:auto; flex:none; }
-.cafe-question [role=status] { font-size:14px; margin-top:9px; }
-.cafe-question .nw-go { margin-top:14px; }
+.cafe-question .reply-info {
+  display:grid; margin-top:9px; font-size:14px;
+}
+.reply-info > * { grid-area:1 / 1; }
+.reply-info > span { visibility:hidden; }
+.cafe-question .reply-info p { font-size:inherit; }
+.cafe-question .reply-meaning { display:flex; gap:7px; color:var(--journey-mint); align-items:center; }
+.cafe-question .nw-go, .cafe-question .cafe-foot { margin-top:9px; min-height:53px; }
+
 .cafe-foot { margin-top:9px; display:flex; align-items:center; justify-content:space-between; gap:9px; }
 .cafe-foot button { min-height:42px; display:flex; gap:5px; align-items:center; color:var(--journey-gold); font-size:13px; }
 .cafe-foot .cafe-original { color:#c3cfea; }
@@ -312,3 +368,53 @@
   touch-action:manipulation;
 }
 .journey-map .map-music:active { transform:scale(.94); }
+
+/* London. The painted set and foreground move with the available stage,
+   independently of the controls in the dialogue below. */
+.night .coffee-opening .story-dialog {
+  padding:clamp(23px,3.8dvh,38px) 24px max(26px, env(safe-area-inset-bottom));
+  background:radial-gradient(ellipse at 86% 0%,#573a823a,transparent 60%),
+             linear-gradient(160deg,#1d234a,#0a122d 88%);
+}
+.night .coffee-opening .coffee-welcome { width:100%; margin:0; }
+.coffee-label {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  font:750 13px/1.4 Onest,sans-serif;
+  letter-spacing:1.55px;
+  text-transform:uppercase;
+  color:var(--journey-gold);
+}
+.coffee-label svg { border-radius:4px; box-shadow:0 0 0 1px #fff3; }
+.coffee-welcome h1 button {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  font:730 clamp(23px,7.5vw,36px)/1.35 var(--journey-title);
+  letter-spacing:-1.35px;
+  margin:9px 0 10px;
+  min-height:44px;
+}
+.coffee-welcome h1 svg {
+  background:#dedcff18; color:#e0e5ff; border:1px solid #efefff38;
+  width:40px; height:40px; padding:8px; border-radius:50%;
+}
+.coffee-welcome h1 em { color:var(--journey-mint); font-style:normal; margin-left:.1em; }
+.coffee-welcome p {
+  font:500 clamp(16px,4.6vw,19px)/1.45 Onest,sans-serif;
+  color:#e0e2fa;
+  text-wrap:pretty;
+}
+.coffee-welcome .nw-go { margin-top:clamp(20px,3.6dvh,40px); min-height:56px; font-size:18px; }
+@media (max-height:700px), (max-width:350px) {
+  .night .coffee-opening .story-dialog { padding:16px 18px max(17px,env(safe-area-inset-bottom)); }
+  .coffee-label { font-size:11px; }
+  .coffee-welcome h1 button { margin:4px 0; }
+  .coffee-welcome p { font-size:16px; }
+  .coffee-welcome .nw-go { margin-top:16px; min-height:48px; }
+}
+@media (max-height:740px) {
+  .in-cafe:not(.coffee-opening) .london-counter { max-height:72%; }
+  .in-cafe:not(.coffee-opening) .london-backdrop { height:max(87cqw,calc(100% + 74px + env(safe-area-inset-top))); }
+}

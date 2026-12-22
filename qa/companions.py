@@ -25,14 +25,18 @@ def run(browser):
     p.add_init_script(f'localStorage.setItem("yappo_token", "{token}")')
     p.goto(BASE + "/story/en-1-story")
     expect(p.locator(".story-avatar.rig-speaking")).to_be_visible()
-    p.get_by_text("Дальше", exact=True).click()
+    p.get_by_text("Начать диалог", exact=True).click()
     p.get_by_text("Повторить за Оливером", exact=True).click()
     expect(p.locator(".story-avatar.rig-point.rig-speaking")).to_be_visible()
     expect(p.locator(".mic")).to_be_enabled()
     expect(p.locator(".studio-speak")).to_be_visible()
     expect(p.locator(".story-avatar.rig-speaking")).to_have_count(0)
     expect(p.locator(".story-card")).to_contain_text("Hello! What can I get you?")
-    assert p.locator(".studio-wave img").evaluate("el => el.getAnimations().some(a => a.playState === 'running')")
+    assert p.locator(".studio-motion").evaluate("""el => {
+        const animations = el.getAnimations({subtree:true});
+        return animations.some(a => a.animationName === 'inhale' && a.playState === 'running') &&
+               animations.every(a => !a.effect.getKeyframes().some(k => k.easing.includes('steps')));
+    }""")
     for width, height in ((320, 530), (375, 640), (390, 844), (392, 724)):
         p.set_viewport_size({"width": width, "height": height})
         p.evaluate("() => document.fonts.ready")
@@ -54,6 +58,19 @@ def run(browser):
         id="en-life-1", title="В кафе", city="london", xp=20, tts="en-US", steps=steps)))
     p.goto(BASE + "/trial/en-life-1")
     expect(p.locator(".lesson-actor.rig-wave")).to_be_visible()
+    # Seek the CSS animation itself. 24 samples must produce different joint
+    # rotations even if the CI host is too busy to capture video at frame rate.
+    assert p.locator(".lesson-actor .paw-right").evaluate("""el => {
+        const wave = el.getAnimations().find(a => a.animationName === "salute");
+        const matrices = new Set();
+        wave.pause();
+        for (let i=0; i<24; i++) {
+            wave.currentTime = 400+i*14;
+            matrices.add(getComputedStyle(el).transform);
+        }
+        wave.play();
+        return matrices.size;
+    }""") >= 23
     p.locator("button.choice-btn").filter(has_text="Tea").first.click()
     expect(p.locator(".lesson-actor.rig-listen")).to_be_visible()
     p.get_by_text("Проверить", exact=True).click()
@@ -86,7 +103,7 @@ def run(browser):
     toggle.uncheck()
     p.goto(BASE + "/trial/en-life-1")
     expect(p.locator(".lesson-actor .studio-motion")).to_be_visible()
-    p.route("**/mascots/yappo-studio.webp*", lambda route: route.abort())
+    p.route("**/mascots/yappo-joints.webp*", lambda route: route.abort())
     p.goto(BASE + "/story/en-1-story")
     expect(p.locator(".story-avatar .studio-still img")).to_be_visible()
     expect(p.locator(".story-avatar .studio-motion")).to_have_count(0)

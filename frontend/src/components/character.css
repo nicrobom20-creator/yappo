@@ -103,43 +103,104 @@
   aspect-ratio:1;
   overflow:hidden;
 }
-.studio-wave { --row:0%; --cycle:2.5s; }
-.studio-speak { --row:-100%; --cycle:1.2s; }
-.studio-idle { --row:-200%; --cycle:3.4s; }
-.studio-listen { --row:-300%; --cycle:2.7s; }
-.studio-joy { --row:-400%; --cycle:1.1s; }
-.rig .studio-frame img, .rig .studio-items {
+.rig .actor-preload { display:none; }
+.studio-still img, .studio-frame .studio-items,
+.studio-frame.studio-motion span {
   position:absolute;
-  left:0;
-  top:var(--row);
+  inset:0;
+  display:block;
+  width:100%;
+  height:100%;
   border-radius:0;
-  width:1200%;
-  height:500%;
-  max-width:none;
-  object-fit:fill;
   pointer-events:none;
 }
-.rig .studio-frame .studio-items { top:0; height:100%; }
-.rig .studio-still img,.rig .studio-still .studio-items { top:0; width:100%; height:100%; }
-@media (prefers-reduced-motion:no-preference) {
-  .rig .studio-motion > * { animation:studio-frames var(--cycle) steps(12,end) infinite; }
-  .rig :is(.studio-idle, .studio-listen).studio-motion > * { animation:studio-rest var(--cycle) steps(1,end) infinite; }
-  .rig .studio-joy > * { animation-iteration-count:2; }
+.studio-frame.studio-motion { overflow:visible; }
+.studio-motion .part {
+  background-image:var(--parts);
+  background-repeat:no-repeat;
+  background-size:300% 300%;
 }
-@keyframes studio-frames { to { transform:translateX(-100%); } }
-/* Frame 10 is the blink. Keep it around 100 ms even during a long idle breath. */
-@keyframes studio-rest {
-  from { transform:translateX(0); }
-  9%   { transform:translateX(calc(-100% / 12)); }
-  18%  { transform:translateX(calc(-200% / 12)); }
-  27%  { transform:translateX(-25%); }
-  36%  { transform:translateX(calc(-400% / 12)); }
-  45%  { transform:translateX(calc(-500% / 12)); }
-  54%  { transform:translateX(-50%); }
-  63%  { transform:translateX(calc(-700% / 12)); }
-  72%  { transform:translateX(calc(-800% / 12)); }
-  81%  { transform:translateX(-75%); }
-  84%  { transform:translateX(calc(-1000% / 12)); }
-  92%  { transform:translateX(calc(-1100% / 12)); }
-  to   { transform:translateX(-100%); }
+.studio-motion .feet { background-position:0 0; }
+.studio-motion .torso { background-position:50% 0; }
+.studio-motion .paw-left { background-position:100% 0; }
+.studio-motion .paw-right { background-position:0 50%; }
+.studio-motion .face { background-position:50% 50%; }
+.studio-motion .eyes { background-position:100% 50%; }
+.studio-motion .lids { background-position:0 100%; opacity:0; }
+.studio-motion .mouth { background-position:50% 100%; }
+.studio-motion .muzzle { background-position:100% 100%; }
+.studio-motion :is(.arm-left,.paw-left) { transform-origin:var(--left); }
+.studio-motion :is(.arm-right,.paw-right) { transform-origin:var(--right); }
+.studio-motion :is(.actor-neck,.actor-head) { transform-origin:var(--neck); }
+.studio-motion :is(.actor-jaw,.mouth) { transform-origin:var(--mouth); }
+.studio-motion .eyes { transform-origin:var(--eyes); }
+.studio-motion .actor-jaw { transform:scaleY(.66); }
+.studio-motion .actor-breath { transform-origin:50% 87%; }
+/* A pose sets the target. The nested joint adds the secondary motion,
+   leaving the eyes, headwear and collar in the same coordinate system. */
+@media (prefers-reduced-motion:no-preference) {
+  .studio-motion :is(.arm-left,.arm-right,.actor-neck,.actor-jaw) {
+    transition:transform .32s cubic-bezier(.27,.1,.19,1.12);
+  }
+  .studio-motion .actor-head { animation:look-around 4.8s ease-in-out infinite; }
+  .studio-motion .actor-breath { animation:inhale 3.2s ease-in-out infinite; }
+  .studio-motion .eyes { animation:eye-soften 4.1s ease-in-out infinite; }
+  .studio-motion .lids { animation:close-eyes 4.1s ease-in-out infinite; }
+  .studio-wave .arm-right { transform:rotate(-94deg); }
+  .studio-wave .paw-right { animation:salute .78s ease-in-out .18s 3; }
+  .studio-wave .actor-neck { transform:rotate(-5deg); }
+  .studio-wave .actor-jaw { transform:scaleY(.91); }
+  .studio-listen .actor-neck { transform:translate(1%,1.3%) rotate(9deg); }
+  .studio-listen .arm-left { transform:rotate(12deg); }
+  .studio-listen .arm-right { transform:rotate(-17deg); }
+  .studio-speak .arm-right { transform:rotate(-58deg); }
+  .studio-speak .actor-neck { transform:rotate(3deg); }
+  .studio-speak .actor-jaw { transform:scaleY(1); }
+  .studio-speak .mouth { animation:syllables .86s ease-in-out infinite; }
+  .studio-speak .actor-head { animation:story-nod 1.65s ease-in-out infinite; }
+  .studio-joy .actor-pose { animation:happy-hop .66s both; }
+  .studio-joy .arm-left { transform:rotate(95deg); }
+  .studio-joy .arm-right { transform:rotate(-100deg); }
+  .studio-joy .actor-neck { transform:rotate(-4deg); }
+  .studio-joy .actor-jaw { transform:scaleY(1); }
+  .studio-joy .lids { opacity:1; animation:none; }
+  .studio-joy .eyes { opacity:0; animation:none; }
+  @starting-style {
+    .studio-motion :is(.arm-left,.arm-right,.actor-neck) { transform:rotate(0); }
+  }
+}
+@keyframes inhale { 50% { transform:translateY(-.74%) scaleY(1.007); } }
+@keyframes look-around {
+  28% { transform:rotate(2.2deg); }
+  69% { transform:rotate(-1.6deg); }
+}
+@keyframes salute {
+  27% { transform:rotate(-17deg); }
+  73% { transform:rotate(16deg); }
+}
+@keyframes syllables {
+  0%,100% { transform:scaleY(.68); }
+  15%,83% { transform:scaleY(.35); }
+  29% { transform:scaleY(1); }
+  46% { transform:scaleY(.51); }
+  62% { transform:scaleY(.9); }
+}
+@keyframes story-nod {
+  27% { transform:rotate(-3deg) translateY(1%); }
+  60% { transform:rotate(2deg) translateY(-.6%); }
+}
+@keyframes eye-soften {
+  0%,64%,70%,100% { transform:scaleY(1); opacity:1; }
+  66%,68% { transform:scaleY(.17); opacity:0; }
+}
+@keyframes close-eyes {
+  0%,65%,69%,100% { opacity:0; }
+  66%,68% { opacity:1; }
+}
+@keyframes happy-hop {
+  0%,100% { transform:translateY(0); }
+  17% { transform:translateY(1%); animation-timing-function:cubic-bezier(.1,.6,.34,1); }
+  46% { transform:translateY(-4.4%); animation-timing-function:cubic-bezier(.57,0,.81,.56); }
+  76% { transform:translateY(.25%); }
+  89% { transform:translateY(-.55%); }
 }
