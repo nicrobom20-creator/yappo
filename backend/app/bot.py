@@ -346,7 +346,7 @@ async def cmd_help(message: Message) -> None:
         "/premium — способы оплаты Premium\n"
         "/pricing — тарифы\n"
         "/reminders on или off — напоминания\n"
-        "/subscription — статус подписки и отмена\n"
+        "/subscription — статус подписки\n"
         "/privacy — политика конфиденциальности\n"
         "/terms — пользовательское соглашение\n"
         "/paysupport — вопросы по оплате\n"
@@ -436,9 +436,7 @@ def terms_text() -> str:
         "Yappo Premium — цифровой доступ в приложении: уроки и собеседник без дневного лимита."
         f"\n\n{_rollypay_terms()}Telegram Stars\n"
         f"Месяц — {stars['month']} Stars за {settings.premium_month_days} дней. "
-        "Это подписка Telegram Stars: она продлевается сама каждые 30 дней, "
-        "пока ты не отменишь её в Telegram (Settings → My Stars / subscriptions). "
-        "Оплаченный срок не сгорает в момент отмены.\n"
+        "Это подписка Telegram Stars: она продлевается сама каждые 30 дней.\n"
         f"Год — {stars['year']} Stars за {settings.premium_year_days} дней, "
         "разовый платёж без автопродления.\n"
         "Возврат — через /paysupport. Доступ за этот платёж закрывается после возврата.\n"
@@ -455,8 +453,6 @@ PAYSUPPORT_TEXT = (
     "Оплата и возвраты.\n\n"
     "Если Stars списались, а Premium не открылся, напиши сюда: что покупал и когда. "
     "Мы сверим telegram_payment_charge_id и вернём Stars через Telegram, если платёж подтвердится.\n"
-    "Подписку на месяц можно остановить в Telegram: Настройки → Stars → подписки. "
-    "До конца оплаченных 30 дней доступ остаётся.\n"
     "Карта и СБП — отдельный разовый счёт, его тоже можно разобрать здесь.\n"
     "Поддержка: @vraelstudio"
 )
@@ -502,8 +498,7 @@ async def cmd_subscription(message: Message) -> None:
     url = get_settings().webapp_url.strip().rstrip("/")
     text = (
         "Подписка Yappo.\n"
-        "Статус, следующее списание и отмена — в приложении. "
-        "После отмены доступ остаётся до конца оплаченного срока, новые списания не идут."
+        "Статус и следующее списание — в приложении."
     )
     if url.startswith("https://"):
         keyboard = InlineKeyboardMarkup(inline_keyboard=[[

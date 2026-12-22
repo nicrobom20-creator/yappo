@@ -193,7 +193,7 @@ export function StarsPlanTiles({
         active={plan === "month"}
         title="Месяц"
         price={telegram ? <StarsAmount state={starsPricesState} value={starsPrices?.month} /> : rubPrice(config?.prices.month) + " ₽"}
-        note={telegram ? "автопродление в Stars, отмена в любой момент" : "разовая оплата, без автопродления"}
+        note={telegram ? "автопродление в Stars" : "разовая оплата, без автопродления"}
         sub={telegram ? "подписка · Stars" : "30 дней"}
         onClick={() => onPlan("month")}
       />

@@ -415,23 +415,9 @@ export function GiftScreen() {
 }
 
 export function SubscriptionScreen() {
-  const { user, notify, refresh } = useApp();
+  const { user } = useApp();
   const navigate = useNavigate();
   const sub = user?.home?.subscription;
-  const [busy, setBusy] = useState(false);
-
-  async function cancel() {
-    setBusy(true);
-    try {
-      await api("/api/subscription/cancel", { method: "POST" });
-      await refresh();
-      notify("Автопродление выключено. Доступ останется до конца оплаченного срока.");
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Не удалось отменить");
-    } finally {
-      setBusy(false);
-    }
-  }
 
   return (
     <div className="sub-screen">
@@ -460,8 +446,6 @@ export function SubscriptionScreen() {
           Перейти на год — {sub.year_rub.toLocaleString("ru-RU")} ₽ <small style={{ color: "#6bf5a0" }}>выгода {sub.year_save} ₽</small>
         </button>
       )}
-      <button type="button" className="nw-danger" disabled={busy || !sub?.active} onClick={() => void cancel()}>Отменить подписку</button>
-      <p className="fine">Отмена в один шаг. Доступ сохранится до {sub?.until_label || "конца срока"}, деньги за оплаченный срок не сгорают. Управлять можно и в Telegram: Настройки → Мои Stars.</p>
       <p className="fine"><Link to="/terms">Условия</Link> · <Link to="/privacy">Конфиденциальность</Link> · <a href="https://t.me/vraelstudio">Поддержка</a></p>
     </div>
   );

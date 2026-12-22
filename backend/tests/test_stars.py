@@ -206,6 +206,7 @@ def test_invoice_link_does_not_grant_premium_and_prices_match(client, monkeypatc
     assert seen["payload"]["provider_token"] == ""
     assert seen["payload"]["prices"] == [{"label": "Yappo Premium · месяц", "amount": monthly}]
     assert seen["payload"]["subscription_period"] == SUBSCRIPTION_PERIOD
+    assert "отмен" not in seen["payload"]["description"].lower()
     still = client.get("/api/me", headers=headers)
     assert still.json()["premium"] is False
     year = client.post("/api/payments/stars/invoice", headers=headers, json={"plan": "year"})

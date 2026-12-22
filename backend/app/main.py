@@ -1307,15 +1307,6 @@ def create_app() -> FastAPI:
 
         return subscription_view(session, user)
 
-    @app.post("/api/subscription/cancel")
-    async def subscription_cancel(user: User = Depends(current_user), session: Session = Depends(get_session)):
-        from app.engagement import cancel_autorenew
-
-        try:
-            return await cancel_autorenew(session, user)
-        except ServiceError as error:
-            _raise(error)
-
     @app.get("/api/gifts")
     def gifts_mine(order_id: str = "", user: User = Depends(current_user), session: Session = Depends(get_session)):
         query = select(Payment).where(Payment.user_id == user.id, Payment.plan == "gift")

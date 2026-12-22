@@ -76,7 +76,7 @@ export function PremiumScreen() {
         </button>
       )}
       <p className="fine">{telegram ? (plan === "month"
-        ? "Telegram Stars. Продление каждые 30 дней. Отменить можно в разделе «Подписка»."
+        ? "Telegram Stars. Продление каждые 30 дней."
         : "Telegram Stars. Разовый платёж без автопродления.") : CARD_SBP_HINT}</p>
       {trialOk && !locked && (
         <button type="button" className="nw-ghost" disabled={busy} onClick={() => void startTrial()}>Попробовать 3 дня бесплатно</button>
