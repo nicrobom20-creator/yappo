@@ -66,10 +66,16 @@ async function reauthenticate(): Promise<boolean> {
   return reauth;
 }
 
+export function telegramCheckout() {
+  const platform = window.Telegram?.WebApp?.platform?.toLowerCase();
+  return Boolean(readInitData() || (platform && platform !== "unknown"));
+}
+
 export async function followCheckout(
   plan: "month" | "year" | "gift",
   navigate: (path: string) => void,
 ): Promise<string | null> {
+  if (telegramCheckout()) return "В Telegram оплата проходит в Stars.";
   const result = await api<{
     pay_url?: string;
     order_id?: string;
@@ -78,33 +84,25 @@ export async function followCheckout(
     message?: string;
   }>("/api/billing/checkout", {
     method: "POST",
-    body: JSON.stringify({ plan }),
+    body: JSON.stringify({ plan, return_to: "web" }),
   });
-  if (result.order_id) sessionStorage.setItem("yappo_order_id", result.order_id);
-  if (result.available === false || !result.pay_url) {
-    return result.message || "Оплата скоро заработает";
+  if (result.available === false || !result.pay_url || !result.order_id) {
+    return result.message || "Оплата пока недоступна";
   }
-  if (result.pay_url.startsWith("/")) {
+  if (result.test && result.pay_url === "/premium?demo=1") {
     navigate(result.pay_url);
-    return result.test ? "Тестовый счёт создан. Доступ откроется после подтверждения оплаты." : null;
+    return "Тестовый счёт создан. Доступ откроется после подтверждения оплаты.";
   }
-  const webApp = window.Telegram?.WebApp;
-  if (webApp?.openLink) {
-    webApp.openLink(result.pay_url);
-    return null;
-  }
-  if (webApp) {
-    window.open(result.pay_url, "_blank", "noopener");
-    return null;
-  }
-  window.location.href = result.pay_url;
+  const url = new URL(result.pay_url);
+  if (url.protocol !== "https:" || url.username || url.password) return "Не удалось открыть кассу";
+  window.location.assign(url.href);
   return null;
 }
 
-export function syncBilling() {
-  return api<{ state: string; message: string; user?: User }>("/api/billing/sync", {
+export function syncBilling(orderId = "") {
+  return api<{ state: string; message: string; user?: User; order_id?: string; plan?: string }>("/api/billing/sync", {
     method: "POST",
-    body: JSON.stringify({}),
+    body: JSON.stringify({ order_id: orderId }),
   });
 }
 

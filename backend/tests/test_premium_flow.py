@@ -132,7 +132,7 @@ def test_guest_sync_does_not_grant(session, monkeypatch):
     monkeypatch.setattr("app.payments.fetch_rollypay_payment", boom)
     result = asyncio.run(sync_checkout(session, guest))
     assert result["state"] == "guest"
-    assert result["message"] == "Оплата получена, вернитесь в бот."
+    assert result["message"] == "Для проверки оплаты войди в аккаунт покупки."
     session.refresh(guest)
     assert guest.premium_until is None
 
@@ -207,3 +207,90 @@ def _bill(session, user, order_id, payment_id):
     session.add(payment)
     session.commit()
     return payment
+
+
+def test_web_checkout_plan_amount_and_return(client, monkeypatch):
+    from app.config import get_settings
+    import httpx
+
+    monkeypatch.setenv("WEBAPP_URL", "https://school.example/")
+    monkeypatch.setenv("ROLLYPAY_API_KEY", "test-key")
+    get_settings.cache_clear()
+    posted = []
+
+    async def post(self, url, *, json, headers):
+        posted.append(json)
+        return httpx.Response(200, json={"payment_id": str(len(posted)), "pay_url": "https://checkout.example/pay"})
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    token = client.post("/api/auth/register", json={"email": "web@example.com", "password": "test-secret"}).json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    for plan, amount, path in [("month", "199.00", "premium"), ("year", "1999.00", "premium"), ("gift", "199.00", "gift")]:
+        result = client.post("/api/billing/checkout", headers=headers,
+                             json={"plan": plan, "return_to": "web", "amount": "0.01"})
+        assert result.status_code == 200, result.text
+        order = result.json()["order_id"]
+        body = posted[-1]
+        assert body["amount"] == amount and body["payment_currency"] == "RUB"
+        assert body["order_id"] == order
+        assert body["success_redirect_url"] == f"https://school.example/{path}?paid=1&order_id={order}"
+        assert body["fail_redirect_url"] == f"https://school.example/{path}?paid=0&order_id={order}"
+        assert body["callback_url"].endswith("/webhooks/rollypay")
+        assert "gift_code" not in result.json()
+    assert client.post("/api/billing/checkout", headers=headers,
+                       json={"plan": "year", "return_to": "https://other.example"}).status_code == 422
+    assert client.get("/api/me", headers=headers).json()["premium"] is False
+    assert len(posted) == 3
+    get_settings.cache_clear()
+
+
+def test_web_sync_only_checks_owned_rollypay_order(session, monkeypatch):
+    user = _person(session, -8809)
+    other = _person(session, -8810)
+    target = _bill(session, user, "wanted", "pay_wanted")
+    _bill(session, user, "unrelated", "pay_unrelated")
+    _bill(session, other, "foreign", "pay_foreign")
+    stars = _bill(session, user, "stars", "pay_stars")
+    stars.method = "stars"
+    session.commit()
+    calls = []
+
+    async def offline(db, payment, settings):
+        calls.append(payment.order_id)
+        raise TimeoutError()
+
+    monkeypatch.setattr("app.services.reconcile_payment", offline)
+    for wrong in ("foreign", "missing", "stars"):
+        assert asyncio.run(sync_checkout(session, user, wrong))["state"] == "unknown"
+    assert not calls
+    assert asyncio.run(sync_checkout(session, user, "wanted"))["state"] == "waiting"
+    assert calls == ["wanted"]
+    target.status = "refunded"
+    session.commit()
+    assert asyncio.run(sync_checkout(session, user, "wanted"))["state"] == "failed"
+    assert calls == ["wanted"]
+
+
+def test_gift_lookup_is_scoped_to_paid_order_and_buyer(client):
+    from app.db import SessionLocal
+
+    def account(email):
+        data = client.post("/api/auth/register", json={"email": email, "password": "test-secret"}).json()
+        return data["user"]["id"], {"Authorization": "Bearer " + data["token"]}
+
+    uid, buyer = account("buyer@example.com")
+    _, other = account("other@example.com")
+    with SessionLocal() as db:
+        user = db.get(User, uid)
+        for key in ("first", "second", "pending"):
+            row = _bill(db, user, key, key)
+            row.plan, row.gift_code = "gift", "code" + key
+            if key != "pending":
+                row.status = "paid"
+        db.commit()
+    assert client.get("/api/gifts?order_id=first", headers=buyer).json()["code"] == "codefirst"
+    assert not client.get("/api/gifts?order_id=first", headers=other).json()["link"]
+    assert not client.get("/api/gifts?order_id=pending", headers=buyer).json()["link"]
+    result = client.post("/api/billing/sync", headers=buyer, json={"order_id": "first"}).json()
+    assert result["state"] == "paid" and result["plan"] == "gift"
+    assert result["user"]["premium"] is False

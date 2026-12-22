@@ -526,14 +526,14 @@ def notify_owner(text: str) -> None:
             json={"chat_id": chat, "text": text[:500]},
             timeout=8,
         )
-    except httpx.HTTPError:
-        log.exception("partner notify failed")
+    except httpx.HTTPError as error:
+        log.warning("partner notify failed (%s)", type(error).__name__)
 
 
 def cabinet_url(token: str) -> str:
     settings = get_settings()
     base = (settings.public_base_url or settings.webapp_url or "").strip().rstrip("/")
-    return f"{base}/partners/enter?token={token}"
+    return f"{base}/partners/enter#token={token}"
 
 
 def link_url(code: str) -> str:

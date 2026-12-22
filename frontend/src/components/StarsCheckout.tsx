@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, followCheckout } from "../api";
+import { api, followCheckout, telegramCheckout } from "../api";
 import { Star } from "./icons";
 import { GoldButton } from "./World";
 import { botLink } from "../lib/premium";
@@ -18,12 +18,13 @@ import { ConsentLine } from "../screens/LegalScreen";
 
 export type StarsPricesState = "loading" | "ready" | "error";
 
-/** Loads Stars prices once; "error" = the tile price stays empty (fallback: card/SBP link). */
+
 export function useStarsPrices() {
   const [starsPrices, setStarsPrices] = useState<StarsPrices | null>(null);
   const [starsPricesState, setStarsPricesState] = useState<StarsPricesState>("loading");
 
   useEffect(() => {
+    if (!telegramCheckout()) return;
     let stopped = false;
     fetchStarsPrices()
       .then((prices) => {
@@ -44,7 +45,7 @@ export function useStarsPrices() {
   return { starsPrices, starsPricesState };
 }
 
-/** Shared Stars-first checkout: invoice via Stars API, card/SBP via RollyPay. */
+
 export function useStarsCheckout(plan: StarsPlan, onPremium?: () => void) {
   const navigate = useNavigate();
   const { notify, setUser } = useApp();
@@ -163,7 +164,7 @@ export function PlanTile({
   );
 }
 
-/** Month / Year tiles priced in Stars, same as the Premium screen. */
+
 export function StarsPlanTiles({
   plan,
   onPlan,
@@ -175,7 +176,10 @@ export function StarsPlanTiles({
   starsPrices: StarsPrices | null;
   starsPricesState: StarsPricesState;
 }) {
-  const saving = starsSavingPercent(starsPrices?.month, starsPrices?.year);
+  const { config } = useApp();
+  const telegram = telegramCheckout();
+  const saving = telegram ? starsSavingPercent(starsPrices?.month, starsPrices?.year)
+    : starsSavingPercent(Number(config?.prices.month), Number(config?.prices.year));
   const yearMonths = starsPrices?.month && starsPrices?.year
     ? Math.round(starsPrices.year / starsPrices.month)
     : 0;
@@ -184,17 +188,17 @@ export function StarsPlanTiles({
       <PlanTile
         active={plan === "month"}
         title="Месяц"
-        price={<StarsAmount state={starsPricesState} value={starsPrices?.month} />}
-        note={"автопродление, отмена в любой момент"}
-        sub="подписка · Stars"
+        price={telegram ? <StarsAmount state={starsPricesState} value={starsPrices?.month} /> : rubPrice(config?.prices.month) + " ₽"}
+        note={telegram ? "автопродление, отмена в любой момент" : "разовая оплата, без автопродления"}
+        sub={telegram ? "подписка · Stars" : "30 дней"}
         onClick={() => onPlan("month")}
       />
       <PlanTile
         active={plan === "year"}
         title="Год"
-        price={<StarsAmount state={starsPricesState} value={starsPrices?.year} />}
+        price={telegram ? <StarsAmount state={starsPricesState} value={starsPrices?.year} /> : rubPrice(config?.prices.year) + " ₽"}
         note={"разовая оплата, без автопродления"}
-        sub={yearMonths > 0 ? `Как ${yearMonths} месяцев вместо 12` : undefined}
+        sub={!telegram ? "365 дней" : yearMonths > 0 ? `Как ${yearMonths} месяцев вместо 12` : undefined}
         badge={saving > 0 ? `Выгоднее на ${saving}%` : undefined}
         onClick={() => onPlan("year")}
       />
@@ -205,47 +209,48 @@ export function StarsPlanTiles({
 export function rubPrice(value?: string) {
   if (!value) return "—";
   const number = Number(value);
-  return Number.isFinite(number) ? String(Math.round(number)) : value;
+  return Number.isFinite(number) && number > 0 ? number.toLocaleString("ru-RU", { maximumFractionDigits: 2 }) : "—";
 }
 
-/** Main "Оплатить звёздами" button, small card/SBP link, consent and legal links. */
+
+export function GuestCheckout() {
+  const navigate = useNavigate();
+  return (
+    <div className="mt-4">
+      <p className="fine">Для оплаты нужен постоянный аккаунт. Прогресс демо останется отдельно.</p>
+      <button className="nw-ghost" type="button" onClick={() => navigate((window.location.pathname === "/gift" ? "/gift" : "/premium") + "?signin=1")}>Войти или зарегистрироваться</button>
+    </div>
+  );
+}
+
 export function StarsPayActions({
+  plan,
   busy,
   checking,
   onStars,
   onCard,
   botUsername,
 }: {
+  plan: StarsPlan;
   busy: boolean;
   checking: boolean;
   onStars: () => void;
   onCard: () => void;
   botUsername?: string;
 }) {
-  const { config } = useApp();
-  const month = rubPrice(config?.prices.month);
-  const year = rubPrice(config?.prices.year);
+  const { config, user } = useApp();
+  const telegram = telegramCheckout();
+  if (!telegram && user?.is_guest) return <GuestCheckout />;
+  const amount = rubPrice(config?.prices[plan]);
   return (
     <>
       <div className="mt-3">
-        <GoldButton onClick={onStars} disabled={busy}>
-          {checking ? "Проверяем оплату…" : <><Star size={18} weight="fill" /> Оплатить звёздами</>}
+        <GoldButton onClick={telegram ? onStars : onCard} disabled={busy || (!telegram && amount === "—")}>
+          {telegram ? (checking ? "Проверяем оплату…" : <><Star size={18} weight="fill" /> Оплатить звёздами</>)
+            : busy ? "Открываем кассу…" : "Оплатить по СБП · " + amount + " ₽"}
         </GoldButton>
       </div>
-      <div className="mt-3 text-center">
-        <button
-          type="button"
-          className="text-[13px] font-bold text-cream underline underline-offset-2"
-          onClick={onCard}
-          disabled={busy}
-        >
-          Оплатить картой или СБП · {month} ₽
-        </button>
-        {year !== "—" && (
-          <p className="mt-1 text-[11px] text-cream/75">{month} ₽/мес · {year} ₽/год</p>
-        )}
-        <p className="mt-2 text-[11px] leading-relaxed text-cream/75">{CARD_SBP_HINT}</p>
-      </div>
+      {!telegram && <p className="mt-2 text-center text-xs text-cream/75">{CARD_SBP_HINT}</p>}
       <ConsentLine />
       <p className="mt-2 text-center text-[11px] text-cream/80">
         <button type="button" className="underline" onClick={() => openBotCommand(botUsername ?? config?.bot_username, "terms")}>Условия</button>

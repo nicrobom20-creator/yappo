@@ -43,4 +43,5 @@ jobs:
           python qa/voice.py
           python qa/call_latency.py
           python qa/lesson_states.py
+          python qa/checkout.py
           python qa/load.py

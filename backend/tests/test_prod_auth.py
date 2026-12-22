@@ -224,17 +224,15 @@ def test_menu_button_and_start_keyboard_require_https(monkeypatch):
     assert "Пользовательское соглашение" in labels
     assert "Поддержка" in labels
     assert any("Stars" in label for label in labels)
-    assert labels[-1] == "Карта или СБП"
-    stars_at = next(index for index, label in enumerate(labels) if "Stars" in label)
-    assert stars_at < labels.index("Карта или СБП")
+    assert all("СБП" not in label for label in labels)
     assert keyboard.inline_keyboard[0][0].web_app is not None
     from app.bot import pricing_text
 
     text = pricing_text()
-    assert "199 ₽ за 30 дней" in text
-    assert "1999 ₽ за 365 дней" in text
+    assert "150 Stars за 30 дней" in text
+    assert "1500 Stars за 365 дней" in text
     assert "3 урока в день" in text
     assert "5 сообщений" in text
     assert "/pricing" in text
-    assert "~16%" in text
+    assert "автопродления" in text
     get_settings.cache_clear()

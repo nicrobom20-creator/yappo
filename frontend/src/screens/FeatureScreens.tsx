@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, followCheckout, haptic } from "../api";
+import { usePaymentReturn } from "../components/PaymentReturn";
+import { GuestCheckout, rubPrice } from "../components/StarsCheckout";
+import { CARD_SBP_HINT } from "../lib/stars";
+import { api, followCheckout, haptic, telegramCheckout } from "../api";
 import { cityPhrases, italianRome } from "../lib/cityPhrases";
 import { cityName } from "../lib/world";
 import { useApp } from "../state";
@@ -319,8 +322,12 @@ export function PostcardScreen() {
 
 export function GiftScreen() {
   const { code = "" } = useParams();
-  const { notify, setUser, refresh } = useApp();
-  const [link, setLink] = useState("");
+  const { notify, setUser, config, user } = useApp();
+  const navigate = useNavigate();
+  const telegram = telegramCheckout();
+  const payment = usePaymentReturn(true);
+  const [starsLink, setLink] = useState("");
+  const link = payment.link || starsLink;
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -341,23 +348,28 @@ export function GiftScreen() {
     }
     setBusy(true);
     try {
-      const { invoice_link } = await api<{ invoice_link: string }>("/api/payments/stars/invoice", {
+      const { invoice_link, order_id } = await api<{ invoice_link: string; order_id: string }>("/api/payments/stars/invoice", {
         method: "POST",
         body: JSON.stringify({ plan: "gift" }),
       });
       openInvoice(invoice_link, (status) => {
         void (async () => {
-          if (status === "paid") {
+          try {
+            if (status !== "paid" && status !== "pending") return;
             for (let i = 0; i < 6; i += 1) {
-              const mine = await api<{ link: string; code: string }>("/api/gifts");
+              const mine = await api<{ link: string }>("/api/gifts?order_id=" + encodeURIComponent(order_id));
               if (mine.link) {
                 setLink(mine.link);
-                break;
+                return;
               }
               await new Promise((resolve) => window.setTimeout(resolve, 1500));
             }
+            notify("Ждём подтверждения от Telegram. Не оплачивай повторно.");
+          } catch {
+            notify("Не удалось проверить платёж. Обратись в поддержку.");
+          } finally {
+            setBusy(false);
           }
-          setBusy(false);
         })();
       });
     } catch (error) {
@@ -369,11 +381,8 @@ export function GiftScreen() {
   async function payCard() {
     setBusy(true);
     try {
-      const message = await followCheckout("gift", () => undefined);
+      const message = await followCheckout("gift", navigate);
       if (message) notify(message);
-      await refresh();
-      const mine = await api<{ link: string }>("/api/gifts");
-      if (mine.link) setLink(mine.link);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Платёж не создан");
     } finally {
@@ -386,17 +395,21 @@ export function GiftScreen() {
       <Back title="Подари Premium" />
       <img src="/mascots/parrot-celebrate.webp" alt="" style={{ width: 140, display: "block", margin: "12px auto" }} />
       <h2>Месяц Premium другу</h2>
-      <p className="fine">Та же цена, что у месяца: 199 ₽ или Stars. Друг откроет ссылку и получит 30 дней. Тебе подписка от этого не продлевается.</p>
+      <p className="fine">Друг откроет ссылку и получит 30 дней. Тебе подписка от этого не продлевается.</p>
+      {payment.notice}
       {code ? <p>Активируем подарок…</p> : null}
       {link ? (
         <p className="glass-card" style={{ marginTop: 12 }}>{link}</p>
-      ) : (
+      ) : !telegram && user?.is_guest && !code ? <GuestCheckout /> : !payment.locked && !code && (
         <>
-          <button type="button" className="nw-gold" disabled={busy} onClick={() => void payStars()}>Оплатить звёздами</button>
-          <button type="button" className="nw-ghost" disabled={busy} onClick={() => void payCard()}>Карта или СБП · 199 ₽</button>
+          <button type="button" className="nw-gold" disabled={busy} onClick={() => void (telegram ? payStars() : payCard())}>
+            {busy ? "Открываем счёт…" : telegram ? "Оплатить · " + (config?.stars?.month || "—") + " Stars"
+              : "Оплатить по СБП · " + rubPrice(config?.prices.month) + " ₽"}
+          </button>
+          {!telegram && <p className="fine">{CARD_SBP_HINT}</p>}
+          <p className="fine">Ссылка появится здесь после подтверждения оплаты.</p>
         </>
       )}
-      <p className="fine">Ссылка появится здесь, когда оплата дойдёт. Её же можно переслать из бота.</p>
     </div>
   );
 }

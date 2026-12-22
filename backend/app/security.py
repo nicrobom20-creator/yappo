@@ -62,7 +62,9 @@ def telegram_webhook_token(app_secret: str, scope: str) -> str:
     """Token Telegram sends back as X-Telegram-Bot-Api-Secret-Token. Empty if the app secret is unset."""
     if not app_secret or app_secret == _DEV_APP_SECRET:
         return ""
-    label = "admin" if scope == "admin" else "bot"
+    if scope not in {"bot", "admin", "partners"}:
+        return ""
+    label = scope
     digest = hmac.new(app_secret.encode(), f"yappo-webhook-{label}".encode(), hashlib.sha256).hexdigest()
     return digest[:32]
 

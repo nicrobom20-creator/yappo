@@ -18,7 +18,7 @@ from aiogram.types import (
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.db import SessionLocal
+from app import db
 from app.reminders import is_reminder_due, local_today, parrot_daily_text
 from app.services import DEMO_ID_BASE, ServiceError, admin_stats, get_or_create_user, render_stats
 from app.stars import apply_stars_success, create_stars_invoice, raw_update, stars_prices, validate_stars_pre_checkout
@@ -69,7 +69,6 @@ PUBLIC_COMMANDS = [
     BotCommand(command="partner", description="Партнёрская программа"),
     BotCommand(command="help", description="Как пользоваться"),
 ]
-SBP_NOTE = "💡 Удобнее всего оплатить по СБП: быстро и без комиссии Telegram"
 BOT_DESCRIPTION = "Язык в Telegram: сцены, испытания и разговор. Поддержка: @vraelstudio"
 
 
@@ -86,15 +85,6 @@ def _stars_rows() -> list[list[InlineKeyboardButton]]:
     ]
 
 
-def _card_row() -> list[InlineKeyboardButton] | None:
-    url = get_settings().webapp_url.strip().rstrip("/")
-    if url.startswith("https://"):
-        return [InlineKeyboardButton(text="Карта или СБП", web_app=WebAppInfo(url=f"{url}/premium"))]
-    if url.startswith("http://"):
-        return [InlineKeyboardButton(text="Карта или СБП", url=f"{url}/premium")]
-    return None
-
-
 def info_keyboard() -> InlineKeyboardMarkup:
     base = _public_base()
     rows: list[list[InlineKeyboardButton]] = []
@@ -109,9 +99,6 @@ def info_keyboard() -> InlineKeyboardMarkup:
         rows.append([InlineKeyboardButton(text="Политика конфиденциальности", url=f"{base}/privacy")])
         rows.append([InlineKeyboardButton(text="Пользовательское соглашение", url=f"{base}/terms")])
     rows.append([InlineKeyboardButton(text="Поддержка", url=SUPPORT_URL)])
-    card = _card_row()
-    if card is not None:
-        rows.append(card)
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -167,13 +154,16 @@ async def send_premium_reminder(user, text: str) -> str:
 
 
 def _session() -> Session:
-    if SessionLocal is None:
+    if db.SessionLocal is None:
         raise RuntimeError("database is not ready")
-    return SessionLocal()
+    return db.SessionLocal()
 
 
 @router.message(CommandStart())
 async def cmd_start(message: Message, command: CommandObject) -> None:
+    if (command.args or "").strip() == "partner":
+        await cmd_partner(message, command)
+        return
     if message.from_user is None:
         return
     session = _session()
@@ -225,7 +215,7 @@ async def cmd_start(message: Message, command: CommandObject) -> None:
             "Короткие испытания, сюжет в городе и живой разговор — как с человеком, который не торопит.\n"
             "Открой приложение, выбери язык и спутника.\n\n"
             f"Premium — звёздами Telegram: {stars['month']} Stars в месяц или {stars['year']} Stars в год. "
-            "Кнопки «Оплатить» открывают счёт. Карта или СБП — последняя кнопка."
+            "Кнопки «Оплатить» открывают счёт."
         )
         if joined:
             text += "\n\nТебя пригласил друг: тебе и другу уже начислили бонусный XP."
@@ -239,7 +229,7 @@ async def cmd_help(message: Message) -> None:
     await message.answer(
         "Yappo учит язык маленькими шагами.\n"
         "/start — открыть приложение\n"
-        "/premium — оплатить Premium звёздами. Карта или СБП — последняя кнопка.\n"
+        "/premium — оплатить Premium звёздами.\n"
         "/pricing — тарифы\n"
         "/reminders on или off — напоминания\n"
         "/subscription — статус подписки и отмена\n"
@@ -256,10 +246,6 @@ async def cmd_help(message: Message) -> None:
 
 def pricing_text() -> str:
     settings = get_settings()
-    month = int(float(settings.premium_month_rub))
-    year = int(float(settings.premium_year_rub))
-    full = float(settings.premium_month_rub) * 12
-    saving = round((1 - float(settings.premium_year_rub) / full) * 100) if full else 0
     stars = stars_prices(settings)
     base = _public_base()
     link = f"{base}/pricing" if base.startswith("http") else "/pricing"
@@ -267,27 +253,19 @@ def pricing_text() -> str:
         "Тарифы Yappo\n\n"
         f"Бесплатно — 0 ₽: {settings.free_lessons_per_day} урока в день, "
         f"{settings.free_chat_messages_per_day} сообщений AI-собеседнику в день, "
-        "все 5 языков, карта и персонажи.\n\n"
-        "Premium — звёздами Telegram, это основной способ:\n"
+        "все 6 языков, карта и персонажи.\n\n"
+        "Premium — звёздами Telegram.\n"
         f"Месяц — {stars['month']} Stars за {settings.premium_month_days} дней. "
         "Подписка, сама продлевается каждые 30 дней.\n"
         f"Год — {stars['year']} Stars за {settings.premium_year_days} дней. "
         "Разовый платёж, без автопродления.\n\n"
-        "Карта или СБП — запасной способ, разовый платёж без автопродления: "
-        f"{month} ₽ за {settings.premium_month_days} дней или "
-        f"{year} ₽ за {settings.premium_year_days} дней (выгоднее ~{saving}%).\n\n"
-        f"{SBP_NOTE}\n"
         f"Подробно: {link}\n"
         "Возврат и вопросы: /paysupport"
     )
 
 
 def offer_keyboard() -> InlineKeyboardMarkup:
-    """Stars invoices first, card/SBP last. The note sits in the message above these buttons."""
     rows = _stars_rows()
-    card = _card_row()
-    if card is not None:
-        rows.append(card)
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -314,13 +292,13 @@ async def stars_invoice_click(query: CallbackQuery) -> None:
         )
         session.commit()
         try:
-            link = await create_stars_invoice(session, user, plan)
+            link, _ = await create_stars_invoice(session, user, plan)
         except ServiceError as error:
             await query.answer(str(error.detail)[:180], show_alert=True)
             return
         await query.answer()
         if query.message is not None:
-            await query.message.answer(f"Счёт Stars готов:\n{link}\n\n{SBP_NOTE}")
+            await query.message.answer(f"Счёт Stars готов:\n{link}")
     finally:
         session.close()
 
@@ -333,21 +311,16 @@ async def cmd_privacy(message: Message) -> None:
 def terms_text() -> str:
     settings = get_settings()
     stars = stars_prices(settings)
-    month = int(float(settings.premium_month_rub))
-    year = int(float(settings.premium_year_rub))
     return (
         "Пользовательское соглашение Yappo.\n\n"
         "Yappo Premium — цифровой доступ в приложении: уроки и собеседник без дневного лимита. "
-        "Основной способ оплаты — Telegram Stars.\n"
+        "В Telegram оплата проходит в Stars.\n"
         f"Месяц — {stars['month']} Stars за {settings.premium_month_days} дней. "
         "Это подписка Telegram Stars: она продлевается сама каждые 30 дней, "
         "пока ты не отменишь её в Telegram (Settings → My Stars / subscriptions). "
         "Оплаченный срок не сгорает в момент отмены.\n"
         f"Год — {stars['year']} Stars за {settings.premium_year_days} дней, "
         "разовый платёж без автопродления.\n"
-        "Карта или СБП через RollyPay — запасной разовый платёж без автопродления: "
-        f"{month} ₽ за {settings.premium_month_days} дней или "
-        f"{year} ₽ за {settings.premium_year_days} дней.\n"
         "Возврат — через /paysupport. Доступ за этот платёж закрывается после возврата.\n"
         "Вопросы: @vraelstudio"
     )
@@ -423,11 +396,9 @@ async def cmd_subscription(message: Message) -> None:
 
 @router.message(Command("partner"))
 async def cmd_partner(message: Message, command: CommandObject) -> None:
-    if message.from_user is None:
+    if message.chat.type != "private" or message.from_user is None or message.chat.id != message.from_user.id:
         return
     from app.partners import apply_for_program, cabinet_url, issue_login
-    from app.services import ServiceError
-
     session = _session()
     try:
         user, _joined = get_or_create_user(
@@ -443,7 +414,15 @@ async def cmd_partner(message: Message, command: CommandObject) -> None:
         from app.models import Partner
 
         partner = session.scalar(select(Partner).where(Partner.user_id == user.id))
-        channel = (command.args or "").strip()
+        channel = (command.args or "").strip() if command.command == "partner" else ""
+        if command.command in {"start", "cabinet"} and (partner is None or partner.status in {"pending", "rejected"}):
+            token = issue_login(session, user)
+            await message.answer(
+                "Партнёрская программа Yappo. Заявка и её статус доступны в кабинете. "
+                "Ссылка для входа действует 20 минут. Не пересылай её.\n" + cabinet_url(token),
+                disable_web_page_preview=True,
+            )
+            return
         if partner is None or partner.status == "rejected":
             if len(channel) < 2:
                 await message.answer(
@@ -458,11 +437,11 @@ async def cmd_partner(message: Message, command: CommandObject) -> None:
                 await message.answer(str(error.detail))
                 return
             await message.answer(
-                "Заявку получили. Обычно смотрим канал в течение суток и пишем сюда, когда кабинет открыт."
+                "Заявку получили. Проверить статус — /partner."
             )
             return
         if partner.status == "pending":
-            await message.answer("Заявка ещё на проверке. Как одобрим — пришлю ссылку в кабинет.")
+            await message.answer("Заявка ещё на проверке. Проверить статус — /partner.")
             return
         if partner.status != "active":
             await message.answer("Кабинет сейчас закрыт. Если это ошибка, напиши в @vraelstudio.")
@@ -470,7 +449,7 @@ async def cmd_partner(message: Message, command: CommandObject) -> None:
         token = issue_login(session, user)
         await message.answer(
             "Кабинет партнёра. Ссылка одноразовая и живёт 20 минут.\n"
-            f"{cabinet_url(token)}"
+            f"{cabinet_url(token)}", disable_web_page_preview=True
         )
     finally:
         session.close()

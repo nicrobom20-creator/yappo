@@ -863,6 +863,7 @@ function LimitNote({ text, onBack, onPaid }: { text: string; onBack: () => void;
                 <StarsPlanTiles plan={plan} onPlan={setPlan} starsPrices={starsPrices} starsPricesState={starsPricesState} />
               </div>
               <StarsPayActions
+                plan={plan}
                 busy={busy}
                 checking={checking}
                 onStars={() => void payStars()}

@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import english_placement
+from app import english_placement, partners_bot
 from app.admin_service import (
     Access,
     add_admin,
@@ -185,6 +185,7 @@ class ChatIn(CallIn):
 
 class CheckoutIn(BaseModel):
     plan: str
+    return_to: Literal["bot", "web"] = "bot"
 
 
 class StarsIn(BaseModel):
@@ -215,7 +216,10 @@ def current_user(
 ) -> User:
     header = request.headers.get("authorization", "")
     token = header[7:].strip() if header.lower().startswith("bearer ") else ""
-    user_id = read_session(token, get_settings().app_secret)
+    secret = get_settings().app_secret
+    user_id = read_session(token, secret)
+    if user_id is None and request.url.path.startswith("/api/partners/"):
+        user_id = read_session(token, secret + ":partner-portal")
     if user_id is None:
         raise HTTPException(status_code=401, detail="Нужно войти")
     user = session.get(User, user_id)
@@ -417,6 +421,10 @@ async def lifespan(app: FastAPI):
     tasks = []
     testing = __import__("os").environ.get("YAPPO_TESTING")
     app.state.webhook_verified = False
+    app.state.partners_username = None
+    app.state.partners_bot = None
+    if settings.partners_bot_token and not testing:
+        tasks.append(asyncio.create_task(partners_bot.configure(app, settings)))
     if settings.bot_token and not testing:
         tasks.extend([asyncio.create_task(_reminder_loop(stop)), asyncio.create_task(_configure_bot(app))])
     if not testing:
@@ -432,6 +440,8 @@ async def lifespan(app: FastAPI):
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        if app.state.partners_bot is not None:
+            await app.state.partners_bot.session.close()
 
 
 def _allowed_origins(settings) -> list[str]:
@@ -1145,12 +1155,11 @@ def create_app() -> FastAPI:
             _raise(error)
 
     @app.get("/api/gifts")
-    def gifts_mine(user: User = Depends(current_user), session: Session = Depends(get_session)):
-        row = session.scalar(
-            select(Payment)
-            .where(Payment.user_id == user.id, Payment.plan == "gift")
-            .order_by(Payment.id.desc())
-        )
+    def gifts_mine(order_id: str = "", user: User = Depends(current_user), session: Session = Depends(get_session)):
+        query = select(Payment).where(Payment.user_id == user.id, Payment.plan == "gift")
+        if order_id:
+            query = query.where(Payment.order_id == order_id)
+        row = session.scalar(query.order_by(Payment.id.desc()))
         settings = get_settings()
         username = (settings.bot_username or "YappoLang_Bot").lstrip("@")
         code = row.gift_code if row and row.status == "paid" else ""
@@ -1173,7 +1182,7 @@ def create_app() -> FastAPI:
     @app.post("/api/billing/checkout")
     async def checkout(body: CheckoutIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
         try:
-            return await start_checkout(session, user, body.plan)
+            return await start_checkout(session, user, body.plan, web_return=body.return_to == "web")
         except ServiceError as error:
             _raise(error)
 
@@ -1188,10 +1197,10 @@ def create_app() -> FastAPI:
         from app.stars import create_stars_invoice
 
         try:
-            link = await create_stars_invoice(session, user, body.plan)
+            link, order_id = await create_stars_invoice(session, user, body.plan)
         except ServiceError as error:
             _raise(error)
-        return {"invoice_link": link}
+        return {"invoice_link": link, "order_id": order_id}
 
     @app.get("/api/daily")
     def daily_get(user: User = Depends(current_user)):
@@ -1235,7 +1244,7 @@ def create_app() -> FastAPI:
             session.commit()
             if status == "ok" and str(event.get("event_type") or "") == "payment.paid" and not was_applied and existing is not None:
                 owner = session.get(User, existing.user_id)
-                if owner is not None:
+                if owner is not None and existing.plan != "gift":
                     from app.bot import notify_premium_activated
 
                     await notify_premium_activated(owner)
@@ -1244,6 +1253,8 @@ def create_app() -> FastAPI:
         if status == "unknown_order":
             raise HTTPException(status_code=404, detail=status)
         raise HTTPException(status_code=400, detail=status)
+
+    app.add_api_route(partners_bot.PATH, partners_bot.receive, methods=["POST"])
 
     @app.post("/webhooks/telegram")
     async def telegram_webhook(request: Request):
@@ -1458,7 +1469,10 @@ def create_app() -> FastAPI:
     def partners_offer():
         from app.partners import public_offer
 
-        return public_offer()
+        offer = public_offer()
+        if app.state.partners_username:
+            offer["partners_bot_username"] = app.state.partners_username
+        return offer
 
     @app.post("/api/partners/auth/widget")
     async def partners_widget(request: Request, session: Session = Depends(get_session)):
@@ -1478,7 +1492,7 @@ def create_app() -> FastAPI:
             session.commit()
         except ServiceError as error:
             _raise(error)
-        return {"token": _token(user)}
+        return {"token": sign_session(user.id, settings.app_secret + ":partner-portal")}
 
     @app.post("/api/partners/auth/link")
     def partners_link_login(body: PartnerTokenIn, session: Session = Depends(get_session)):
@@ -1488,7 +1502,7 @@ def create_app() -> FastAPI:
             user = consume_login(session, body.token)
         except ServiceError as error:
             _raise(error)
-        return {"token": _token(user)}
+        return {"token": sign_session(user.id, settings.app_secret + ":partner-portal")}
 
     @app.get("/api/partners/me")
     def partners_me(

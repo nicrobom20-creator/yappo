@@ -193,7 +193,7 @@ def test_invoice_link_does_not_grant_premium_and_prices_match(client, monkeypatc
     assert before.json()["premium"] is False
     month = client.post("/api/payments/stars/invoice", headers=headers, json={"plan": "month"})
     assert month.status_code == 200, month.text
-    assert month.json() == {"invoice_link": "https://t.me/$yappo"}
+    assert month.json() == {"invoice_link": "https://t.me/$yappo", "order_id": seen["payload"]["payload"]}
     assert seen["method"] == "createInvoiceLink"
     assert seen["token"] == "test-token"
     assert seen["payload"]["currency"] == "XTR"
@@ -222,21 +222,14 @@ def test_invoice_link_does_not_grant_premium_and_prices_match(client, monkeypatc
     get_settings.cache_clear()
 
 
-def test_payment_message_keeps_stars_and_names_sbp():
-    from app.bot import SBP_NOTE, offer_keyboard, pricing_text
+def test_telegram_digital_goods_use_only_stars():
+    from app.bot import offer_keyboard, pricing_text
 
-    text = pricing_text()
-    assert SBP_NOTE in text
-    assert "Stars" in text
-    assert "СБП" in text
-    labels = [button.text for row in offer_keyboard().inline_keyboard for button in row]
-    assert any("Stars" in label for label in labels)
-    assert any("СБП" in label for label in labels)
-    stars_at = next(index for index, label in enumerate(labels) if "Stars" in label)
-    sbp_at = next(index for index, label in enumerate(labels) if "СБП" in label)
-    assert stars_at < sbp_at
-    assert labels[-1] == "Карта или СБП"
-    assert "звёздами Telegram, это основной способ" in text
+    assert "Stars" in pricing_text()
+    assert "СБП" not in pricing_text()
+    buttons = [button for row in offer_keyboard().inline_keyboard for button in row]
+    assert [button.callback_data for button in buttons] == ["stars:month", "stars:year"]
+    assert all("Stars" in button.text for button in buttons)
 
 
 def test_replayed_charge_after_refund_does_not_restore_access(session):

@@ -4,8 +4,7 @@ import { api } from "../api";
 export const STARS_PRICES_PATH = "/api/payments/stars/prices";
 export const STARS_INVOICE_PATH = "/api/payments/stars/invoice";
 
-/** Muted hint under the card/SBP link. Remove this constant to drop the line. */
-export const CARD_SBP_HINT = "💡 Удобнее всего оплатить по СБП: быстро и без комиссии Telegram";
+export const CARD_SBP_HINT = "В кассе RollyPay выбери СБП или карту. Платёж разовый, без автопродления.";
 
 export type StarsPlan = "month" | "year";
 

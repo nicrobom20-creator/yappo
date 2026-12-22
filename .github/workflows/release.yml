@@ -35,10 +35,15 @@ jobs:
                   return res.read(2_000_000)
           def check():
               try:
-                  state = json.loads(read("/ready"))
+                  ready = read("/ready")
+                  state = json.loads(ready)
               except urllib.error.HTTPError as error:
                   return f"Render /ready HTTP {error.code}"
               except ValueError:
+                  if b'id="root"' in ready and b'/assets/index-' in ready:
+                      return "Render /ready served the frontend instead of the API"
+                  if b'<!doctype html' in ready.lower():
+                      return "Render /ready returned HTML instead of API status"
                   return "Render /ready did not return JSON"
               if not isinstance(state, dict) or state.get("ok") is not True:
                   return "Render is not ready"
@@ -52,6 +57,13 @@ jobs:
               asset = re.search(rb'src="(/assets/index-[\w-]+\.js)"', read("/"))
               if not asset or len(read(asset[1].decode())) <= 1024:
                   return "Mini App JavaScript failed to load"
+              offer = json.loads(read("/api/partners/offer"))
+              if not isinstance(offer, dict) or not offer.get("bot_username"):
+                  return "Partner portal API is not ready"
+              if offer.get("partners_bot_username"):
+                  print("::notice::Dedicated partner bot webhook confirmed by Yappo")
+              else:
+                  print("::warning::Dedicated partner bot is not confirmed, portal uses learner bot")
               return ""
           deadline = time.monotonic() + 570
           previous = None

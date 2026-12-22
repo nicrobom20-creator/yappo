@@ -1,5 +1,6 @@
 import logging
 import uuid
+from urllib.parse import urlencode
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -67,7 +68,14 @@ def create_local_payment(session: Session, user: User, plan: str, settings: Sett
     return payment
 
 
-async def create_rollypay_payment(payment: Payment, user: User, settings: Settings) -> dict:
+async def create_rollypay_payment(payment: Payment, user: User, settings: Settings, *, web_return: bool = False) -> dict:
+    def redirect(success: bool) -> str:
+        if not web_return:
+            return telegram_return_url(settings, "paid" if success else "fail")
+        path = "/gift" if payment.plan == "gift" else "/premium"
+        query = urlencode({"paid": int(success), "order_id": payment.order_id})
+        return f"{settings.webapp_url.rstrip('/')}{path}?{query}"
+
     if payment.plan == "year":
         description = "Yappo Premium · год"
     elif payment.plan == "gift":
@@ -81,8 +89,8 @@ async def create_rollypay_payment(payment: Payment, user: User, settings: Settin
         "description": description,
         "customer_id": str(user.telegram_id or user.id),
         "callback_url": settings.public_base_url.rstrip("/") + "/webhooks/rollypay",
-        "success_redirect_url": telegram_return_url(settings, "paid"),
-        "fail_redirect_url": telegram_return_url(settings, "fail"),
+        "success_redirect_url": redirect(True),
+        "fail_redirect_url": redirect(False),
         "metadata": {"user_id": user.id, "plan": payment.plan},
     }
     if settings.rollypay_test:
@@ -335,7 +343,7 @@ async def reconcile_payment(session: Session, payment: Payment, settings: Settin
     else:
         session.rollback()
     granted = result == "ok" and event["event_type"] == "payment.paid" and before != "paid"
-    if granted:
+    if granted and payment.plan != "gift":
         owner = session.get(User, payment.user_id)
         if owner is not None:
             try:

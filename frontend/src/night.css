@@ -291,6 +291,7 @@
 .speak-later { display: block; margin: 8px auto 0; background: none; border: 0; text-decoration: underline; }
 
 .paywall { text-align: center; background: radial-gradient(70% 35% at 20% 8%, rgba(139, 124, 255, 0.22), transparent 70%), #070a1c; }
+.paywall .nw-gold + .fine, .gift-screen .nw-gold + .fine { margin-top: 16px; }
 .paywall img.hero { width: 168px; margin: 12px auto 0; display: block; }
 .benefit { display: flex; gap: 10px; text-align: left; margin: 10px 0; }
 .benefit b { display: block; }

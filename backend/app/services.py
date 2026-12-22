@@ -1233,7 +1233,7 @@ def render_stats(stats: dict) -> str:
     )
 
 
-async def start_checkout(session: Session, user: User, plan: str) -> dict:
+async def start_checkout(session: Session, user: User, plan: str, *, web_return: bool = False) -> dict:
     settings = get_settings()
     if plan not in {"month", "year", "gift"}:
         raise ServiceError(400, "Неизвестный тариф")
@@ -1247,6 +1247,8 @@ async def start_checkout(session: Session, user: User, plan: str) -> dict:
             "available": False,
             "message": "Оплата скоро заработает",
         }
+    if settings.rollypay_api_key and is_demo_guest(user):
+        raise ServiceError(403, "Войди в постоянный аккаунт перед оплатой.")
     payment = create_local_payment(session, user, plan, settings)
     if plan == "gift" and not payment.gift_code:
         from app.engagement import new_gift_code
@@ -1262,18 +1264,17 @@ async def start_checkout(session: Session, user: User, plan: str) -> dict:
             "test": True,
             "amount": payment.amount,
             "plan": payment.plan,
-            "gift_code": payment.gift_code or "",
         }
     session.commit()
     try:
-        data = await create_rollypay_payment(payment, user, settings)
+        data = await create_rollypay_payment(payment, user, settings, web_return=web_return)
     except Exception:
         payment.status = "error"
         session.commit()
         raise ServiceError(502, "Не удалось создать платёж. Попробуй ещё раз.") from None
     payment.pay_url = str(data.get("pay_url") or "")
     payment.payment_id = str(data.get("payment_id") or "")
-    if not payment.pay_url:
+    if not payment.pay_url.startswith("https://"):
         payment.status = "error"
         session.commit()
         raise ServiceError(502, "Платёжка не вернула ссылку на оплату.")
@@ -1285,28 +1286,39 @@ async def start_checkout(session: Session, user: User, plan: str) -> dict:
         "test": payment.is_test,
         "amount": payment.amount,
         "plan": payment.plan,
-        "gift_code": payment.gift_code or "",
     }
 
 
 async def sync_checkout(session: Session, user: User, order_id: str = "") -> dict:
-    """Check every pending payment of this Telegram user. A browser guest is never credited."""
+    """Check one owned order on return, or reconcile open RollyPay orders for restore."""
     if is_demo_guest(user):
         return {
             "state": "guest",
-            "message": "Оплата получена, вернитесь в бот.",
+            "message": "Для проверки оплаты войди в аккаунт покупки.",
             "user": serialize_user(session, user),
         }
     settings = get_settings()
-    pending = list(session.scalars(
-        select(Payment).where(Payment.user_id == user.id, Payment.status == "pending").order_by(Payment.id.desc())
-    ))
+    owned = select(Payment).where(Payment.user_id == user.id, Payment.method == "rollypay")
     if order_id:
-        named = session.scalar(
-            select(Payment).where(Payment.user_id == user.id, Payment.order_id == order_id)
-        )
-        if named is not None and all(item.id != named.id for item in pending):
-            pending.append(named)
+        named = session.scalar(owned.where(Payment.order_id == order_id))
+        if named is None:
+            return {"state": "unknown", "message": "Счёт в этом аккаунте не найден."}
+        if named.status == "pending":
+            try:
+                await reconcile_payment(session, named, settings)
+            except Exception:
+                session.rollback()
+            session.refresh(named)
+            session.refresh(user)
+        if named.status == "paid":
+            state, message = "paid", "Оплата подтверждена."
+        elif named.status in {"canceled", "expired", "error", "refunded", "chargeback", "failed"}:
+            state, message = "failed", "Счёт закрыт."
+        else:
+            state, message = "waiting", "Ждём подтверждения оплаты."
+        return {"state": state, "message": message, "order_id": named.order_id,
+                "plan": named.plan, "user": serialize_user(session, user)}
+    pending = list(session.scalars(owned.where(Payment.status == "pending").order_by(Payment.id.desc())))
     saw_paid = False
     saw_failed = False
     saw_waiting = False
@@ -1325,7 +1337,7 @@ async def sync_checkout(session: Session, user: User, order_id: str = "") -> dic
             saw_waiting = True
     session.refresh(user)
     if saw_paid:
-        state, message = "paid", "Оплачено. Premium открыт."
+        state, message = "paid", "Оплата подтверждена."
     elif saw_waiting:
         state, message = "waiting", "Ждём оплату."
     elif saw_failed:
@@ -1335,7 +1347,7 @@ async def sync_checkout(session: Session, user: User, order_id: str = "") -> dic
         if latest is None:
             state, message = "idle", "Нет открытого счёта."
         elif latest.status == "paid":
-            state, message, last_order = "paid", "Оплачено. Premium открыт.", latest.order_id
+            state, message, last_order = "paid", "Оплата подтверждена.", latest.order_id
         elif latest.status in {"canceled", "expired", "error", "refunded", "chargeback"}:
             state, message, last_order = "failed", "Оплата не прошла.", latest.order_id
         else:

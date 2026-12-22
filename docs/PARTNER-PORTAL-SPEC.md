@@ -31,3 +31,13 @@
 - **Done in `39b534c`**: partner ledger — models partners, partner_links, partner_clicks, partner_accruals, partner_payouts; first-touch attribution, net revenue, hold, payouts (`backend/app/partners.py`, `tests/test_partners.py`).
 - **Done in `4db550a`**: partner cabinet frontend and admin «Партнёры» tab; endpoints `/api/partners/offer, /auth/widget, /auth/link, /me, /apply, /links, /requisites, /payouts`.
 - **Still to do**: replace widget/link auth with email/phone + password (above), partner_logins hardening, admin-bot notifications with buttons, USDT TON requisites if missing, `/partner` command + bot description, tests, deploy.
+
+## Подключение отдельного бота партнёров
+
+Сервер читает секрет `PARTNERS_BOT_TOKEN` при запуске. Поддержано также имя `YAPPO_PARTNERS_BOT_TOKEN`. Достаточно одного значения в секретах сервиса. Токен не нужен в клиенте, репозитории или CI. Требуются отдельный бот, HTTPS в `PUBLIC_BASE_URL`, рабочий `APP_SECRET` и `BOT_MODE=webhook`. Перед включением отключите старый polling, если он работает для этого бота. Telegram не сообщает о нём через getWebhookInfo.
+
+В режиме webhook сервер проверяет текущий адрес и регистрирует `/webhooks/partners` только при отсутствии другого адреса. Если ранее зарегистрирован другой адрес, автоматического переключения не будет. Смена бота для учеников и администратора не требуется. После проверки адреса публичное поле `partners_bot_username` в `GET /api/partners/offer` включает вход через нового бота на странице `/partners`. До этого доступен основной бот. Ссылки для привлечения учеников продолжают вести в учебный бот.
+
+В личной переписке доступны `/start`, `/cabinet` и `/partner Название канала`. Одноразовая ссылка действует 20 минут. Новые ссылки передают код во фрагменте адреса, чтобы он не попадал в HTTP-журнал. Старые ссылки с параметром запроса поддерживаются до истечения срока. Сессии, выданные через вход в кабинет, действуют только на маршрутах `/api/partners/`. Заявки по-прежнему рассматривает владелец. Ставки и правила выплат не менялись.
+
+Локальные проверки с имитацией Telegram описаны в `backend/tests/test_partners_bot.py` и `qa/checkout.py`. Для подтверждения запуска проверьте наличие имени отдельного бота в публичном предложении, вход в личном чате и переход на `/partners/dashboard`.

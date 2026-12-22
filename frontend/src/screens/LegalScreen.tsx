@@ -85,7 +85,7 @@ export function TermsPage() {
       </Section>
       <Section title="2. Что входит">
         <p>
-          Бесплатно: 3 урока и 5 сообщений ИИ-собеседнику в день. Новый аккаунт может один раз открыть 3 дня Premium без карты и без продления. Premium снимает эти дневные лимиты. Основной способ оплаты — Telegram Stars. Месяц — {starsMonth} Stars за 30 дней: подписка Telegram Stars, она продлевается сама каждые 30 дней. Отменить можно в любой момент в Telegram: Settings → My Stars / subscriptions. Оплаченный срок при отмене не сгорает. Год — {starsYear} Stars за 365 дней: разовый платёж без автопродления. Карта или СБП через RollyPay остаются запасным разовым платежом без автопродления: {rubMonth} ₽ за 30 дней или {rubYear} ₽ за 365 дней. Полный список тарифов — на странице <a href="/pricing">«Тарифы»</a>.
+          Бесплатно: 3 урока и 5 сообщений ИИ-собеседнику в день. Новый аккаунт может один раз открыть 3 дня Premium без карты и без продления. Premium снимает эти дневные лимиты. В Telegram оплата проходит в Stars. Месяц — {starsMonth} Stars за 30 дней: подписка Telegram Stars, она продлевается сама каждые 30 дней. Отменить можно в любой момент в Telegram: Settings → My Stars / subscriptions. Оплаченный срок при отмене не сгорает. Год — {starsYear} Stars за 365 дней: разовый платёж без автопродления. На сайте можно оплатить по СБП или картой через RollyPay без автопродления. {rubMonth} ₽ за 30 дней или {rubYear} ₽ за 365 дней. Полный список тарифов — на странице <a href="/pricing">«Тарифы»</a>.
         </p>
       </Section>
       <Section title="3. Доступ">
@@ -126,12 +126,12 @@ export function PricingPage() {
   const save = full && starsYear ? Math.max(0, Math.round((1 - starsYear / full) * 100)) : 0;
   return (
     <LegalShell title="Тарифы">
-      <p>Цены сервиса Yappo. Бот @YappoLang_Bot и Mini App. Premium оплачивается в первую очередь звёздами Telegram. Месяц в Stars продлевается сам. Год в Stars, а также карта и СБП — разовые платежи без автопродления.</p>
+      <p>На сайте Yappo оплата по СБП или картой через RollyPay. Месяц стоит {rubMonth} ₽, год — {rubYear} ₽. Оба тарифа без автопродления. В боте и Mini App оплата проходит в Telegram Stars.</p>
       <Section title="Бесплатно — 0 ₽">
         <ul>
           <li>3 урока в день;</li>
           <li>5 сообщений AI-собеседнику в день;</li>
-          <li>все 5 языков, карта и персонажи.</li>
+          <li>все 6 языков, карта и персонажи.</li>
         </ul>
       </Section>
       <Section title={`Yappo Premium на месяц — ${starsMonth} Stars за 30 дней`}>
@@ -154,10 +154,10 @@ export function PricingPage() {
       </Section>
       <Section title="Как оплатить">
         <p>
-          Основной способ — Telegram Stars: {starsMonth} Stars за 30 дней (подписка, продлевается каждые 30 дней, отмена в Telegram: Settings → My Stars / subscriptions) или {starsYear} Stars за 365 дней (разовый платёж без автопродления). Доступ открывается сразу после оплаты.
+          В Telegram можно оплатить звёздами. {starsMonth} Stars за 30 дней (подписка, продлевается каждые 30 дней, отмена в Telegram: Settings → My Stars / subscriptions) или {starsYear} Stars за 365 дней (разовый платёж без автопродления). Доступ открывается после подтверждения платежа.
         </p>
         <p>
-          Карта или СБП через RollyPay — запасной разовый платёж без автопродления: {rubMonth} ₽ за 30 дней или {rubYear} ₽ за 365 дней. Номер карты Yappo не хранит.
+          На сайте СБП или карта через RollyPay без автопродления. {rubMonth} ₽ за 30 дней или {rubYear} ₽ за 365 дней. Номер карты Yappo не хранит.
         </p>
         <p>
           Возврат и вопросы — команда /paysupport в боте и поддержка <a href={SUPPORT}>@vraelstudio</a>. Условия — в <a href="/terms">пользовательском соглашении</a> и <a href="/privacy">политике конфиденциальности</a>.

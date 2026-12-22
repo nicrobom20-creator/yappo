@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ApiError } from "../api";
 import "../partners.css";
@@ -7,6 +7,7 @@ const TOKEN = "yappo_partner_token";
 
 type Offer = {
   bot_username: string;
+  partners_bot_username?: string;
   share: string;
   hold_days: number;
   min_payout: string;
@@ -81,9 +82,12 @@ export function PartnersPage() {
     partnerApi<Offer>("/api/partners/offer").then(setOffer).catch(() => undefined);
   }, []);
 
+  const entering = useRef("");
   useEffect(() => {
-    const token = new URLSearchParams(location.search).get("token");
-    if (!token || !location.pathname.startsWith("/partners/enter")) return;
+    const token = new URLSearchParams(location.hash.slice(1)).get("token") || new URLSearchParams(location.search).get("token");
+    if (!token || entering.current === token || location.pathname !== "/partners/enter") return;
+    entering.current = token;
+    window.history.replaceState(window.history.state, "", location.pathname);
     partnerApi<{ token: string }>("/api/partners/auth/link", { method: "POST", body: JSON.stringify({ token }) })
       .then((data) => {
         localStorage.setItem(TOKEN, data.token);
@@ -91,7 +95,7 @@ export function PartnersPage() {
         navigate("/partners/dashboard", { replace: true });
       })
       .catch((error: Error) => setNote(error.message));
-  }, [location.pathname, location.search, navigate]);
+  }, [location.pathname, location.search, location.hash, navigate]);
 
   useEffect(() => {
     if (!authed || page === "landing") return;
@@ -124,7 +128,8 @@ export function PartnersPage() {
   }, [navigate]);
 
   const bot = offer?.bot_username || "YappoLang_Bot";
-  const botHref = `https://t.me/${bot}?start=partner`;
+  const partnerBot = offer?.partners_bot_username || bot;
+  const botHref = `https://t.me/${partnerBot}?start=partner`;
 
   return (
     <div className="partners">
@@ -149,7 +154,8 @@ export function PartnersPage() {
           </div>
         )}
       </header>
-      {page === "landing" && <Landing offer={offer} bot={bot} authed={authed} onApply={() => navigate(authed ? "/partners/dashboard" : botHref)} />}
+      {page === "landing" && note && <p className="p-muted" role="status">{note}</p>}
+      {page === "landing" && <Landing offer={offer} bot={bot} authed={authed} onApply={() => authed ? navigate("/partners/dashboard") : window.location.assign(botHref)} />}
       {page !== "landing" && (
         <div className="p-layout">
           <aside className="p-side">
@@ -165,7 +171,7 @@ export function PartnersPage() {
           </aside>
           <main className="p-main">
             {note && <p className="p-muted">{note}</p>}
-            {!authed && <p>Войдите через бота: отправьте /partner в @{bot}. Придёт одноразовая ссылка.</p>}
+            {!authed && <p>Войдите через бота: откройте <a href={botHref}>@{partnerBot}</a>. Придёт одноразовая ссылка.</p>}
             {authed && profile?.status !== "active" && page !== "materials" && (
               <ApplyForm
                 status={profile?.status || ""}
@@ -254,7 +260,7 @@ function Landing({ offer, bot, authed, onApply }: { offer: Offer | null; bot: st
             <button type="button" className="p-tg" onClick={onApply}>{authed ? "Открыть кабинет" : "Стать партнёром"}</button>
             <a className="p-ghost" href="#calc">Посчитать доход</a>
           </div>
-          <p className="p-muted">Вход через Telegram за минуту. Заявка рассматривается в течение суток. Если виджет не открылся, напишите /partner боту @{bot}.</p>
+          <p className="p-muted">Вход через Telegram за минуту. Заявка рассматривается в течение суток. Если виджет не открылся, напишите /partner боту @{offer?.partners_bot_username || bot}.</p>
           <Widget bot={bot} />
           <div className="p-stats">
             <div><b className="h">50%</b><div className="p-muted">от чистой выручки</div></div>

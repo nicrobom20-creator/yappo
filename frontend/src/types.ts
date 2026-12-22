@@ -22,6 +22,7 @@ export interface PublicLanguage {
 export interface PublicConfig {
   bot_username: string;
   prices: { month: string; year: string };
+  stars?: { month: number; year: number };
   limits: { lessons: number; chat: number };
   demo: boolean;
   mascots: PublicMascot[];

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
+import { AccountFields } from "../components/AccountFields";
 import { Companion } from "../components/Companion";
 import { Atmosphere, GoldButton } from "../components/World";
 import { useApp } from "../state";
@@ -130,6 +131,19 @@ export function SettingsScreen() {
         <div className="mt-6">
           <GoldButton onClick={save} disabled={busy}>{busy ? "Сохраняем…" : "Сохранить"}</GoldButton>
         </div>
+        {user?.has_telegram && !user.email && (
+          <details className="glass mt-5 p-4">
+            <summary>Привязать почту для входа на других устройствах</summary>
+            <p className="my-2 text-sm">Придумай пароль для Yappo. Прогресс и Premium останутся в этом аккаунте.</p>
+            <AccountFields optional loginMode={false} busy={busy} onSubmit={fields => {
+              setBusy(true);
+              void api<User>("/api/auth/link", { method: "POST", body: JSON.stringify(fields) })
+                .then(next => { setUser(next); notify("Почта привязана"); })
+                .catch((error: Error) => notify(error.message))
+                .finally(() => setBusy(false));
+            }} />
+          </details>
+        )}
       </div>
     </Atmosphere>
   );

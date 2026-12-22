@@ -1,0 +1,89 @@
+"""Loopback only. No real payment provider, Stars invoice or Telegram token."""
+import os
+import uuid
+from shutil import which
+
+from playwright.sync_api import sync_playwright, expect
+
+BASE = "http://127.0.0.1:3033"
+
+
+def check(browser):
+    p = browser.new_page(viewport={"width": 375, "height": 812}, is_mobile=True, has_touch=True)
+    p.set_default_timeout(7000)
+    errors, requests = [], []
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    p.route("https://**", lambda r: r.abort())
+    email = uuid.uuid4().hex + "@example.com"
+    password = uuid.uuid4().hex
+    auth = p.request.post(BASE + "/api/auth/register", data={"email": email, "password": password}).json()
+    headers = {"Authorization": "Bearer " + auth["token"]}
+    assert p.request.post(BASE + "/api/onboarding", headers=headers, data=dict(
+        language="en", mascot="parrot", daily_goal=10, timezone="UTC", age_band="teen", consent_terms=True)).ok
+
+    def checkout(route):
+        requests.append(route.request.post_data_json)
+        route.fulfill(json={"pay_url": "https://checkout.example/pay", "order_id": "test"})
+
+    p.route("**/api/billing/checkout", checkout)
+    p.route("https://checkout.example/pay", lambda r: r.fulfill(content_type="text/html", body="test"))
+    p.add_init_script('window.Telegram = {WebApp: {platform: "unknown", initData: "", ready(){}, expand(){}}}')
+    p.goto(BASE + "/premium")
+    p.get_by_text("Войти по почте").click()
+    p.locator("#yappo-email").fill(email)
+    p.locator("#yappo-password").fill(password)
+    p.get_by_role("button", name="Войти", exact=True).click()
+    for plan, price in (("year", "1 999"), ("month", "199"), ("gift", "199")):
+        if plan != "year":
+            p.goto(BASE + ("/gift" if plan == "gift" else "/premium"))
+        if plan == "month":
+            p.locator(".plan-card").first.click()
+        button = p.get_by_role("button", name="Оплатить по СБП")
+        expect(button).to_contain_text(price + " ₽")
+        expect(p.get_by_text("В кассе RollyPay", exact=False)).to_be_visible()
+        if plan == "year" and os.getenv("CHECKOUT_SCREENSHOT"):
+            p.wait_for_timeout(600)
+            p.screenshot(path=os.environ["CHECKOUT_SCREENSHOT"], full_page=True)
+        button.click()
+        p.wait_for_url("https://checkout.example/pay")
+        assert requests[-1] == {"plan": plan, "return_to": "web"}
+    p.goto(BASE + "/premium?paid=1&order_id=unknown")
+    expect(p.get_by_text("Счёт не найден", exact=False)).to_be_visible()
+    assert "Оплата подтверждена" not in p.locator("body").inner_text()
+    p.route("**/api/billing/sync", lambda r: r.fulfill(json={
+        "order_id": "gift1", "state": "paid", "plan": "gift"}))
+    p.route("**/api/gifts?order_id=gift1", lambda r: r.fulfill(json={"link": "https://example.com/gift1"}))
+    p.goto(BASE + "/gift?paid=1&order_id=gift1")
+    expect(p.get_by_text("https://example.com/gift1")).to_be_visible()
+    p.goto(BASE + "/premium")
+    p.evaluate('window.Telegram.WebApp.platform = "ios"')
+    p.locator(".plan-card").first.click()
+    expect(p.get_by_role("button", name="Оплатить · 150 Stars")).to_be_visible()
+    assert "СБП" not in p.locator("body").inner_text()
+    assert len(requests) == 3 and not errors, (requests, errors)
+    # Even in React StrictMode the one-time partner login link must be consumed just once.
+    exchanges = []
+    p.route("**/api/partners/offer", lambda r: r.fulfill(json={
+        "bot_username": "ExampleLearningBot", "partners_bot_username": "ExamplePartnersBot"}))
+    p.goto(BASE + "/partners")
+    expect(p.locator("a.p-tg")).to_have_attribute("href", "https://t.me/ExamplePartnersBot?start=partner")
+
+    def exchange(route):
+        exchanges.append(route.request.post_data_json)
+        route.fulfill(json={"token": "local-portal-only"})
+
+    p.route("**/api/partners/auth/link", exchange)
+    p.route("**/api/partners/me", lambda r: r.fulfill(json={"status": "pending"}))
+    p.goto(BASE + "/partners/enter#token=local-only")
+    p.wait_for_url(BASE + "/partners/dashboard")
+    expect(p.get_by_text("Обзор", exact=True).first).to_be_attached()
+    assert exchanges == [{"token": "local-only"}] and not errors, (exchanges, errors)
+    print("OK: partner bot link and one-time cabinet login")
+    print("OK: email sign-in, year/month/gift hosted checkout, unknown order, gift return, Telegram Stars")
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=which("chromium") or which("google-chrome"), args=["--no-sandbox"])
+        check(browser)
+        browser.close()

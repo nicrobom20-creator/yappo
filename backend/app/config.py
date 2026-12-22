@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +15,10 @@ class Settings(BaseSettings):
     public_base_url: str = "http://localhost:8000"
     admin_telegram_id: int = 0
     admin_bot_token: str = ""
+    partners_bot_token: str = Field(
+        default="", repr=False,
+        validation_alias=AliasChoices("PARTNERS_BOT_TOKEN", "YAPPO_PARTNERS_BOT_TOKEN", "partners_bot_token"),
+    )
     owner_telegram_id: int = 0
     yappo_channel: str = "@yappolang"
     app_secret: str = "dev-only-change-me"

@@ -135,10 +135,11 @@ export function App() {
       </Splash>
     );
   }
-  if (!user || !user.onboarded) {
+  const guestSignIn = Boolean(user?.is_guest && ["/premium", "/gift"].includes(location.pathname) && location.search === "?signin=1");
+  if (guestSignIn || !user || !user.onboarded) {
     return (
       <Suspense fallback={<Splash label="Собираем карту…" />}>
-        <div className="night mx-auto min-h-dvh max-w-[480px]"><Onboarding />
+        <div className="night mx-auto min-h-dvh max-w-[480px]"><Onboarding guestSignIn={guestSignIn} />
           {toast && <div role="status" className="fixed inset-x-4 bottom-6 z-50 mx-auto max-w-sm rounded-xl bg-ink p-3 text-center text-cream">{toast}</div>}
         </div>
       </Suspense>

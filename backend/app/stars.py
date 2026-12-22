@@ -83,8 +83,8 @@ async def telegram_api(token: str, method: str, payload: dict) -> dict:
     return data
 
 
-async def create_stars_invoice(session: Session, user: User, plan: str) -> str:
-    """Create a pending Stars invoice and return the Telegram link. Does not grant Premium."""
+async def create_stars_invoice(session: Session, user: User, plan: str) -> tuple[str, str]:
+    """Create a pending Stars invoice and return the Telegram link and order ID. Does not grant Premium."""
     settings = get_settings()
     if plan not in {"month", "year", "gift"}:
         raise ServiceError(400, "Неизвестный тариф")
@@ -142,7 +142,7 @@ async def create_stars_invoice(session: Session, user: User, plan: str) -> str:
         raise ServiceError(502, "Telegram не вернул ссылку на счёт")
     payment.pay_url = link
     session.commit()
-    return link
+    return link, payment.order_id
 
 
 def _matches_stars(payment: Payment, amount: int) -> bool:

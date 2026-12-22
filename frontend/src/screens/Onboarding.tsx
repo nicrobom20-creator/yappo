@@ -1,5 +1,6 @@
 import { motion } from "framer-motion";
-import { useState, type FormEvent } from "react";
+import { AccountFields } from "../components/AccountFields";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError, api, deviceId, haptic, readInitData, readStartParam } from "../api";
 import { Companion } from "../components/Companion";
@@ -36,14 +37,15 @@ interface Question {
   options: string[];
 }
 
-export function Onboarding() {
-  const { config, user, setUser, notify } = useApp();
+export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
+  const { config, user: current, setUser, notify } = useApp();
+  const user = guestSignIn ? null : current;
   const navigate = useNavigate();
   const telegramTrial = Boolean(user?.has_telegram && !user?.is_guest);
   const { starsPrices, starsPricesState } = useStarsPrices();
   const rubMonth = rubPrice(config?.prices.month);
   const rubYear = rubPrice(config?.prices.year);
-  const [phase, setPhase] = useState<Phase>("age");
+  const [phase, setPhase] = useState<Phase>(guestSignIn ? "account" : "age");
   const [age, setAge] = useState<AgeBand | "">("");
   const [termsOk, setTermsOk] = useState(false);
   const [voiceOk, setVoiceOk] = useState(false);
@@ -58,7 +60,7 @@ export function Onboarding() {
   const [quizAt, setQuizAt] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [result, setResult] = useState<{level: string; correct: number; total: number} | null>(null);
-  const [loginMode, setLoginMode] = useState(false);
+  const [loginMode, setLoginMode] = useState(guestSignIn);
   const [busy, setBusy] = useState(false);
   const inTelegram = Boolean(readInitData() || window.Telegram?.WebApp?.initData);
   const mascotNow = (user?.mascot || mascot) as MascotId;
@@ -158,7 +160,10 @@ export function Onboarding() {
     });
     localStorage.setItem("yappo_token", auth.token);
     setUser(auth.user);
-    setPhase("trial");
+    if (!auth.user.onboarded) {
+      if (age && termsOk) await finish(false);
+      else setPhase("age");
+    }
   }
 
   async function demo() {
@@ -172,6 +177,10 @@ export function Onboarding() {
   }
 
   async function beginFirstLesson(trial: boolean) {
+    if (!user && !inTelegram && !config?.demo) {
+      setPhase("account");
+      return;
+    }
     setBusy(true);
     try {
       haptic("light");
@@ -276,6 +285,9 @@ export function Onboarding() {
           )}
         </div>
         <button type="button" className="nw-go" disabled={!ageReady} onClick={() => setPhase("langs")}>Поехали</button>
+        {!user && !inTelegram && (
+          <button type="button" className="nw-ghost" onClick={() => { setLoginMode(true); setPhase("account"); }}>Войти по почте</button>
+        )}
         <p className="fine">Если вам нет 14 лет, занятия пойдут в детском режиме — темы спокойнее, и нужен взрослый рядом.</p>
       </div>
     );
@@ -372,14 +384,18 @@ export function Onboarding() {
                 loginMode={loginMode}
                 optional={inTelegram || Boolean(user)}
                 busy={busy}
-                onSubmit={(fields) => void ensureAccount(fields).catch((error: Error) => notify(error.message))}
+                onSubmit={(fields) => {
+                  setBusy(true);
+                  void ensureAccount(fields).catch((error: Error) => notify(error.message)).finally(() => setBusy(false));
+                }}
               />
+              {!user && <button type="button" className="text-sm" onClick={() => guestSignIn ? navigate(-1) : setPhase(age ? "time" : "age")}>Назад</button>}
               {!user && (
                 <button type="button" className="text-sm text-gold2" onClick={() => setLoginMode((value) => !value)}>
                   {loginMode ? "Нет аккаунта — зарегистрироваться" : "Уже есть аккаунт — войти"}
                 </button>
               )}
-              {!user && config?.demo && !inTelegram && (
+              {!user && ageReady && config?.demo && !inTelegram && (
                 <button type="button" className="text-sm text-cream/60" onClick={() => void demo().catch((error: Error) => notify(error.message))}>Демо без почты</button>
               )}
             </div>
@@ -397,16 +413,10 @@ export function Onboarding() {
                   <>
                     <StarsAmount state={starsPricesState} value={starsPrices.month} /> в месяц или{" "}
                     <StarsAmount state={starsPricesState} value={starsPrices.year} /> в год
-                    {rubMonth !== "—" && (
-                      <>
-                        {" "}(картой или СБП: <span className="whitespace-nowrap">{rubMonth} ₽</span> в месяц или{" "}
-                        <span className="whitespace-nowrap">{rubYear} ₽</span> в год)
-                      </>
-                    )}
                     .
                   </>
                 ) : (
-                  <>{rubMonth} ₽ в месяц или {rubYear} ₽ в год.</>
+                  <>СБП или карта через RollyPay. {rubMonth} ₽ за месяц или {rubYear} ₽ за год без автопродления.</>
                 )}
               </p>
             </div>
@@ -440,90 +450,12 @@ export function Onboarding() {
           )}
           {phase === "trial" && !telegramTrial && (
             <>
-              <GoldButton onClick={() => navigate("/premium")}>Смотреть Premium</GoldButton>
+              <GoldButton onClick={() => void finish(false).then(() => navigate("/premium"))}>Смотреть Premium</GoldButton>
               <button type="button" className="text-sm text-gold2" disabled={busy} onClick={() => void finish(false)}>Начать бесплатно</button>
             </>
           )}
         </div>
       </div>
     </div>
-  );
-}
-
-function AccountFields({
-  loginMode,
-  optional,
-  busy,
-  onSubmit,
-}: {
-  loginMode: boolean;
-  optional: boolean;
-  busy: boolean;
-  onSubmit: (fields: { email: string; password: string; name: string }) => void;
-}) {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [name, setName] = useState("");
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    onSubmit({ email: email.trim(), password, name: name.trim() });
-  }
-
-  return (
-    <form className="grid gap-2" onSubmit={submit} autoComplete="on">
-      <label className="text-xs text-cream/60" htmlFor="yappo-email">
-        {optional ? "Почта, если хочешь привязать" : "Почта"}
-      </label>
-      <input
-        id="yappo-email"
-        name="email"
-        className="field"
-        type="email"
-        inputMode="email"
-        autoComplete="email"
-        autoCapitalize="none"
-        autoCorrect="off"
-        spellCheck={false}
-        enterKeyHint="next"
-        placeholder="name@example.com"
-        value={email}
-        onChange={(event) => setEmail(event.target.value)}
-      />
-      <label className="text-xs text-cream/60" htmlFor="yappo-password">Пароль</label>
-      <input
-        id="yappo-password"
-        name="password"
-        className="field"
-        type="password"
-        autoComplete={loginMode ? "current-password" : "new-password"}
-        autoCapitalize="none"
-        autoCorrect="off"
-        spellCheck={false}
-        enterKeyHint={loginMode ? "done" : "next"}
-        placeholder="От 8 символов"
-        value={password}
-        onChange={(event) => setPassword(event.target.value)}
-      />
-      {!loginMode && (
-        <>
-          <label className="text-xs text-cream/60" htmlFor="yappo-name">Имя</label>
-          <input
-            id="yappo-name"
-            name="name"
-            className="field"
-            type="text"
-            autoComplete="name"
-            enterKeyHint="done"
-            placeholder="Как к тебе обращаться"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </>
-      )}
-      <GoldButton type="submit" disabled={busy || !email.trim() || password.length < 8}>
-        {loginMode ? "Войти" : optional ? "Привязать почту" : "Создать аккаунт"}
-      </GoldButton>
-    </form>
   );
 }
