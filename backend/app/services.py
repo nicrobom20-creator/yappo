@@ -16,6 +16,7 @@ from app.locking import locked_row
 from app.clock import naive_utc
 from app.config import get_settings
 from app.leveling import resolve_band, boss_steps, effective_band, hint_for, is_city_boss, steps_for, story_lines
+from app.first_encounters import REPLIES, with_context
 from app.content import (
     LANGUAGES,
     MASCOTS,
@@ -689,7 +690,7 @@ def lesson_payload(session: Session, user: User, lesson_id: str) -> dict:
     meta = language_meta(user.language)
     chapter = chapter_by_id(node["chapter_id"])
     band = effective_band(user, chapter["index"] if chapter else 1)
-    steps = shuffle_steps(steps_for(node["id"], user))
+    steps = [with_context(user.language, step) for step in shuffle_steps(steps_for(node["id"], user))]
     boss = is_city_boss(node)
     if boss:
         steps = steps + boss_steps(node, user)
@@ -711,6 +712,7 @@ def lesson_payload(session: Session, user: User, lesson_id: str) -> dict:
 # This practice question has no reward of its own. Completion still requires
 # the server-issued comprehension check for this exact scene and learner.
 _CAFE_REPLIES = {
+    **REPLIES,
     "Hello! What can I get you?": (
         "Привет! Что вам принести?", "Как попросить кофе с собой?",
         "A coffee to go, please.", "A coffee for here, please.",
@@ -755,7 +757,7 @@ def story_payload(session: Session, user: User, story_id: str) -> dict:
         "title": node["title"],
         **_node_place(chapter),
         "lines": lines,
-        "practice": _cafe_practice(lines) if story_id == "en-1-story" else None,
+        "practice": _cafe_practice(lines) if story_id == f"{user.language}-1-story" else None,
         "xp": node["xp"],
         "band": effective_band(user, chapter["index"] if chapter else 1),
     }

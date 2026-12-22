@@ -41,6 +41,10 @@ def exercise(browser, code, name):
                     wrong = next(op["text"] for op in task["options"] if op["id"] != task["answer"])
                     label(wrong).click()
                     label(task["hint"]).wait_for()
+                    if code == "en":
+                        p.set_viewport_size({"width": 320, "height": 530})
+                        assert p.locator(".cafe-foot").evaluate("el => el.getBoundingClientRect().bottom <= innerHeight")
+                        p.set_viewport_size({"width": 360, "height": 740})
                     label(right).click()
                     label("Дальше").click()
                 else:
@@ -53,6 +57,10 @@ def exercise(browser, code, name):
         p.locator("fieldset").get_by_text(spoken, exact=True).click()
         label("Проверить").click()
         label("Сцена пройдена").wait_for()
+        if code == "en":
+            p.set_viewport_size({"width": 320, "height": 530})
+            assert label("Дальше по тропе").evaluate("el => el.getBoundingClientRect().bottom <= innerHeight")
+            p.set_viewport_size({"width": 360, "height": 740})
         assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         token = p.evaluate('localStorage.getItem("yappo_token")')
         me = p.request.get(BASE+"/api/me", headers={"Authorization": "Bearer "+token}).json()
@@ -65,7 +73,21 @@ def exercise(browser, code, name):
             if step["type"] == "vocab":
                 translations[f'Что значит «{step["word"]}»?'] = step["translation"]
                 label(step["word"]).wait_for()
-                label("Запомнил").click()
+                task = step["context"]
+                if "pictures" in task:
+                    assert p.locator(".learn-pictures img").count() == 2
+                    p.locator(".learn-pictures img").evaluate_all("imgs => Promise.all(imgs.map(img => img.decode()))")
+                if code == "en" and len(translations) == 1:
+                    label(task["options"][1-task["answer"]]).click()
+                    label(task["explanation"]).wait_for()
+                    label("Ещё раз").click()
+                    assert not label("Дальше").is_visible()
+                label(task["options"][task["answer"]]).click()
+                if code == "en":
+                    p.set_viewport_size({"width": 320, "height": 530})
+                    assert label("Дальше").evaluate("el => el.getBoundingClientRect().bottom <= innerHeight")
+                    p.set_viewport_size({"width": 360, "height": 740})
+                label("Дальше").click()
             else:
                 assert step["type"] == "choice"
                 right = step["options"][step["answer"]]
@@ -73,10 +95,26 @@ def exercise(browser, code, name):
                 p.locator("button.choice-btn").filter(has_text=right).first.click()
                 label("Проверить").click()
                 label("Дальше").click()
-        p.locator("fieldset").first.wait_for()
-        for question in p.locator("fieldset").all():
+        label("Проверка понимания").wait_for()
+        question = p.locator("fieldset")
+        missed = None
+        while True:
             prompt = question.locator("legend").inner_text()
-            question.get_by_text(translations[prompt], exact=True).click()
+            right = translations[prompt]
+            if code == "en" and missed is None:
+                missed = prompt
+                question.locator("button").filter(has_not_text=right).first.click()
+            else:
+                question.get_by_text(right, exact=True).click()
+            if label("Проверить").is_visible():
+                break
+            label("Дальше").click()
+        if missed:
+            label("Проверить").click()
+            label("Ещё одна попытка").wait_for()
+            assert question.locator("legend").inner_text() == missed
+            question.get_by_text(translations[missed], exact=True).click()
+            assert not label("Дальше").is_visible()
         if code == "zh":
             p.route("**/api/lessons/*/complete", lambda r: r.abort(), times=1)
             label("Проверить").click()
@@ -92,7 +130,7 @@ def exercise(browser, code, name):
             assert p.evaluate('localStorage.getItem("yappo_token")') == token
             p.unroute("**/api/me")
             label("Ещё раз").click()
-            label("Запомнил").wait_for()
+            label("Показать перевод").wait_for()
         assert not errors, errors
         print(code, "OK", flush=True)
     except Exception:

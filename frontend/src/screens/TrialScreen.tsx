@@ -1,22 +1,21 @@
-import { useLessonVoice } from "../lib/lessonVoice";
+import { LessonStage, Options } from "../components/LessonStage";
+import { isMuted } from "../lib/sound";
 import { StudyCheck, type Completion } from "../components/StudyCheck";
-import { AnimatePresence, motion } from "framer-motion";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Fire, Lightbulb, Play, Star } from "../components/icons";
+import { motion } from "framer-motion";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fire, Lightbulb, Check, Star } from "../components/icons";
 import { useNavigate, useParams } from "react-router-dom";
 import { ApiError, api, haptic } from "../api";
 import { CityScene } from "../components/CityScene";
-import { Character } from "../components/Character";
 import { Companion } from "../components/Companion";
 import { GoalRing, TopStats } from "../components/Shell";
 import { SentenceGame } from "../components/SentenceGame";
 import { SpeakGate } from "../components/SpeakGate";
-import { GoldButton, StarBurst } from "../components/World";
+import { GoldButton } from "../components/World";
 import { StarsPayActions, StarsPlanTiles, useStarsCheckout, useStarsPrices } from "../components/StarsCheckout";
 import type { StarsPlan } from "../lib/stars";
 import { lessonLimitBlocked } from "../lib/lessonGate";
 import { markUnlock, prefersReducedMotion } from "../lib/motion";
-import { gentleLine, praiseLine } from "../lib/praise";
 import { chime, phraseHit, preloadSpeech, speakAloud, stopSpeech } from "../lib/speech";
 import { completeBubble, daysWord } from "../lib/world";
 import { useApp } from "../state";
@@ -25,7 +24,6 @@ import type { Lesson, MascotId, Step } from "../types";
 export function TrialScreen() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
-  const talking = useLessonVoice();
   const { user, setUser, notify } = useApp();
   const [lesson, setLesson] = useState<Lesson | null>(null);
   const [blocked, setBlocked] = useState("");
@@ -34,9 +32,6 @@ export function TrialScreen() {
   const [checked, setChecked] = useState(false);
   const [matched, setMatched] = useState<number[]>([]);
   const [leftPick, setLeftPick] = useState<number | null>(null);
-  const [built, setBuilt] = useState<string[]>([]);
-  const [pool, setPool] = useState<string[]>([]);
-  const [heard, setHeard] = useState("");
   const [typed, setTyped] = useState("");
   const [note, setNote] = useState("");
   const [hintText, setHintText] = useState("");
@@ -48,7 +43,6 @@ export function TrialScreen() {
   const [hearts, setHearts] = useState(5);
   const [praise, setPraise] = useState("");
   const [clock, setClock] = useState(0);
-  const [burst, setBurst] = useState(0);
   const [checking, setChecking] = useState(false);
   const [done, setDone] = useState<{ xp: number; extra: number; replay?: boolean; next?: { id: string; kind: string; title: string } | null } | null>(null);
   const [forceLoad, setForceLoad] = useState(0);
@@ -101,24 +95,19 @@ export function TrialScreen() {
   const step = lesson?.steps[index];
   const rightOrder = useMemo(() => (step?.type === "match" ? shuffle(step.pairs?.map((_, i) => i) || []) : []), [step]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setPraise("");
     setPicked(null);
     setChecked(false);
     setMatched([]);
     setLeftPick(null);
-    setBuilt([]);
-    setHeard("");
     setTyped("");
     setNote("");
     setHintText("");
     setHintStage(0);
     setHidden([]);
     setHintPair(null);
-    if (step?.type === "build") {
-      setPool(shuffle([...(step.answer as string[]), ...(step.extra || [])]));
-    }
-    if (step?.type === "vocab" || step?.type === "listen" || step?.type === "dictate") {
+    if (!isMuted() && (step?.type === "vocab" || step?.type === "listen" || step?.type === "dictate")) {
       const spoken = step.tts || step.word || step.phrase || "";
       void speakAloud(spoken, lesson?.tts || "en-US");
       const upcoming = lesson?.steps[index + 1];
@@ -155,7 +144,6 @@ export function TrialScreen() {
     setUser(result.user);
     markUnlock(id, result.next?.id);
     if (result.unlocked_achievements?.length) notify(result.unlocked_achievements[0].title);
-    setBurst((value) => value + 1);
     chime(result.user.level > learner.level ? "level" : "win");
     haptic("success");
     const extra = (result.quests || []).reduce((total, item) => total + item.xp, 0);
@@ -172,11 +160,10 @@ export function TrialScreen() {
     } else setIndex(value => value === index ? index + 1 : value);
   }
 
-  function wrong(line = gentleLine(learner.name)) {
+  function wrong(line = "Разберём вместе") {
     setCombo(0);
     setPraise(line);
-    chime("bad");
-    haptic("error");
+    haptic("light");
     if (step && ["choice", "gap", "speed"].includes(step.type) && typeof step.answer === "number") {
       const back = step.options?.[step.answer];
       if (step.prompt && back) {
@@ -187,8 +174,7 @@ export function TrialScreen() {
 
   function right(line?: string) {
     setCombo(value => value + 1);
-    setPraise(line || praiseLine(combo + 1, learner.name));
-    setBurst((value) => value + 1);
+    setPraise(line || "Верно!");
     chime("ok");
     haptic("success");
   }
@@ -203,11 +189,13 @@ export function TrialScreen() {
     advance();
   }
 
-  function checkChoice() {
-    if (!step || picked == null || checked) return;
+  function checkChoice(selection: number | null) {
+    if (!step || selection == null || checked) return;
+    setPicked(selection);
     window.clearInterval(speedTimer.current);
     setChecked(true);
-    if (picked === step.answer) right();
+    stopSpeech();
+    if (selection === (step.context?.answer ?? step.answer)) right();
     else wrong();
   }
 
@@ -245,8 +233,9 @@ export function TrialScreen() {
     if (!beat) return;
     setChecked(true);
     setNote(beat.note);
+    setPicked(beatIndex);
     if (beat.best) right();
-    else wrong(beat.note);
+    else wrong();
   }
 
   /**
@@ -384,34 +373,27 @@ export function TrialScreen() {
     );
   }
 
-  const pose = done || (praise && combo > 0) ? "celebrate" : praise ? "think"
-    : picked !== null || leftPick !== null || typed.length ? "listen"
-    : hintText || talking ? "point" : index === 0 ? "wave" : "idle";
-  const hintsRemain = hintsLeft ?? Math.max(0, (user.usage.hints_limit ?? 5) - (user.usage.hints ?? 0));
 
-  return (
+  if (done) return (
     <div className="relative min-h-dvh overflow-hidden">
       <CityScene language={user.language} cityKey={lesson.city} lesson />
-      <StarBurst token={burst} />
       <TopStats
-        title={done ? "Урок пройден" : lesson.title}
+        title={"Урок пройден"}
         subtitle={`${lesson.city_name || user.city || "Путь"} · Уровень ${user.level}`}
         xp={user.xp}
         streak={user.streak}
         onBack={() => navigate("/")}
       />
-      {done && (
         <motion.div
           className="complete-screen"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
         >
-          {!prefersReducedMotion() && <Confetti />}
           <motion.div
             className="mb-3 h-48 w-48"
-            initial={prefersReducedMotion() ? false : { x: -160, y: 30 }}
-            animate={{ x: 0, y: 0 }}
-            transition={{ type: "spring", stiffness: 70, damping: 14 }}
+            initial={prefersReducedMotion() ? false : { y: 8, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            transition={{ duration: .22 }}
           >
             <Companion studio outfits={user.outfits} mascot={mascot} pose="celebrate" />
           </motion.div>
@@ -455,290 +437,89 @@ export function TrialScreen() {
             </GoldButton>
           </div>
         </motion.div>
-      )}
-      <div className={done ? "hidden" : "lesson-dock absolute inset-x-0 bottom-0 z-20 flex flex-col items-center px-3 pb-[max(16px,env(safe-area-inset-bottom))]"}>
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={done ? "done" : index}
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            className="play-card mb-3 w-full"
-          >
-            {lesson.boss && !done && (
-              <div className="mb-2 text-center text-[11px] uppercase tracking-[0.16em] text-gold2">Финал города</div>
-            )}
-            {combo > 1 && !done && (
-              <div className="combo-pop mb-2 text-center text-sm text-gold2">Серия {combo}</div>
-            )}
-            <div className="lesson-coach">
-              <Character studio outfits={user.outfits} mascot={mascot} pose={pose} talking={talking} className="lesson-actor" />
-              <div className={praise ? (combo > 0 ? "result-ok" : "result-bad") : "text-sm text-cream/80"} aria-live="polite">
-                {praise || stepHelp(step.type)}
-              </div>
-            </div>
-            {done ? (
-              <div className="text-center">
-                <div className="font-display text-2xl">+{done.xp} XP</div>
-                <p className="mt-1 text-sm text-cream/75">Дальше — следующий урок на карте.</p>
-              </div>
-            ) : step.type === "speed" ? (
-              <div>
-                <div className="mb-2 text-center text-sm text-gold2">{clock} с</div>
-                <StepBody
-                  step={step}
-                  picked={picked}
-                  checked={checked}
-                  onPick={pickOption}
-                  matched={matched}
-                  leftPick={leftPick}
-                  onLeft={setLeftPick}
-                  rightOrder={rightOrder}
-                  onRight={onMatchRight}
-                  built={built}
-                  pool={pool}
-                  onTake={(token) => {
-                    setPool((items) => items.filter((item) => item !== token));
-                    setBuilt((items) => [...items, token]);
-                  }}
-                  onDrop={(token) => {
-                    setBuilt((items) => items.filter((item) => item !== token));
-                    setPool((items) => [...items, token]);
-                  }}
-                  heard={heard}
-                  hidden={hidden}
-                  hintPair={hintPair}
-                  onPlay={() => speakAloud(step.tts || step.word || step.phrase || "", lesson.tts)}
-                  onSlow={() => speakAloud(step.tts || step.word || step.phrase || "", lesson.tts, 0.75)}
-                />
-              </div>
-            ) : step.type === "dictate" ? (
-              <div>
-                <div className="font-display text-xl leading-tight">{step.prompt}</div>
-                <div className="mt-2 flex gap-3">
-                  <button type="button" className="text-xs text-gold2" onClick={() => void speakAloud(step.phrase || "", lesson.tts)}><Play size={12} weight="fill" className="inline" /> ещё раз</button>
-                  <button type="button" className="text-xs text-gold2" onClick={() => void speakAloud(step.phrase || "", lesson.tts, 0.75)}>медленно</button>
-                </div>
-                <input
-                  className="field mt-3"
-                  value={typed}
-                  onChange={(event) => setTyped(event.target.value)}
-                  placeholder="Напиши, что слышишь"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                />
-                {note && <p className="mt-2 text-sm text-cream/75">{note}</p>}
-              </div>
-            ) : step.type === "talk" ? (
-              <div>
-                <div className="font-display text-xl leading-tight">{step.prompt}</div>
-                <div className="mt-3 grid gap-2">
-                  {step.beats?.map((beat, beatIndex) => hidden.includes(beatIndex) ? null : (
-                    <button
-                      key={beat.text}
-                      type="button"
-                      disabled={checked}
-                      onClick={() => pickTalk(beatIndex)}
-                      className={`choice-btn px-3 py-3 text-left ${checked && beat.best ? "choice-good" : ""}`}
-                    >
-                      {beat.text}
-                    </button>
-                  ))}
-                </div>
-                {note && <p className="mt-3 text-sm text-cream/75">{note}</p>}
-              </div>
-            ) : step.type === "build" ? (
-              <SentenceGame
-                step={step}
-                tts={lesson.tts}
-                mascot={mascot}
-                combo={combo}
-                hearts={hearts}
-                onPass={(line) => right(line)}
-                onMiss={(line) => {
-                  wrong(line);
-                  setHearts(value => Math.max(0, value - 1));
-                }}
-                onNext={advance}
-                hintsLeft={hintsRemain}
-                onHint={askHint}
-              />
-            ) : (
-              <StepBody
-                step={step}
-                picked={picked}
-                checked={checked}
-                onPick={pickOption}
-                matched={matched}
-                leftPick={leftPick}
-                onLeft={setLeftPick}
-                rightOrder={rightOrder}
-                onRight={onMatchRight}
-                built={built}
-                pool={pool}
-                onTake={(token) => {
-                  setPool((items) => items.filter((item) => item !== token));
-                  setBuilt((items) => [...items, token]);
-                }}
-                onDrop={(token) => {
-                  setBuilt((items) => items.filter((item) => item !== token));
-                  setPool((items) => [...items, token]);
-                }}
-                heard={heard}
-                hidden={hidden}
-                hintPair={hintPair}
-                onPlay={() => speakAloud(step.tts || step.word || step.phrase || "", lesson.tts)}
-                onSlow={() => speakAloud(step.tts || step.word || step.phrase || "", lesson.tts, 0.75)}
-              />
-            )}
-          </motion.div>
-        </AnimatePresence>
-        {done ? (
-          <div className="mb-3 w-full">
-            <GoldButton
-              onClick={() => {
-                if (!done.next) navigate("/");
-                else navigate(done.next.kind === "story" ? `/story/${done.next.id}` : `/trial/${done.next.id}`);
-              }}
-            >
-              {done.next ? "Дальше по тропе" : "На карту"}
-            </GoldButton>
-          </div>
-        ) : step.type === "speak" ? (
-          <SpeakGate
-            phrase={step.phrase || ""}
-            lang={lesson.tts}
-            onPass={() => {
-              right();
-              nextTimer.current = window.setTimeout(advance, 450);
-            }}
-            onDefer={() => deferPhrase(step.phrase || "phrase", step.translation || "")}
-          />
-        ) : step.type === "build" ? null : (
-          <div className="mb-3 w-full">
-            {(step.type === "choice" || step.type === "gap" || step.type === "speed") && !checked && (
-              <GoldButton disabled={picked == null} onClick={checkChoice}>Проверить</GoldButton>
-            )}
-            {(step.type === "choice" || step.type === "gap" || step.type === "speed") && checked && <GoldButton onClick={goNext}>Дальше</GoldButton>}
-            {step.type === "vocab" && <GoldButton onClick={advance}>Запомнил</GoldButton>}
-            {step.type === "listen" && !checked && (
-              <GoldButton disabled={picked == null} onClick={checkChoice}>Проверить</GoldButton>
-            )}
-            {step.type === "listen" && checked && <GoldButton onClick={goNext}>Дальше</GoldButton>}
-            {step.type === "dictate" && !checked && (
-              <GoldButton disabled={!typed.trim()} onClick={checkTyped}>Проверить</GoldButton>
-            )}
-            {step.type === "dictate" && checked && <GoldButton onClick={goNext}>Дальше</GoldButton>}
-            {step.type === "talk" && checked && <GoldButton onClick={goNext}>Дальше</GoldButton>}
-            {!checked && step.type !== "vocab" && hintsRemain > 0 && (
-              <button type="button" className="hint-btn" onClick={() => void askHint()}>
-                <Lightbulb size={16} weight="fill" />
-                Подсказка{hintStage > 0 ? " ещё" : ""} · осталось {hintsRemain}
-              </button>
-            )}
-            {hintText && <p className="hint-text" aria-live="polite">{hintText}</p>}
-            {hintsRemain === 0 && (
-              <button type="button" className="mt-2 w-full text-center text-xs text-gold2 underline" onClick={() => navigate("/premium")}>
-                Подсказки кончились. Купить Premium — 10 в день
-              </button>
-            )}
-          </div>
-        )}
-        <div className="lesson-progress mb-2 w-full">
-          <div
-            className="lesson-progress-fill"
-            style={{ width: `${((done ? lesson.steps.length : index + Number(checked)) / lesson.steps.length) * 100}%` }}
-          />
-        </div>
-        <div className="mb-2 text-[11px] font-extrabold text-cream/70">
-          {done ? lesson.steps.length : index + 1} / {lesson.steps.length}
-        </div>
-      </div>
     </div>
   );
+
+  const pose = praise ? (combo > 0 ? "celebrate" : "think")
+    : picked !== null || leftPick !== null || typed.length ? "listen"
+    : hintText ? "point" : index === 0 ? "wave" : "idle";
+  const hintsRemain = hintsLeft ?? Math.max(0, (user.usage.hints_limit ?? 5) - (user.usage.hints ?? 0));
+  const vocabulary = step.type === "vocab";
+  const context = step.context;
+  const listening = step.type === "listen" || step.type === "dictate";
+  const audio = vocabulary || listening ? { phrase: step.tts || step.word || step.phrase || "", lang: lesson.tts } : undefined;
+  const options = context?.options || step.options || step.beats?.map(beat => beat.text) || [];
+  const answer = context?.answer ?? (typeof step.answer === "number" ? step.answer : step.beats?.findIndex(beat => beat.best));
+  const timed = step.type === "speed";
+  const canRetry = checked && !combo && !timed && step.type !== "talk";
+  const prompt = context?.prompt || (vocabulary ? step.translation : step.prompt);
+  const detail = context ? context.explanation : step.type === "dictate" ? step.phrase : note || step.explain;
+  const task = step.type;
+  return <LessonStage title={lesson.title} city={lesson.city} cafe={id === "en-1-vocab"}
+    index={index} count={lesson.steps.length} pose={pose} audio={audio}
+    speech={vocabulary ? <>
+      <strong lang={lesson.language}>{step.word}</strong>
+      {step.reading && <small>{step.reading}</small>}
+    </> : timed ? <strong>{clock} с</strong> : stepHelp(task)}
+    actions={task !== "build" && <div className={context ? checked ? "learn-response" : "learn-response learn-prompt" : "contents"} key={index}>
+      {checked && <div role="status" className={`learn-feedback ${combo ? "is-right" : ""}`}>
+        <b>{combo ? <Check weight="bold"/> : <Lightbulb weight="fill" />}{praise}</b>
+        {context && <strong>{step.word} — {step.translation}</strong>}
+        {detail && <p>{detail}</p>}
+      </div>}
+      {!checked && !vocabulary && hintsRemain > 0 &&
+        <button type="button" className="learn-hint" onClick={() => void askHint()}>
+          <Lightbulb size={17} weight="fill" />Подсказка{hintStage ? " ещё" : ""} · {hintsRemain}
+        </button>}
+      {!checked && hintText && <p className="learn-note" role="status">{hintText}</p>}
+      {checked ? <div className="learn-buttons">
+        {canRetry && <button className="learn-repeat" onClick={() => {
+          setPicked(null); setChecked(false); setPraise(""); setNote("");
+        }}>Ещё раз</button>}
+        <button className="nw-go" onClick={goNext}>Дальше</button>
+      </div> : context ?
+        <details className="learn-translation"><summary>Показать перевод</summary>{step.translation}</details>
+      : vocabulary ? <button className="nw-go" onClick={goNext}>Запомнил</button>
+      : task === "dictate" ? <button className="nw-go" disabled={!typed.trim()} onClick={checkTyped}>Проверить</button>
+      : task !== "match" && task !== "talk" && <button className="nw-go" disabled={picked == null} onClick={() => checkChoice(picked)}>Проверить</button>}
+    </div>}>
+    {task === "build" ?
+      <SentenceGame step={step} tts={lesson.tts} combo={combo} hearts={hearts}
+        onPass={right} onMiss={line => { wrong(line); setHearts(value => Math.max(0, value - 1)); }}
+        onNext={advance} hintsLeft={hintsRemain} onHint={askHint} />
+      : <fieldset>
+        <legend>{prompt}</legend>
+        {step.sub && step.sub !== "Как бы ты сказал?" && <p className="learn-note">{step.sub}</p>}
+        {task === "match" ?
+          <Match step={step} matched={matched} leftPick={leftPick} onLeft={setLeftPick}
+            rightOrder={rightOrder} onRight={onMatchRight} hintPair={hintPair} />
+          : task === "dictate" ?
+          <input className="field mt-3" value={typed} disabled={checked}
+            onChange={event => setTyped(event.target.value)} placeholder="Напиши, что слышишь"
+            autoCapitalize="off" autoCorrect="off" />
+          : vocabulary && !context ?
+          step.example && step.example !== step.word && <p className="learn-note">{step.example}<br/>{step.example_ru}</p>
+          : <Options options={options} hidden={hidden} selected={picked}
+              pictures={context?.pictures} pick={context ? checkChoice : task === "talk" ? pickTalk : pickOption} reveal={checked ? answer : undefined} />}
+        {task === "match" && praise && <p className="learn-note" role="status">{praise}</p>}
+      </fieldset>}
+  </LessonStage>;
 }
 
-function StepBody(props: {
+function Match(props: {
   step: Step;
-  picked: number | null;
-  checked: boolean;
-  onPick: (index: number) => void;
   matched: number[];
   leftPick: number | null;
   onLeft: (index: number) => void;
   rightOrder: number[];
   onRight: (index: number) => void;
-  built: string[];
-  pool: string[];
-  onTake: (token: string) => void;
-  onDrop: (token: string) => void;
-  heard: string;
-  hidden: number[];
   hintPair: number | null;
-  onPlay: () => void;
-  onSlow?: () => void;
 }) {
   const { step } = props;
-  if (step.type === "vocab") {
-    return (
-      <div className="text-center">
-        <div className="flex justify-center gap-3">
-          <button onClick={props.onPlay} className="text-xs font-extrabold text-gold2"><Play size={12} weight="fill" className="inline" /> послушать</button>
-          {props.onSlow && <button onClick={props.onSlow} className="text-xs text-gold2">медленно</button>}
-        </div>
-        <div className="break-words px-1 font-display text-3xl leading-tight">{step.word}</div>
-        {step.reading && <div className="text-gold2">{step.reading}</div>}
-        <div className="mt-1 text-cream/80">{step.translation}</div>
-        {step.example && step.example !== step.word && <div className="mt-2 text-sm italic text-cream/70">{step.example}</div>}
-      </div>
-    );
-  }
-  if (step.type === "choice" || step.type === "listen" || step.type === "gap" || step.type === "speed") {
-    return (
-      <div>
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <div className="font-display text-xl leading-tight">{step.prompt}</div>
-            <div className="text-xs text-cream/60">{step.sub || (step.type === "listen" ? "Сначала послушай" : "")}</div>
-          </div>
-          {step.type === "listen" && (
-            <div className="flex gap-1">
-              <button onClick={props.onPlay} className="flat-pill is-icon" aria-label="Послушать"><Play size={16} weight="fill" /></button>
-              {props.onSlow && <button onClick={props.onSlow} className="flat-pill">0.75</button>}
-            </div>
-          )}
-        </div>
-        <div className="mt-3 grid gap-2">
-          {step.options?.map((option, optionIndex) => {
-            if (props.hidden.includes(optionIndex)) return null;
-            const chosen = props.picked === optionIndex;
-            const good = props.checked && optionIndex === step.answer;
-            const bad = props.checked && chosen && optionIndex !== step.answer;
-            return (
-              <button
-                key={option}
-                disabled={props.checked}
-                onClick={() => props.onPick(optionIndex)}
-                className={`choice-btn break-words px-3 py-3 text-left ${
-                  good ? "choice-good" : bad ? "choice-bad" : chosen ? "choice-on" : ""
-                }`}
-              >
-                <span className="choice-key">{String.fromCharCode(65 + optionIndex)}</span>
-                {option}
-                {good && <span className="float-right ml-2" aria-label="Верный ответ">✓</span>}
-                {bad && <span className="float-right ml-2" aria-label="Ошибочный ответ">✕</span>}
-              </button>
-            );
-          })}
-        </div>
-        {props.checked && step.explain && <p className="mt-3 text-sm text-cream/75">{step.explain}</p>}
-      </div>
-    );
-  }
   if (step.type === "match" && step.pairs) {
     return (
       <div>
-        <div className="font-display text-xl">{step.prompt}</div>
+
         <div className="mt-3 grid grid-cols-2 gap-2">
           <div className="grid gap-2">
             {step.pairs.map((pair, pairIndex) => (
@@ -770,55 +551,18 @@ function StepBody(props: {
       </div>
     );
   }
-  if (step.type === "build") {
-    return (
-      <div>
-        <div className="font-display text-xl">{step.prompt}</div>
-        <div className="text-sm text-cream/70">{step.ru}</div>
-        <div className="build-slot mt-3">
-          <div className="flex flex-wrap gap-2">
-            {props.built.map((token, tokenIndex) => (
-              <button key={`${token}-${tokenIndex}`} onClick={() => props.onDrop(token)} className="tile-token tile-token-lit max-w-full break-words">
-                {token}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {props.pool.map((token, tokenIndex) => (
-            <button key={`${token}-${tokenIndex}`} onClick={() => props.onTake(token)} className="tile-token max-w-full break-words">
-              {token}
-            </button>
-          ))}
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className="text-center">
-      <div className="text-xs uppercase tracking-[0.16em] text-gold2">Скажи вслух</div>
-      <div className="mt-1 break-words px-1 font-display text-3xl leading-tight">{step.phrase}</div>
-      <div className="text-cream/75">{step.translation}</div>
-      {step.hint && <div className="mt-2 text-sm text-cream/60">{step.hint}</div>}
-      {props.heard && <div className="mt-2 text-sm text-gold2">Слышу: {props.heard}</div>}
-    </div>
-  );
+  return null;
 }
 
-/** One-line "what to do" for the companion, by step type. */
 function stepHelp(type: Step["type"]) {
   switch (type) {
-    case "listen": return "Нажми ▶, послушай и выбери перевод.";
-    case "choice": return "Выбери правильный вариант.";
-    case "gap": return "Выбери слово, которое подходит в пропуск.";
-    case "speed": return "Отвечай быстро: таймер идёт.";
-    case "match": return "Нажми слово слева, потом его перевод справа.";
-    case "build": return "Собери фразу из слов по порядку.";
-    case "dictate": return "Послушай и напиши, что услышал.";
-    case "talk": return "Выбери лучший ответ в разговоре.";
-    case "speak": return "Нажми на микрофон и скажи фразу вслух.";
-    case "vocab": return "Послушай слово и запомни его.";
-    default: return "Давай разберёмся вместе.";
+    case "listen": return "Узнаёшь фразу на слух?";
+    case "choice": return "Какой вариант подходит?";
+    case "gap": return "Какое слово пропущено?";
+    case "match": return "Соедини слова с переводом.";
+    case "build": return "Собери фразу по словам.";
+    case "dictate": return "Запиши фразу на слух.";
+    case "talk": return "Как ответишь собеседнику?";
   }
 }
 
@@ -908,26 +652,6 @@ function formatReset(timeZone: string) {
   const h = Math.floor(left / 3600);
   const m = Math.floor((left % 3600) / 60);
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
-}
-
-function Confetti() {
-  const colors = ["#FF6159", "#FFC22E", "#79D13C", "#4FA3FF"];
-  return (
-    <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
-      {Array.from({ length: 18 }).map((_, index) => (
-        <span
-          key={index}
-          className="confetti-bit"
-          style={{
-            left: `${6 + (index * 5) % 88}%`,
-            animationDelay: `${(index % 6) * 0.08}s`,
-            background: colors[index % colors.length],
-            borderRadius: index % 3 === 0 ? 999 : 3,
-          }}
-        />
-      ))}
-    </div>
-  );
 }
 
 function shuffle<T>(items: T[]): T[] {

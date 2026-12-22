@@ -1,12 +1,10 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useMemo, useState } from "react";
-import { Companion } from "./Companion";
 import { Lightbulb } from "./icons";
 import { GoldButton } from "./World";
-import { gentleLine, praiseLine } from "../lib/praise";
 import { prefersReducedMotion } from "../lib/motion";
 import { speakAloud } from "../lib/speech";
-import type { MascotId, Step } from "../types";
+import type { Step } from "../types";
 
 interface Tile {
   id: string;
@@ -25,7 +23,6 @@ function deal(step: Step): Tile[] {
 export function SentenceGame({
   step,
   tts,
-  mascot,
   combo,
   hearts,
   onPass,
@@ -36,7 +33,6 @@ export function SentenceGame({
 }: {
   step: Step;
   tts: string;
-  mascot: MascotId;
   combo: number;
   hearts: number;
   onPass: (line: string) => void;
@@ -91,7 +87,11 @@ export function SentenceGame({
   function check() {
     const answer = (step.answer as string[]) || [];
     const ok = built.map((tile) => tile.text).join("|") === answer.join("|");
-    const line = ok ? praiseLine(combo + 1) : gentleLine();
+    const first = answer.findIndex((text, i) => built[i]?.text !== text);
+    const line = ok ? step.ru || phrase
+      : first === -1 ? "В конце осталось лишнее слово."
+      : first === 0 ? `Начни с «${answer[0]}».`
+      : `После «${answer[first-1]}» поставь «${answer[first]}».`;
     setSheet({ ok, line });
     if (ok) onPass(line);
     else onMiss(line);
@@ -112,9 +112,6 @@ export function SentenceGame({
         <span className="text-gold2">{combo > 0 ? `${combo} верных ответов подряд` : "Собери фразу"}</span>
       </div>
       <div className="flex items-start gap-2">
-        <div className="h-16 w-14 shrink-0">
-          <Companion studio mascot={mascot} pose={sheet?.ok ? "celebrate" : "point"} className="h-full w-full" />
-        </div>
         <button type="button" className="choice-btn flex-1 px-3 py-2 text-left" onClick={() => speakAloud(phrase, tts)}>
           <div className="text-[11px] text-gold2">▶ {step.ru}</div>
           {sheet || hearts === 0 ? <div className="mt-1 text-sm leading-snug">{phrase}</div> : null}

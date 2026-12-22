@@ -194,6 +194,7 @@ export interface Beat {
 }
 
 export interface Step {
+  context?: { pictures?: ("tea" | "coffee")[]; prompt: string; options: string[]; answer: number; explanation: string };
   type: "vocab" | "choice" | "match" | "build" | "listen" | "speak" | "gap" | "speed" | "dictate" | "talk";
   seconds?: number;
   word?: string;

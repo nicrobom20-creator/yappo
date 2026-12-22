@@ -1,5 +1,4 @@
-import { Character } from "./Character";
-import { useApp } from "../state";
+import { LessonStage, Options } from "./LessonStage";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, ApiError, haptic } from "../api";
@@ -23,7 +22,7 @@ export function StudyCheck({ id, kind, onDone, onLimit }: {
   onLimit?: () => void;
 }) {
   const navigate = useNavigate();
-  const { user } = useApp();
+  const [cursor, setCursor] = useState(0);
   const [check, setCheck] = useState<Check>();
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [feedback, setFeedback] = useState<Feedback[]>([]);
@@ -39,6 +38,7 @@ export function StudyCheck({ id, kind, onDone, onLimit }: {
     setBusy(false);
     setAnswers({});
     setFeedback([]);
+    setCursor(0);
     api<Check>(`/api/study/${id}/check`, { method: "POST", signal: controller.signal })
       .then(data => { if (!controller.signal.aborted) setCheck(data); })
       .catch(() => { if (!controller.signal.aborted) setError("Проверка не загрузилась"); });
@@ -67,13 +67,15 @@ export function StudyCheck({ id, kind, onDone, onLimit }: {
         const errors = (reason.detail as { errors?: Feedback[] })?.errors;
         if (reason.status === 429 && onLimit && (reason.detail as {code?: string})?.code === "limit") return onLimit();
         if (reason.status === 409) setCheck(undefined);
-        if (errors) {
+        if (errors?.length) {
+          setCursor(0);
           setFeedback(errors);
           const remaining = { ...answers };
           errors.forEach(item => delete remaining[item.index]);
           setAnswers(remaining);
-          haptic("error");
+          haptic("light");
           window.scrollTo(0, 0);
+          return;
         }
       }
       setError(reason instanceof ApiError ? reason.message : "Нет связи. Ответы сохранены на экране.");
@@ -85,35 +87,36 @@ export function StudyCheck({ id, kind, onDone, onLimit }: {
     }
   }
 
-  return (
-    <main className="min-h-dvh px-4 py-8">
-      <button type="button" className="text-sm" onClick={() => navigate("/")}>← На карту</button>
-      <div className="lesson-coach">
-        <Character studio outfits={user?.outfits} mascot={user?.mascot || "parrot"} className="lesson-actor"
-          pose={feedback.length || busy ? "think" : Object.keys(answers).length ? "listen" : "wave"} />
-        <div>
-          <h1 className="screen-title">Проверка понимания</h1>
-          <p className="mt-2">{check?.goal || (!error && "Загружаем…")}</p>
-        </div>
+  if (!check) return <main className="grid min-h-dvh place-content-center gap-6 px-6 text-center">
+    <p role={error ? "alert" : "status"}>{error || "Загружаем вопросы…"}</p>
+    {error && <button className="nw-go" onClick={() => setRetry(value => value + 1)}>Ещё раз</button>}
+    <button onClick={() => navigate("/")}>На карту</button>
+  </main>;
+
+  // Always submit in the original order, including correct answers kept during a retry.
+  const indices = feedback.length ? feedback.map(item => item.index) : check.questions.map((_, i) => i);
+  const index = indices[cursor];
+  const question = check.questions[index];
+  const last = cursor === indices.length - 1;
+  const selected = answers[index];
+  return <LessonStage title={feedback.length ? "Ещё одна попытка" : "Проверка понимания"}
+    index={cursor} count={indices.length}
+    pose={busy ? "think" : selected != null ? "listen" : feedback.length ? "point" : "idle"}
+    speech={feedback[cursor]?.explanation || check.goal}
+    actions={<>
+      {error && <p className="learn-note" role="alert">{error}</p>}
+      <div className="learn-buttons">
+        {cursor > 0 && <button className="learn-repeat" disabled={busy} onClick={() => setCursor(cursor - 1)}>Назад</button>}
+        <button className="nw-go" disabled={busy || selected == null}
+          onClick={() => last ? void submit() : setCursor(cursor + 1)}>
+          {busy ? "Проверяем…" : last ? "Проверить" : "Дальше"}
+        </button>
       </div>
-      {check?.questions.map((q, i) => (
-        <fieldset key={i} className="glass-card" disabled={busy}>
-          <legend className="font-bold">{q.prompt}</legend>
-          {q.options.map((option, j) => (
-            <button type="button" key={j} aria-pressed={answers[i] === j}
-              className={`choice-btn mt-2 w-full p-3 ${answers[i] === j ? "choice-on" : ""}`}
-              onClick={() => { setAnswers({ ...answers, [i]: j }); haptic("select"); }}>
-              {option}
-            </button>
-          ))}
-          {feedback.filter(item => item.index === i).map(item =>
-            <p key={i} className="mt-3 text-gold2">{item.explanation}</p>)}
-        </fieldset>
-      ))}
-      {error && <p className="my-3" role="alert">{error}</p>}
-      {check ? <button className="nw-go mt-4" disabled={busy || check.questions.some((_, i) => answers[i] == null)}
-        onClick={() => void submit()}>{busy ? "Проверяем…" : "Проверить"}</button>
-        : error && <button className="nw-go" onClick={() => setRetry(value => value + 1)}>Ещё раз</button>}
-    </main>
-  );
+    </>}>
+    <fieldset key={index} disabled={busy}>
+      <legend>{question.prompt}</legend>
+      <Options options={question.options} selected={selected}
+        pick={j => { setAnswers({ ...answers, [index]: j }); haptic("select"); }} />
+    </fieldset>
+  </LessonStage>;
 }

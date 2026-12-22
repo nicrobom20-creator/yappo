@@ -14,7 +14,7 @@ def chapters():
             "Пройди прибытие — и тропа свернёт за булочкой.",
             [
                 story(f"{c1}-story", c1, "У стойки", [
-                    line("mascot", "Берлин не ждёт длинных речей. Ему достаточно точной фразы и bitte.", "wave"),
+                    line("mascot", "Мы в Берлине. Давай закажем кофе у стойки.", "wave"),
                     line("npc", "Hallo! Was darf es sein?", "happy", NPC),
                     line("mascot", "Hallo — привет. Was darf es sein? — что будете? Скоро закажешь кофе сам.", "think"),
                 ]),

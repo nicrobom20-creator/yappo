@@ -173,10 +173,10 @@
   background:#39190499; filter:blur(5px);
 }
 .in-cafe .story-avatar { inset:0; margin:auto auto 0; max-height:312px; width:min(85%,320px); }
-.in-cafe .story-dialog { background:linear-gradient(155deg,#1b2548,#101834 42%,#0a1027 95%); border-top:1px solid #b1c7ff69; border-radius:31px 31px 0 0; box-shadow:0 -8px 20px #11101e22; padding:20px 22px max(16px,env(safe-area-inset-bottom)); }
-.night .in-cafe .story-card { padding:0; margin:0 0 14px; box-shadow:none; border:none; background:none; }
-.in-cafe .story-dialog .story-line { font:680 26px/1.27 Onest,sans-serif; letter-spacing:-.7px; }
-.night .in-cafe .cafe-question { margin:0; width:100%; }
+:is(.in-cafe,.local-scene) .story-dialog { background:linear-gradient(155deg,#1b2548,#101834 42%,#0a1027 95%); border-top:1px solid #b1c7ff69; border-radius:31px 31px 0 0; box-shadow:0 -8px 20px #11101e22; padding:20px 22px max(16px,env(safe-area-inset-bottom)); }
+.night :is(.in-cafe,.local-scene) .story-card { padding:0; margin:0 0 14px; box-shadow:none; border:none; background:none; }
+:is(.in-cafe,.local-scene) .story-dialog .story-line { font:680 26px/1.27 Onest,sans-serif; letter-spacing:-.7px; }
+.night :is(.in-cafe,.local-scene) .cafe-question { margin:0; width:100%; }
 .cafe-question .journey-inline button,.journey-profile .journey-inline button { display:flex; align-items:center; gap:5px; padding:9px 11px; border-radius:20px; font-size:13px; background:#d3dfff10; border:1px solid #d3dfff26; }
 .cafe-question .journey-inline small { display:flex; gap:5px; align-items:center; margin-top:0; }
 .cafe-question h2 { margin:10px 0 6px; font:660 27px/1.24 Onest,sans-serif; letter-spacing:-.65px; text-wrap:balance; }
@@ -197,10 +197,10 @@
 .cafe-foot button { min-height:42px; display:flex; gap:5px; align-items:center; color:var(--journey-gold); font-size:13px; }
 .cafe-foot .cafe-original { color:#c3cfea; }
 @media(max-height:700px),(max-width:350px){
-  .in-cafe .story-dialog { padding:11px 14px max(9px,env(safe-area-inset-bottom)); }
+  :is(.in-cafe,.local-scene) .story-dialog { padding:11px 14px max(9px,env(safe-area-inset-bottom)); }
   .journey-story>header { padding-top:max(8px,env(safe-area-inset-top)); }
   .journey-story .journey-steps { margin-top:6px; }
-  .in-cafe .story-dialog .story-line,.cafe-question h2 { font-size:21px; }
+  :is(.in-cafe,.local-scene) .story-dialog .story-line,.cafe-question h2 { font-size:21px; }
   .cafe-question p { font-size:14px; }
   .cafe-question fieldset,.cafe-question .choice-btn { margin-top:6px; }
   .cafe-question legend { font-size:16px; padding-top:9px; }
@@ -294,7 +294,7 @@
 }
 @media(prefers-reduced-motion:no-preference) {
   .journey-node.here::after { animation:journey-highlight 1.8s ease-in-out infinite alternate; }
-  .journey-prize i { animation:journey-twinkle 1s ease-in-out infinite alternate; }
+  .journey-prize i { animation:journey-twinkle 1s ease-in-out 2 alternate; }
   .journey-prize i:nth-child(odd) { animation-delay:-.72s; }
   .call-signal i { transition:height .06s linear; }
 }

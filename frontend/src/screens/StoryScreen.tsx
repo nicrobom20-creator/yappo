@@ -10,8 +10,9 @@ import { CafeQuestion, SceneResult } from "../components/CafePractice";
 import { ArrowLeft } from "../components/icons";
 import { MuteButton } from "../components/Shell";
 import { SpeakGate } from "../components/SpeakGate";
-import { StarBurst } from "../components/World";
-import { markUnlock } from "../lib/motion";
+import { useGesture, useLessonMute } from "../components/LessonStage";
+import { isMuted } from "../lib/sound";
+import { markUnlock, prefersReducedMotion } from "../lib/motion";
 import { chime, speakAloud, stopSpeech } from "../lib/speech";
 import { useApp } from "../state";
 import type { MascotId, Story } from "../types";
@@ -24,8 +25,8 @@ export function StoryScreen() {
   const [story, setStory] = useState<Story | null>(null);
   const [index, setIndex] = useState(0);
   const [listening, setListening] = useState(false);
-  const [heardReady, setHeardReady] = useState(false);
-  const [burst, setBurst] = useState(0);
+  const [reaction, setReaction] = useState<"think" | "celebrate">();
+  useLessonMute();
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
   const [done, setDone] = useState<Completion | null>(null);
@@ -36,13 +37,13 @@ export function StoryScreen() {
   }, [id]);
 
   const line = story?.lines[index];
+  const gesture = useGesture(listening ? "listen" : reaction ||
+    (line?.speaker === "npc" ? "point" : line?.emotion === "wave" ? "wave" : "idle"));
   useEffect(() => {
-    if (!line || line.speaker === "npc") return;
-    setHeardReady(false);
-    let active = true;
-    void speakAloud(line.text, "ru-RU").then(() => { if (active) setHeardReady(true); });
-    return () => { active = false; stopSpeech(); };
-  }, [index, line?.text, line?.speaker]);
+    if (!line || line.speaker === "npc" || checking || done || isMuted()) return;
+    void speakAloud(line.text, "ru-RU");
+    return stopSpeech;
+  }, [line, checking, done]);
 
   if (!user) return null;
   const mascot = (user.mascot || "parrot") as MascotId;
@@ -60,6 +61,8 @@ export function StoryScreen() {
 
   function next() {
     if (!story || !line) return;
+    stopSpeech();
+    setReaction(undefined);
     const glossShown = line.speaker === "npc" && story.lines[index + 1]?.speaker === "mascot";
     const nextIndex = index + (glossShown ? 2 : 1);
     haptic("light");
@@ -90,14 +93,17 @@ export function StoryScreen() {
 
   const foreign = line.speaker === "npc";
   const cafe = story.id === "en-1-story";
+  const localScene = !cafe && story.practice && story.city;
   const reply = foreign && story.practice?.phrase === line.text ? story.practice : null;
   const choosing = reply && !spoken;
+  const positions = story.lines.flatMap((item, i) =>
+    item.speaker === "mascot" && story.lines[i-1]?.speaker === "npc" ? [] : [i]);
   const answering = spoken && spoken !== line.text;
 
   return (
-    <div className={`story-stage journey-story relative flex min-h-dvh flex-col ${cafe ? "in-cafe" : ""}`}>
-      {!cafe && <CityScene language={user.language} cityKey={story.city} lesson />}
-      <StarBurst token={burst} />
+    <div className={`story-stage journey-story relative flex min-h-dvh flex-col ${cafe ? "in-cafe" : localScene ? "local-scene" : ""}`}>
+      {localScene && <img className="story-painting" src={`/art/${story.city}-720.webp`} alt="" />}
+      {!localScene && !cafe && <CityScene language={user.language} cityKey={story.city} lesson />}
       <header>
         <div className="journey-header">
           <button type="button" className="journey-round" aria-label="На карту" onClick={() => navigate("/")}><ArrowLeft size={20}/></button>
@@ -105,8 +111,8 @@ export function StoryScreen() {
           <MuteButton />
         </div>
         <div className="journey-steps" aria-label="Шаги сцены">
-          {story.lines.map((_, n) => <i key={n} className={n <= index ? "filled" : ""}/>)}
-          <b>{index+1} / {story.lines.length}</b>
+          {positions.map(n => <i key={n} className={n <= index ? "filled" : ""}/>)}
+          <b>{positions.indexOf(index)+1} / {positions.length}</b>
         </div>
       </header>
       <div className="story-guide" aria-hidden="true">
@@ -114,17 +120,19 @@ export function StoryScreen() {
           className="story-avatar"
           outfits={user.outfits}
           mascot={mascot}
-          pose={listening ? "listen" : foreign ? "point" : line.emotion === "wave" ? "wave" : "idle"}
+          pose={gesture}
           talking={talking}
         />
       </div>
       <div className="story-dialog relative z-20 flex flex-col items-center px-4 pb-[max(18px,env(safe-area-inset-bottom))]">
-        {choosing ? <CafeQuestion task={reply} voice={user.consent_voice}
-          choose={text => user.consent_voice ? setSpoken(text) : next()}
-          repeat={() => setSpoken(line.text)} /> : <>
+        {choosing ? <CafeQuestion task={reply} voice={user.consent_voice} lang={user.language} name={line.name}
+          react={ok => setReaction(ok ? "celebrate" : "think")}
+          choose={text => { setReaction(undefined); if (user.consent_voice) setSpoken(text); else next(); }}
+          repeat={() => { setReaction(undefined); setSpoken(line.text); }} /> : <>
         <motion.div
           key={index}
-          initial={{ opacity: 0, y: 10 }}
+          initial={prefersReducedMotion() ? false : { opacity: 0, y: 5 }}
+          transition={{ duration: .18 }}
           animate={{ opacity: 1, y: 0 }}
           className="story-card mb-4 w-full text-left"
         >
@@ -141,7 +149,6 @@ export function StoryScreen() {
             phrase={spoken || line.text}
             lang={user.language}
             onPass={() => {
-              setBurst((value) => value + 1);
               chime("ok");
               haptic("success");
               next();
@@ -150,8 +157,8 @@ export function StoryScreen() {
             onDefer={deferLine}
           />
         ) : (
-          <button type="button" className="gold-btn mb-4 h-12 w-full" disabled={!heardReady} onClick={next}>
-            {heardReady ? "Дальше" : "Слушай…"}
+          <button type="button" className="gold-btn mb-4 h-12 w-full" onClick={next}>
+            Дальше
           </button>
         )}
         </>}

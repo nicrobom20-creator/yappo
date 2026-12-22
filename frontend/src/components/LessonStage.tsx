@@ -1,0 +1,109 @@
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
+import { useLessonVoice } from "../lib/lessonVoice";
+import { isMuted } from "../lib/sound";
+import { speakAloud, stopSpeech } from "../lib/speech";
+import { useApp } from "../state";
+import type { Pose, Step } from "../types";
+import { Character } from "./Character";
+import { cityOf } from "./CityScene";
+import { ArrowLeft, Check, SpeakerHigh, X } from "./icons";
+import { MuteButton } from "./Shell";
+
+// A gesture should finish even if the learner spends a long time reading.
+export function useGesture(pose: Pose) {
+  const [finished, setFinished] = useState(false);
+  useLayoutEffect(() => {
+    setFinished(false);
+    if (pose !== "wave" && pose !== "point" && pose !== "celebrate") return;
+    const timer = window.setTimeout(() => setFinished(true), pose === "celebrate" ? 1100 : 2500);
+    return () => window.clearTimeout(timer);
+  }, [pose]);
+  return finished ? "idle" : pose;
+}
+
+export function useLessonMute() {
+  useEffect(() => {
+    const sync = () => { if (isMuted()) stopSpeech(); };
+    window.addEventListener("yappo-sound", sync);
+    return () => window.removeEventListener("yappo-sound", sync);
+  }, []);
+}
+
+interface StageProps {
+  title: string;
+  city?: string;
+  cafe?: boolean;
+  index: number;
+  count: number;
+  pose: Pose;
+  speech: ReactNode;
+  audio?: { phrase: string; lang: string };
+  children: ReactNode;
+  actions?: ReactNode;
+}
+
+export function LessonStage({ title, city, cafe, index, count, pose, speech, audio, children, actions }: StageProps) {
+  const { user } = useApp();
+  const navigate = useNavigate();
+  const talking = useLessonVoice();
+  const gesture = useGesture(pose);
+  useLessonMute();
+  useLayoutEffect(() => { window.scrollTo(0, 0); }, [index]);
+  const location = city || cityOf(user?.language || "");
+  const image = cafe ? "/journey/cafe.webp" : location === "london" ? "/journey/street.webp" : `/art/${location}-720.webp`;
+  return <main className="learning">
+    <div className={`learn-scene ${cafe ? "learn-counter" : ""}`} style={{ backgroundImage: `url(${image})` }}>
+      <header className="journey-header">
+        <button className="journey-round" aria-label="На карту" onClick={() => navigate("/")}><ArrowLeft size={20}/></button>
+        <div>
+          <h1>{title}</h1>
+          {count > 0 && <div className="learn-meter">
+            <progress aria-label="Шаг урока" value={index+1} max={count} />
+            <b>{index+1} / {count}</b>
+          </div>}
+        </div>
+        <MuteButton />
+      </header>
+      <div className="learn-guide">
+        <Character studio className="lesson-actor" mascot={user?.mascot || "parrot"} outfits={user?.outfits}
+          pose={gesture} talking={talking} />
+        <div key={index} className="learn-bubble">
+          {speech}
+          {audio && <div className="learn-replay">
+            <button type="button" aria-label="Послушать" onClick={() => void speakAloud(audio.phrase, audio.lang)}>
+              <SpeakerHigh size={23} weight="fill" />
+            </button>
+            <button type="button" aria-label="Послушать медленнее" onClick={() => void speakAloud(audio.phrase, audio.lang, .75)}>0,75×</button>
+          </div>}
+        </div>
+      </div>
+    </div>
+    <section className="learn-panel">
+      <div className="learn-task" key={index}>{children}</div>
+      {actions && <div className="learn-actions">{actions}</div>}
+    </section>
+  </main>;
+}
+
+export function Options({ options, selected, pick, reveal, pictures, hidden = [] }: {
+  pictures?: NonNullable<Step["context"]>["pictures"];
+  options: string[]; selected?: number | null; pick: (index: number) => void; reveal?: number; hidden?: number[];
+}) {
+  return <div className={`learn-options ${pictures ? "learn-pictures" : ""}`}>
+    {options.map((option, i) => {
+      if (hidden.includes(i)) return null;
+      const chosen = selected === i;
+      const good = i === reveal;
+      const bad = reveal != null && chosen && !good;
+      return <button key={i} type="button" disabled={reveal != null} aria-pressed={chosen}
+        className={`choice-btn ${good ? "choice-good" : bad ? "choice-bad" : chosen ? "choice-on" : ""}`}
+        onClick={() => pick(i)}>
+        {pictures?.[i] ? <img src={`/journey/${pictures[i]}.webp`} alt="" draggable="false" />
+          : <span aria-hidden className="choice-key">{String.fromCharCode(65+i)}</span>}
+        <span>{option}</span>
+        {good ? <Check aria-label="Верный ответ" /> : bad ? <X aria-label="Ошибочный ответ" /> : null}
+      </button>;
+    })}
+  </div>;
+}

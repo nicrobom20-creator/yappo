@@ -20,7 +20,7 @@ def _grow(base: list[dict]) -> list[dict]:
 _EN = [
     _p("Hello", "Здравствуйте", hint="Короткое приветствие."),
     _p("Thank you", "Спасибо"),
-    _p("A coffee, please", "кофе", "A coffee,", "please"),
+    _p("A coffee, please", "кофе, пожалуйста", "A coffee,", "please"),
     _p("A tea, please", "чай, пожалуйста", "A tea,", "please"),
     _p("Where is the station?", "Где вокзал?", "Where is", "the station?"),
     _p("That was a lifesaver", "ты меня выручил", "That was", "a lifesaver", hint="Lifesaver — очень выручило, не про спасателя."),
@@ -51,7 +51,7 @@ _EN = [
 _FR = [
     _p("Bonjour", "Здравствуйте"),
     _p("Merci", "Спасибо"),
-    _p("Un café, s'il vous plaît", "кофе", "Un café,", "s'il vous plaît"),
+    _p("Un café, s'il vous plaît", "кофе, пожалуйста", "Un café,", "s'il vous plaît"),
     _p("L'addition, s'il vous plaît", "счёт, пожалуйста", "L'addition,", "s'il vous plaît"),
     _p("Où est le métro ?", "Где метро?", "Où est", "le métro ?"),
     _p("Tu m'as sauvé la mise", "ты меня выручил", "Tu m'as", "sauvé la mise"),
@@ -79,7 +79,7 @@ _FR = [
 _ES = [
     _p("Hola", "Здравствуйте"),
     _p("Gracias", "Спасибо"),
-    _p("Un café, por favor", "кофе", "Un café,", "por favor"),
+    _p("Un café, por favor", "кофе, пожалуйста", "Un café,", "por favor"),
     _p("La cuenta, por favor", "счёт, пожалуйста", "La cuenta,", "por favor"),
     _p("¿Dónde está el metro?", "Где метро?", "¿Dónde está", "el metro?"),
     _p("Me salvaste", "ты меня выручил", "Me", "salvaste"),
@@ -107,7 +107,7 @@ _ES = [
 _DE = [
     _p("Hallo", "Здравствуйте"),
     _p("Danke", "Спасибо"),
-    _p("Einen Kaffee, bitte", "кофе", "Einen Kaffee,", "bitte"),
+    _p("Einen Kaffee, bitte", "кофе, пожалуйста", "Einen Kaffee,", "bitte"),
     _p("Die Rechnung, bitte", "счёт, пожалуйста", "Die Rechnung,", "bitte"),
     _p("Wo ist der Bahnhof?", "Где вокзал?", "Wo ist", "der Bahnhof?"),
     _p("Du hast mich gerettet", "ты меня выручил", "Du hast mich", "gerettet"),

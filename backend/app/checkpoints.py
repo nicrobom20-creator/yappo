@@ -72,6 +72,10 @@ def questions_for(node, user, review=None):
         if question:
             questions.append({**question, "card": [word, ru]})
     unique = {q["prompt"]: q for q in questions if q}
+    # Prefer a change of task after the last practice question. Short lessons
+    # keep the original question pool when removing it would shorten the check.
+    if len(unique) > 3 and node["steps"]:
+        unique.pop(node["steps"][-1].get("prompt"), None)
     batch = RNG.sample(list(unique.values()), min(len(unique), 3))
     if review:
         old = [q for q in questions_for(review, user) if q["prompt"] not in unique]

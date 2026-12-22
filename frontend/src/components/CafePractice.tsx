@@ -1,28 +1,30 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { isMuted } from "../lib/sound";
 import { haptic } from "../api";
 import { speakAloud, stopSpeech } from "../lib/speech";
 import type { CafePractice, Story } from "../types";
 import type { Completion } from "./StudyCheck";
 import { ArrowRight, Check, Fire, Lightbulb, SpeakerHigh, Star, Waveform, X } from "./icons";
 
-export function CafeQuestion({ task, voice, choose, repeat }: {
+export function CafeQuestion({ task, voice, choose, repeat, lang, name, react }: {
+  lang: string; name: string; react: (correct: boolean) => void;
   task: CafePractice; voice: boolean; choose: (answer: string) => void; repeat: () => void;
 }) {
   const [picked, setPicked] = useState("");
   const [hint, setHint] = useState(false);
   const answer = task.options.find(item => item.id === task.answer);
   useEffect(() => {
-    void speakAloud(task.phrase, "en");
+    if (!isMuted()) void speakAloud(task.phrase, lang);
     return stopSpeech;
-  }, [task.phrase]);
+  }, [task.phrase, lang]);
   return <section className="story-card cafe-question">
     <div className="journey-inline">
-      <small><Waveform weight="fill" size={18} /> Оливер</small>
-      <button onClick={() => void speakAloud(task.phrase, "en")}><SpeakerHigh size={16}/>Ещё раз</button>
-      <button aria-label="Послушать медленнее" onClick={() => void speakAloud(task.phrase, "en", .75)}>0,75×</button>
+      <small><Waveform weight="fill" size={18} /> {name || "Собеседник"}</small>
+      <button onClick={() => void speakAloud(task.phrase, lang)}><SpeakerHigh size={16}/>Ещё раз</button>
+      <button aria-label="Послушать медленнее" onClick={() => void speakAloud(task.phrase, lang, .75)}>0,75×</button>
     </div>
-    <h2 lang="en">{task.phrase}</h2>
+    <h2 lang={lang}>{task.phrase}</h2>
     <p>{task.translation}</p>
     <fieldset>
       <legend>{task.prompt}</legend>
@@ -30,11 +32,12 @@ export function CafeQuestion({ task, voice, choose, repeat }: {
         aria-pressed={op.id === picked} key={op.id} onClick={() => {
           stopSpeech();
           setPicked(op.id);
+          react(op.id === task.answer);
           setHint(op.id !== task.answer);
           haptic(op.id === task.answer ? "success" : "light");
         }}>
         <span className="choice-key">{String.fromCharCode(65+i)}</span>
-        <span lang="en">{op.text}</span>
+        <span lang={lang}>{op.text}</span>
         {op.id === picked && (picked === task.answer ? <Check /> : <X />)}
       </button>)}
     </fieldset>
@@ -43,13 +46,14 @@ export function CafeQuestion({ task, voice, choose, repeat }: {
       ? <button className="nw-go" onClick={() => choose(answer.text)}>{voice ? "Произнести ответ" : "Дальше"} <ArrowRight size={19}/></button>
       : <div className="cafe-foot">
           <button onClick={() => setHint(!hint)} aria-expanded={hint}><Lightbulb size={17}/>Подсказка</button>
-          <button className="cafe-original" onClick={repeat}>Повторить за Оливером</button>
+          <button className="cafe-original" onClick={repeat}>{lang === "en" ? "Повторить за Оливером" : "Повторить фразу"}</button>
         </div>}
   </section>;
 }
 
 export function SceneResult({ story, result }: { story: Story; result: Completion }) {
   const navigate = useNavigate();
+  const lang = result.user.language;
   const london = story.id === "en-1-story";
   const task = story.practice;
   const phrase = task?.options.find(op => op.id === task.answer)?.text;
@@ -73,8 +77,8 @@ export function SceneResult({ story, result }: { story: Story; result: Completio
       <div><b><Fire weight="fill" color="#ff8563"/>{result.user.streak}</b>Серия дней</div>
     </div>
     {task && phrase && <div className="journey-phrase">
-      <small>Фраза из кафе</small>
-      <button onClick={() => void speakAloud(phrase, "en")}><strong lang="en">{phrase}</strong><SpeakerHigh size={22}/></button>
+      <small>{london ? "Фраза из кафе" : "Твоя фраза"}</small>
+      <button onClick={() => void speakAloud(phrase, lang)}><strong lang={lang}>{phrase}</strong><SpeakerHigh size={22}/></button>
       <p>{task.meaning}</p>
     </div>}
     {next && <div className="journey-next"><img src="/journey/passport.webp" alt=""/><div><small>Дальше</small>{next.title}</div></div>}

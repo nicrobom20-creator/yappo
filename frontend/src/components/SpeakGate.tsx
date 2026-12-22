@@ -1,3 +1,4 @@
+import { isMuted } from "../lib/sound";
 import { useLessonVoice } from "../lib/lessonVoice";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../state";
@@ -58,7 +59,7 @@ export function SpeakGate({
     setPhase("hear");
     setHeard("");
     setNote("Послушай или нажми, чтобы говорить");
-    void speakAloud(phrase, lang).then(() => {
+    void (isMuted() ? Promise.resolve() : speakAloud(phrase, lang)).then(() => {
       if (!live || liveCapture.current) return;
       setPhase("ready");
       setNote("Теперь скажи её вслух");
@@ -173,7 +174,7 @@ export function SpeakGate({
           </p>
           <p className="speak-heard"><i />{heard ? `Слышу: «${heard}»` : note}</p>
         </section>
-        <p className="speak-tip"><img src="/mascots/parrot-idle.webp" alt="" /><span>{tip}</span></p>
+        <p className="speak-tip"><img src={`/mascots/${user?.mascot || "parrot"}-idle.webp?v=2`} alt="" /><span>{tip}</span></p>
         <div className="speak-wave" aria-hidden>
           {Array.from({ length: 32 }).map((_, index) => <i key={index} style={{ height: recording && level != null ? 4 + level * (43 - Math.abs(index - 15.5) * 2.4) : 4 }} />)}
         </div>

@@ -6,6 +6,7 @@ import { AppStateProvider } from "./state";
 import "./index.css";
 import "./night.css";
 import "./journey.css";
+import "./lessons.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

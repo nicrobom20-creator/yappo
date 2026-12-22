@@ -44,7 +44,8 @@ def chapters():
         cid = f"it-{number}"
         words = [(parts.replace("|", " "), ru) for parts, ru, _ in rows]
         nodes = [story(f"{cid}-story", cid, title, [
-            line("mascot", goal), line("npc", opening, name="София"), line("mascot", note)])]
+            line("mascot", "Мы в Риме! Давай закажем чай к завтраку." if number == 1 else goal),
+            line("npc", opening, name="София"), line("mascot", note)])]
         tasks = [
             ("vocab", "Фразы в контексте", "vocabulary", [
                 vocab(text, ru, rows[i][2], ru) for i, (text, ru) in enumerate(words[:4])]),

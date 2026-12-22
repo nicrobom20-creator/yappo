@@ -1,5 +1,32 @@
+import { useSyncExternalStore } from "react";
+
+const system = window.matchMedia("(prefers-reduced-motion: reduce)");
+const key = "yappo_less_motion";
+let local = false;
+try { local = localStorage.getItem(key) === "1"; } catch { /* session only */ }
+
+function subscribe(listener: () => void) {
+  system.addEventListener?.("change", listener);
+  window.addEventListener("yappo-motion", listener);
+  return () => {
+    system.removeEventListener?.("change", listener);
+    window.removeEventListener("yappo-motion", listener);
+  };
+}
+
+export function setLessMotion(enabled: boolean) {
+  local = enabled;
+  try { localStorage.setItem(key, enabled ? "1" : "0"); } catch { /* session only */ }
+  window.dispatchEvent(new Event("yappo-motion"));
+}
+
 export function prefersReducedMotion() {
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return system.matches || local;
+}
+
+export function useMotionPreference() {
+  const preference = useSyncExternalStore(subscribe, () => system.matches ? "system" : local ? "local" : "full");
+  return { reduced: preference !== "full", system: preference === "system" };
 }
 
 export function markUnlock(fromId: string, toId: string | undefined) {

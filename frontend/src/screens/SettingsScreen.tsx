@@ -6,6 +6,7 @@ import { api } from "../api";
 import { AccountFields } from "../components/AccountFields";
 import { Companion } from "../components/Companion";
 import { Atmosphere, GoldButton } from "../components/World";
+import { setLessMotion, useMotionPreference } from "../lib/motion";
 import { useApp } from "../state";
 import type { MascotId, User } from "../types";
 
@@ -24,6 +25,7 @@ const ZONES: Record<string, string> = {
 };
 
 export function SettingsScreen() {
+  const motion = useMotionPreference();
   const { user, config, setUser, notify } = useApp();
   const navigate = useNavigate();
   const [goal, setGoal] = useState(user?.daily_goal || 15);
@@ -73,6 +75,16 @@ export function SettingsScreen() {
         <h2 className="mt-5 mb-2 font-bold">Минут в день</h2>
         <DailyGoal value={goal} onChange={setGoal} />
         <MusicSettings />
+        <div className="glass mt-3 px-4 py-3">
+          <label className="flex min-h-10 items-center justify-between gap-3 text-sm font-bold">
+            Меньше движения
+            <input type="checkbox" className="h-5 w-5 accent-emerald-400"
+              checked={motion.reduced} disabled={motion.system} onChange={event => setLessMotion(event.target.checked)} />
+          </label>
+          <p className="text-xs text-cream/75">{motion.system
+            ? "Включено в настройках устройства."
+            : "Персонажи меняют выражение лица без анимации. Настройка действует на этом устройстве."}</p>
+        </div>
         <fieldset className="mt-3">
           <legend className="text-xs text-cream/60">Время напоминания</legend>
           <div className="mt-1 flex items-center gap-2">

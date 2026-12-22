@@ -1,14 +1,9 @@
-import { useId, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
+import { useMotionPreference } from "../lib/motion";
 import type { MascotId, Pose } from "../types";
 import { Outfit, pins } from "./Outfit";
 import pieces from "./wardrobePieces.json";
 import { anchors } from "./studioAnchors";
-
-const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-function subscribe(listener: () => void) {
-  reduced.addEventListener?.("change", listener);
-  return () => reduced.removeEventListener?.("change", listener);
-}
 
 const rows = { wave: 0, speak: 1, idle: 2, listen: 3, joy: 4 };
 
@@ -86,7 +81,7 @@ function Frame({ mascot, source, items, state, animated, onLoad, onError, pendin
 }
 
 export function StudioCharacter({ mascot, pose, talking, fallback, items, animated: studio }: Props) {
-  const staticMode = useSyncExternalStore(subscribe, () => reduced.matches);
+  const { reduced: staticMode } = useMotionPreference();
   const [atlas, setAtlas] = useState<"loading" | "ready" | "failed">("loading");
   const [brokenStill, setBrokenStill] = useState("");
   const animated = studio && !staticMode && atlas !== "failed";

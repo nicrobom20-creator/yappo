@@ -4,7 +4,7 @@ import { useLocation, useNavigate, useRoutes } from "react-router-dom";
 import { readStartParam } from "./api";
 import { BottomNav } from "./components/Shell";
 import { OPEN_IN_BOT } from "./api";
-import { prefersReducedMotion } from "./lib/motion";
+import { useMotionPreference } from "./lib/motion";
 import { connectMusic, setMusicScene } from "./lib/music";
 import { useApp } from "./state";
 
@@ -46,6 +46,7 @@ const PartnersPage = lazy(() => import("./screens/PartnersPage").then((m) => ({ 
 export function App() {
   const { ready, error, user, boot, toast } = useApp();
   const location = useLocation();
+  const { reduced } = useMotionPreference();
   const navigate = useNavigate();
   useEffect(connectMusic, []);
   useLayoutEffect(() => {
@@ -158,14 +159,14 @@ export function App() {
   }
 
   return (
-    <div className={`night mx-auto min-h-dvh max-w-[480px] overflow-x-hidden bg-ink ${user.kids_mode ? "kids" : ""}`}>
+    <div className={`night mx-auto min-h-dvh max-w-[480px] overflow-x-hidden bg-ink ${reduced ? "less-motion" : ""} ${user.kids_mode ? "kids" : ""}`}>
       <AnimatePresence mode="wait">
         <motion.div
           key={location.pathname}
-          initial={prefersReducedMotion() ? false : { opacity: 0, y: 12 }}
+          initial={reduced ? false : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={prefersReducedMotion() ? { opacity: 1 } : { opacity: 0, y: -8 }}
-          transition={{ duration: prefersReducedMotion() ? 0 : 0.28, ease: "easeOut" }}
+          exit={reduced ? { opacity: 1 } : { opacity: 0, y: -8 }}
+          transition={{ duration: reduced ? 0 : 0.28, ease: "easeOut" }}
         >
           <Suspense fallback={<Splash label="Открываем…" />}>{element}</Suspense>
         </motion.div>
