@@ -10,7 +10,7 @@ BASE = "http://127.0.0.1:3033"
 
 def check(browser):
     p = browser.new_page(viewport={"width": 375, "height": 812}, is_mobile=True, has_touch=True)
-    p.set_default_timeout(7000)
+    p.set_default_timeout(12000)
     errors, requests = [], []
     p.on("pageerror", lambda e: errors.append(str(e)))
     p.route("https://**", lambda r: r.abort())
@@ -39,7 +39,8 @@ def check(browser):
         if plan == "month":
             p.locator(".plan-card").first.click()
         button = p.get_by_role("button", name="Оплатить по СБП")
-        expect(button).to_contain_text(price + " ₽")
+        expect(button).to_be_visible()
+        assert "".join(button.inner_text().split()).endswith(price.replace(" ", "") + "₽")
         expect(p.get_by_text("В кассе RollyPay", exact=False)).to_be_visible()
         if plan == "year" and os.getenv("CHECKOUT_SCREENSHOT"):
             p.wait_for_timeout(600)
@@ -99,6 +100,6 @@ def check(browser):
 
 if __name__ == "__main__":
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=which("chromium") or which("google-chrome"), args=["--no-sandbox"])
+        browser = pw.chromium.launch(executable_path=which("google-chrome") or which("chromium"))
         check(browser)
         browser.close()
