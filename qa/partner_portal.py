@@ -126,13 +126,15 @@ def test_portal(browser, telegram):
 
 
 def test_bot_entry(browser):
-    context = browser.new_context(reduced_motion="reduce", viewport={"width": 390, "height": 844})
+    context = browser.new_context(reduced_motion="reduce", viewport={"width": 390, "height": 844},
+                                  has_touch=True, is_mobile=True)
     context.add_cookies([dict(name="yappo_partner_csrf", value="other", url=BASE)])
     page = context.new_page()
     page.set_default_timeout(10000)
     page.add_init_script("""
       localStorage.setItem('yappo_partner_token','another-browser-account');
-      window.Telegram = { WebApp:{ initData:'signed-fixture', ready(){} } };
+      if (location.pathname === '/partners/telegram')
+        window.Telegram = { WebApp:{ initData:'signed-fixture', ready(){} } };
     """)
     page.route("https://**", lambda r: r.abort())
     events = []
@@ -150,13 +152,18 @@ def test_bot_entry(browser):
         return route.fulfill(json=dict(status="pending", channel="Проверка"))
 
     page.route("**/api/**", endpoint)
-    page.goto(BASE + "/partners")
-    expect(page.locator(".p-script h1")).to_be_visible()
-    page.get_by_role("link", name="Стать партнёром").click()
+    # Telegram supplies launch data in the fragment even if the SDK cannot load.
+    page.goto(BASE + "/partners#tgWebAppData=signed-fixture&tgWebAppPlatform=ios")
+    entry = page.locator(".p-intro a.p-btn")
+    expect(entry).to_have_attribute("href", "/partners/telegram")
+    expect(entry).to_contain_text("Стать партнёром")
+    page.evaluate("document.fonts.ready")
+    entry.tap()
     expect(page.get_by_text("Заявка на проверке")).to_be_visible()
     assert events.count("auth/telegram") == events.count("me") == 1
-    page.get_by_role("button", name="Выйти").click()
-    expect(page.get_by_role("link", name="Стать партнёром")).to_be_visible()
+    page.get_by_role("button", name="Выйти").tap()
+    expect(entry).to_be_visible()
+    expect(entry).to_have_attribute("href", "/partners/telegram")
     assert page.evaluate("localStorage.getItem('yappo_partner_token')") == "another-browser-account"
     page.goto(BASE + "/partners/telegram")
     expect(page.get_by_text("Заявка на проверке")).to_be_visible()
