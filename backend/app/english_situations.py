@@ -1,4 +1,7 @@
 """One communicative goal per line. The divider marks a natural speaking pause."""
+from app.english_encounters import encounter
+from app.course_util import build, match, speak, vocab
+
 # In each situation the learner asks for a basic need, clarifies a detail or
 # negotiates an exception. The other turns are meaningful, distinct distractors.
 SITUATIONS = {
@@ -128,20 +131,24 @@ def practice_steps(node_id: str, band: str, original: list[dict]) -> list[dict]:
     pieces = chunks.split("|")
     if index:
         pieces = [piece for chunk in pieces for piece in _split_long_chunk(chunk)]
-    steps = [
-        dict(type="vocab", word=phrase, translation=ru, reading="", example=phrase,
-             example_ru=ru, tts=phrase),
-        dict(type="listen", prompt="Выбери смысл фразы на слух", tts=phrase,
-             options=meanings, answer=index, explain=hint),
-        dict(type="build", prompt="Собери реплику", ru=ru, answer=pieces, extra=[]),
-        dict(type="speak", prompt="Скажи вслух", phrase=phrase, translation=ru, tts=phrase, hint=hint),
-    ]
-    if original[0]["type"] == "match":
-        steps.insert(2, dict(type="match", prompt="Соедини реплики в отеле с переводом",
-                             pairs=[dict(left=en, right=meaning) for en, meaning in zip(english, meanings)]))
-    elif original[0]["type"] == "choice":
-        steps.insert(2, choice)
-    return steps
+    turn, hear = encounter(node_id, index, english)
+    card = vocab(phrase, ru, phrase, ru)
+    arrange = build(ru, pieces, [])
+    # Keep the original skill as the point of entry. Hearing a local's reply
+    # is different from hearing a recording of your own line again.
+    skill = original[0]["type"]
+    if skill == "match":
+        pairs = match("Соедини реплики в отеле с переводом", zip(english, meanings))
+        steps = [card, pairs, turn, hear, arrange]
+    else:
+        steps = {
+            "vocab": [card, turn, hear, arrange],
+            "choice": [turn, card, arrange, hear],
+            "listen": [hear, card, turn, arrange],
+            "build": [arrange, card, hear, turn],
+            "speak": [turn, hear, card, arrange],
+        }[skill]
+    return [*steps, speak(phrase, ru, hint)]
 
 
 def _split_long_chunk(chunk: str) -> list[str]:

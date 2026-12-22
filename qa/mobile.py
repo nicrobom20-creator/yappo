@@ -147,6 +147,21 @@ def exercise(browser, code, name):
         label("Урок пройден").wait_for()
         fresh = p.request.get(BASE+"/api/me", headers={"Authorization": "Bearer "+token}).json()
         assert fresh["usage"]["lessons"] == 1 and fresh["xp"] > me["xp"]
+        if code == "en":
+            # The next lesson starts a real exchange, with a different
+            # reaction for each drink and a retry without a new completion.
+            label("Дальше по тропе").click()
+            label("Tea or coffee?").wait_for()
+            label("Tea, please.").click()
+            label("Here's your tea.").wait_for()
+            label("Ещё раз").click()
+            label("Tea or coffee?").wait_for()
+            label("Coffee, please.").click()
+            label("One coffee. Anything else?").wait_for()
+            assert not label("Ещё раз").is_visible()
+            label("Дальше").click()
+            label("Какой напиток просит друг?").wait_for()
+            assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
         if code == "it":
             p.route("**/api/me", lambda r: r.fulfill(status=503, json={"detail":"Нет связи"}))
             p.reload()

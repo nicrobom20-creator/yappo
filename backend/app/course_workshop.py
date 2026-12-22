@@ -1,5 +1,5 @@
 """Optional practice in the existing Живые ситуации city. | marks a phrase boundary."""
-from app.course_util import build, chapter, choice, lesson, line, listen, speak, story, vocab
+from app.course_util import build, chapter, exchange, lesson, line, listen, speak, story, vocab
 
 # Situation, communicative goal, two meanings. The turns are shared with roleplay.
 TOPICS = [
@@ -94,6 +94,45 @@ PASSPORT = {
 }
 
 
+# Use the actual replies from each language's script. These small decisions
+# are also usable without audio in the server-graded comprehension check.
+# Goals for both turns, line to read, decision, options, feedback.
+DECISIONS = {
+    "gate": ("Найди выход № 5.", "Теперь уточни время посадки.", "closing",
+             "Сейчас 14:10. Когда начнётся посадка?", ("В 14:30", "В 14:20", "В 14:50"),
+             "Посадка через двадцать минут. Прибавь их к 14:10."),
+    "room": ("Узнай, входит ли завтрак в цену.", "Уточни, до какого часа подают завтрак.", "closing",
+             "В какое время ты ещё успеешь на завтрак?", ("В 9:45", "В 10:15", "В 11:00"),
+             "Завтрак заканчивается в десять. Из трёх вариантов подходит только 9:45."),
+    "menu": ("Уточни, можно ли убрать лук.", "Официант предложил блюдо без лука. Закажи его.", "reply",
+             "Что на кухне согласились приготовить без лука?", ("Суп", "Салат", "Пасту"),
+             "Официант подтвердил, что лук можно убрать из супа."),
+    "train": ("Попроси билет до центра.", "Проверь, нужно ли менять поезд.", "closing",
+              "Что делать после посадки?", ("Ехать без пересадок", "Сменить поезд", "Пересесть на автобус"),
+              "Рейс прямой. Менять транспорт по пути не придётся."),
+    "class": ("Узнай, какую главу читать.", "Проверь, нужно ли закончить к пятнице.", "reply",
+              "Что открыть дома?", ("Третью главу", "Первую главу", "Пятую главу"),
+              "В ответе указан номер главы — три."),
+    "meeting": ("Вторник занят. Попроси перенести встречу.", "Предложи четверг до обеда.", "follow",
+                "Куда поставить встречу в календаре?", ("Четверг, 10:00", "Четверг, 18:00", "Вторник, 10:00"),
+                "В предложении изменились и день, и время. Встреча в четверг утром."),
+    "job": ("Расскажи, как тебе нравится работать.", "Назови своё умение.", "closing",
+            "Как лучше продолжить ответ?", ("Привести пример", "Назвать должность", "Уточнить время встречи"),
+            "Собеседник просит пример. Расскажи, как ты объяснил сложную тему."),
+    "weekend": ("Позови друга на прогулку.", "Договорись о встрече у парка.", "follow",
+                "Где ждать друга?", ("У парка", "У вокзала", "У музея"),
+                "Вы договорились встретиться рядом с парком."),
+}
+
+
+def outcome(code, slug):
+    i = next(i for i, topic in enumerate(TOPICS) if topic[0] == slug)
+    _, _, reply, follow, closing, _ = DIALOGUES[code][i]
+    _, _, source, question, options, explanation = DECISIONS[slug]
+    spoken = {"closing": closing, "reply": reply, "follow": follow.replace("|", "" if code == "zh" else " ")}
+    return f"«{spoken[source]}» {question}", options, explanation
+
+
 def workshop(code, index):
     cid = f"{code}-workshop"
     scripts = DIALOGUES[code]
@@ -109,14 +148,27 @@ def workshop(code, index):
         first = turns[i]
         second = follow.replace("|", "" if code == "zh" else " ")
         others = [(i + offset) % len(TOPICS) for offset in (1, 3, 5)]
-        steps = [
-            vocab(first, ru, opening + " — " + first, goal, READINGS[i] if code == "zh" else ""),
-            choice("Как сказать «" + ru + "»?", [first, *(turns[j] for j in others)], 0,
-                   first + " — " + ru, opening),
-            listen(second, [follow_ru, *(TOPICS[j][4] for j in others)], 0, note),
-            build(follow_ru, follow.split("|"), [scripts[others[0]][3].split("|")[1]]),
-            speak(second, follow_ru, note),
-        ]
+        start, clarify, *_ = DECISIONS[slug]
+        card = vocab(first, ru, opening + " — " + first, goal, READINGS[i] if code == "zh" else "")
+        ask = exchange(opening, start, (first, reply, ru), (second, closing, follow_ru + " " + start))
+        respond = exchange(reply, clarify, (second, closing, note), (first, reply, ru + " " + clarify))
+        hear = listen(second, [follow_ru, *(TOPICS[j][4] for j in others)], 0, note,
+                      "Что уточняет гость?" if slug == "room" else "Что говорит собеседник?")
+        arrange = build(follow_ru, follow.split("|"), [scripts[others[0]][3].split("|")[1]])
+        opening_line = build(ru, parts.split("|"), [scripts[others[0]][1].split("|")[0]])
+        # A booking starts from a question, a job interview from a reply.
+        # Both turns stay available for recall in every language.
+        steps = {
+            "gate": [card, ask, arrange, respond],
+            "room": [ask, card, hear, arrange],
+            "menu": [card, opening_line, respond, hear],
+            "train": [ask, card, arrange, respond],
+            "class": [card, ask, hear, arrange],
+            "meeting": [card, opening_line, hear, respond],
+            "job": [ask, card, respond, arrange],
+            "weekend": [card, ask, respond, arrange],
+        }[slug]
+        steps.append(speak(second, follow_ru, note))
         nodes.append(lesson(f"{cid}-{slug}", cid, title, "conversation", steps))
         scenes[f"practice-{slug}"] = {
             "title": title, "blurb": goal, "npc": "Собеседник", "opening": opening,

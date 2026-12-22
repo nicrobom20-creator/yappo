@@ -191,10 +191,12 @@ export interface PathData {
 export interface Beat {
   text: string;
   note: string;
+  reply?: string;
   best?: boolean;
 }
 
 export interface Step {
+  cue?: string;
   context?: { pictures?: ("tea" | "coffee")[]; prompt: string; options: string[]; answer: number; explanation: string };
   type: "vocab" | "choice" | "match" | "build" | "listen" | "speak" | "gap" | "speed" | "dictate" | "talk";
   seconds?: number;

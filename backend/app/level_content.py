@@ -1,5 +1,7 @@
 """Level tracks for English. Beginner, intermediate, and advanced do not share the same lines."""
 
+from app.course_util import exchange, gap, listen
+
 
 def _v(word, translation, example, example_ru):
     return {"type": "vocab", "word": word, "reading": "", "translation": translation, "example": example, "example_ru": example_ru, "tts": word, "band": "mid"}
@@ -53,18 +55,25 @@ EXTRA = {
     },
     "en-1-choice": {
         "mid": [
-            _c("Как сказать «мне то же самое»?", ["I'll have the same.", "I am the same person.", "Give me same food now.", "Hello the same."], 0, "I'll have the same — мне то же самое."),
-            _c("Место занято?", ["Is this seat taken?", "Is this tea taken?", "Where is the seat from?", "Keep the seat."], 0, "Is this seat taken?"),
-            _c("Сдачи не надо.", ["Keep the change.", "Keep the tea.", "Change the seat.", "I don't change."], 0, "Keep the change."),
+            exchange("A latte for Sam. And for you?", "Закажи такой же напиток, как у Сэма.",
+                     ("I'll have the same.", "Two lattes, coming up!", "The same — то же самое. Бариста готовит два латте."),
+                     ("I'll just have water.", "Still or sparkling?", "Ты заказал воду. Бариста уточняет, с газом или без.")),
+            gap("Is this seat ____?", ["taken", "taking", "take"], 0,
+                "Taken здесь значит «занято».", ru="Это место занято?"),
+            listen("Keep the change.", ["Оставить сдачу себе", "Разменять деньги", "Вернуть сдачу"], 0,
+                   "Keep — оставить себе. Здесь change означает сдачу.", "Что клиент предлагает сделать со сдачей?"),
             _d("I'll have the same, please.", "Мне то же самое, пожалуйста."),
         ],
         "advanced": [
-            _c("Что ближе к «мне всё равно»?", ["I'm easy either way.", "I am easy person.", "Either tea is closed.", "Way is the station."], 0, "I'm easy either way — мне всё равно, оба варианта ок."),
-            _c("«Вот это то, что нужно».", ["That hits the spot.", "That hits the station.", "The spot is closed.", "Hit the bill."], 0, "That hits the spot — идиома, не про удар."),
-            _t("You don't understand the barista.", [
-                _talk("Could you say that another way?", "Он повторяет медленнее и проще.", True),
-                _talk("You speak bad.", "Разговор обрывается. Так не говорят.", False),
-            ]),
+            exchange("Inside or out on the terrace?", "Тебе подходят оба варианта. Дай другу выбрать.",
+                     ("I'm easy either way.", "Let's sit outside, then.", "Either way — оба варианта подходят."),
+                     ("I'd rather stay inside.", "OK, let's find a table inside.", "I'd rather — я бы предпочёл. Так ты выбрал столик внутри.")),
+            _c("После долгой прогулки чай пришёлся очень кстати. Как это выразить?",
+               ["That hits the spot.", "I'll save it for later.", "That's not my cup of tea."], 0,
+               "Hits the spot говорят о чём-то, что пришлось в самый раз."),
+            exchange("Shall I top you up?", "Выражение незнакомое. Попроси объяснить другими словами.",
+                     ("Could you say that another way?", "Would you like more tea?", "Top you up здесь означает долить чаю."),
+                     ("Could I have another cup?", "Of course. Here's a clean one.", "Another cup — ещё одна чашка. Чтобы уточнить смысл, попроси сказать иначе.")),
         ],
     },
     "en-1-build": {
@@ -122,29 +131,39 @@ EXTRA = {
     },
     "en-2-choice": {
         "mid": [
-            _c("«Вы принимаете карты?»", ["Do you take cards?", "Do you take bread?", "Where is the card from?", "I'm just a card."], 0, "Do you take cards?"),
-            _c("«Я просто смотрю».", ["I'm just looking.", "I look the map.", "Just give me bread.", "Looking is the station."], 0, "I'm just looking."),
+            exchange("Can I help you find something?", "Ты пока присматриваешься. Вежливо откажись от помощи.",
+                     ("I'm just looking, thanks.", "Of course. Take your time.", "Just looking — пока только смотрю."),
+                     ("I'm looking for a jacket.", "What size do you need?", "Ты попросил помочь найти куртку. Продавец уточняет размер.")),
+            _c("Наличных нет. Как узнать, можно ли заплатить картой?",
+               ["Do you take cards?", "Can I pay in cash?", "Could I have a receipt?"], 0,
+               "Take cards — принимать карты. Cash — наличные, a receipt — чек."),
             _d("Do you take cards?", "Вы принимаете карты?"),
         ],
         "advanced": [
-            _c("«Дороговато».", ["That's a bit steep.", "That's a bit street.", "Steep is the station.", "A bit of bread."], 0, "Steep здесь — «кусается цена»."),
-            _c("«Беру».", ["I'll take it.", "I take the station.", "Take me later.", "It is steep."], 0, "I'll take it — беру."),
-            _s("Can you do any better on the price?", "Можно уступить?", "Do any better — сделать цену приятнее."),
+            exchange("It's eighty pounds for the pair.", "Цена выше, чем ты ожидал. Дай это понять без резкого отказа.",
+                     ("That's a bit steep.", "What's your budget?", "Steep о цене значит «завышенная». A bit смягчает замечание."),
+                     ("That's a bargain.", "I know, it's a great deal!", "A bargain — выгодная покупка. Продавец решил, что цена устраивает.")),
+            _c("Продавец предложил скидку. Подтверди покупку.", ["I'll take it.", "I'll think it over.", "I'll pass."], 0,
+               "I'll take it — беру. I'll pass — пожалуй, откажусь."),
+            _s("Can you do any better on the price?", "Можно уступить?", "Do any better on the price — предложить цену пониже."),
         ],
     },
     "en-3-choice": {
         "mid": [
-            _c("Как мягко не понять?", ["Sorry, I didn't quite catch that.", "I don't English.", "Repeat food.", "You are wrong."], 0, "I didn't quite catch that — я не совсем расслышал."),
-            _c("«Давайте на связи».", ["Let's stay in touch.", "Touch the station.", "Stay the tea.", "In touch of bread."], 0, "Let's stay in touch."),
+            exchange("We meet at six by the pier.", "Из-за шума ты не расслышал время. Переспроси.",
+                     ("Sorry, I didn't quite catch that.", "At six. Six o'clock.", "Didn't quite catch that — не совсем расслышал."),
+                     ("Sorry, I can't make it.", "Would tomorrow work?", "Can't make it значит «не смогу прийти». Тебе предложили другой день.")),
+            _c("Хочешь продолжить общение после поездки. Что предложишь?",
+               ["Let's stay in touch.", "Let's stay here.", "Let's get going."], 0, "Stay in touch — оставаться на связи."),
             _d("Sorry, I didn't quite catch that.", "Простите, я не совсем расслышал."),
         ],
         "advanced": [
-            _c("Как сказать «я вас понял не до конца»?", ["I'm not quite with you.", "I am not quite a person.", "With you is the bill.", "Quite the station."], 0, "I'm not quite with you — мысль не дошла."),
-            _c("«Это меня выручило».", ["That was a lifesaver.", "That was a life station.", "Saver the tea.", "Life is the fountain."], 0, "A lifesaver — очень выручило."),
-            _t("A stranger helps you with the way.", [
-                _talk("That was a lifesaver. Thanks so much.", "Человек рад и прощается тепло.", True),
-                _talk("Ok go.", "Помощь обрывается. Звучит пусто.", False),
-            ]),
+            exchange("You need to double back at the fork.", "Маршрут всё ещё непонятен. Как об этом сказать?",
+                     ("I'm not quite with you.", "Go back to the crossroads.", "Not quite with you — не до конца понимаю мысль собеседника."),
+                     ("I'm right behind you.", "Great, follow me.", "Right behind you означает, что ты идёшь следом.")),
+            _c("Подсказка очень выручила. Как это выразить?", ["That was a lifesaver.", "That was a close call.", "That was a long shot."],
+               0, "A lifesaver — то, что очень помогло. A close call — ситуация, где едва удалось избежать неприятностей."),
+            _s("That was a lifesaver. Thanks so much.", "Это меня очень выручило. Большое спасибо.", "Ударение в lifesaver падает на life."),
         ],
     },
     "en-4-vocab": {

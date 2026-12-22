@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.locking import locked_row
 from app.models import Duel, GameResult, User
-from app.content import ordered_nodes
+from app.course_workshop import DIALOGUES, TOPICS
 from app.practice import PLACEMENT
 from app.services import ServiceError
 
@@ -18,13 +18,16 @@ SHADOW = 2
 def rounds(language: str) -> list[dict]:
     if not language or language == "en":
         return ROUNDS
-    result = []
-    for node in ordered_nodes(language):
-        if node.get("skill") == "conversation" and node["chapter_id"].endswith("-workshop"):
-            choice = next(step for step in node["steps"] if step["type"] == "choice")
-            result.append(dict(id=node["id"], prompt=choice["prompt"], options=choice["options"],
-                               answer=choice["options"][choice["answer"]]))
-    return result[:5]
+    # Keep even in-flight duels independent of how each lesson is practiced.
+    # Preserve the original five ids, learner turns and distractor sets.
+    joiner = "" if language == "zh" else " "
+    turns = [row[1].replace("|", joiner) for row in DIALOGUES[language]]
+    return [
+        dict(id=f"{language}-workshop-{slug}", prompt=f"Как сказать «{ru}»?",
+             options=[turns[(i + offset) % len(turns)] for offset in (0, 1, 3, 5)],
+             answer=turns[i])
+        for i, (slug, _, _, ru, _) in enumerate(TOPICS[:5])
+    ]
 
 
 def questions(language: str = "en") -> list[dict]:

@@ -235,7 +235,8 @@ export function TrialScreen() {
 
   function pickTalk(beatIndex: number) {
     const beat = step?.beats?.[beatIndex];
-    if (!beat) return;
+    if (!beat || checked) return;
+    stopSpeech();
     setChecked(true);
     setNote(beat.note);
     setPicked(beatIndex);
@@ -309,7 +310,7 @@ export function TrialScreen() {
       } else if (step.type === "talk" && step.beats) {
         const wrongBeats = step.beats.map((_, i) => i).filter((i) => !step.beats?.[i].best && !hidden.includes(i));
         if (wrongBeats.length) setHidden((items) => [...items, wrongBeats[Math.floor(Math.random() * wrongBeats.length)]]);
-        setHintText("Убрал один неподходящий ответ. Выбери тот, что вежливее и по делу.");
+        setHintText("Убрал одну реплику. Проверь, что ответ подходит к ситуации.");
       } else {
         setHintText(step.hint || result.text);
       }
@@ -454,14 +455,17 @@ export function TrialScreen() {
   const hintsRemain = hintsLeft ?? Math.max(0, (user.usage.hints_limit ?? 5) - (user.usage.hints ?? 0));
   const vocabulary = step.type === "vocab";
   const context = step.context;
+  const dialogue = step.type === "talk" && step.cue;
+  const line = dialogue && checked && picked !== null ? step.beats?.[picked]?.reply : dialogue;
   const listening = step.type === "listen" || step.type === "dictate";
-  const audio = (vocabulary && (!writing || checked)) || listening
+  const audio = line ? { phrase: line, lang: lesson.tts, listening: false, auto: true }
+    : (vocabulary && (!writing || checked)) || listening
     ? { phrase: step.tts || step.word || step.phrase || "", lang: lesson.tts, listening, auto: !writing }
     : undefined;
   const options = context?.options || step.options || step.beats?.map(beat => beat.text) || [];
   const answer = context?.answer ?? (typeof step.answer === "number" ? step.answer : step.beats?.findIndex(beat => beat.best));
   const timed = step.type === "speed";
-  const canRetry = checked && !combo && !timed && step.type !== "talk";
+  const canRetry = checked && !combo && !timed && (step.type !== "talk" || !!dialogue);
   const prompt = context?.prompt || (vocabulary ? step.translation : step.prompt);
   const detail = context ? context.explanation : step.type === "dictate" ? step.phrase : note || step.explain;
   const task = step.type;
@@ -472,11 +476,11 @@ export function TrialScreen() {
   const kind = task === "dictate" ? "dictation" : gap ? "gap" : "translation";
   const feedback = checked && textPractice && target
     ? reviewWriting(typed,target,lesson.language || lesson.tts,kind) : undefined;
-  const direct = minimal && (task === "choice" || task === "gap" || task === "talk" || task === "match");
+  const direct = minimal && !dialogue && (task === "choice" || task === "gap" || task === "talk" || task === "match");
   const instruction = write ? (gap ? "Дополните перевод" : "Напишите перевод")
     : task === "build" ? "Соберите фразу" : vocabulary ? "Вспомните значение"
     : task === "match" ? "Найдите пары" : listening ? "Послушайте фразу"
-    : task === "gap" ? "Заполните пропуск" : "Выберите ответ";
+    : task === "gap" ? "Заполните пропуск" : dialogue ? "Продолжите разговор" : "Выберите ответ";
   const answerLang = lesson.language || lesson.tts;
   function checkWriting() {
     if (!target || checked || !typed.trim()) return;
@@ -490,6 +494,7 @@ export function TrialScreen() {
     index={index} count={lesson.steps.length} pose={pose} audio={audio}
     difficulty={timed && !checked ? undefined : difficulty}
     speech={write ? <strong>{gap ? step.ru || "Дополните фразу" : step.translation}</strong>
+      : line ? <strong lang={lesson.language} aria-live="polite">{line}</strong>
       : direct ? <strong>{prompt}</strong>
       : minimal && task === "build" ? <strong>{step.ru}</strong>
       : vocabulary ? <>

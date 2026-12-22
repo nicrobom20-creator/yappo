@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app import course_pace
 from app.clock import naive_utc
 from app.content import get_node, is_playable, ordered_nodes
+from app.course_workshop import outcome
 from app.leveling import steps_for, story_lines
 from app.locking import locked_row
 from app.models import Progress, StudyCheck, User
@@ -91,12 +92,32 @@ def questions_for(node, user, review=None, reviewed=None):
         question = _question(f"Что значит «{word}»?", ru, pool, f"{word} — {ru}")
         if question:
             questions.append({**question, "card": [word, ru]})
+    # End the role play with a decision, not a verbatim replay of the drill.
+    # Only the server knows which option resolves the situation.
+    decision = None
+    if node["chapter_id"] == node["language"] + "-workshop":
+        prompt, options, explanation = outcome(node["language"], node["id"].split("-")[-1])
+        decision = _question(prompt, options[0], options[1:], explanation)
+    elif node["chapter_id"].endswith("-workshop") or node["chapter_id"] == "en-life":
+        heard = next(s for s in node["steps"] if s["type"] == "listen")
+        decision = _question(f"Как понять ответ «{heard['tts']}»?", heard["options"][heard["answer"]],
+                             heard["options"], heard["explain"])
+    else:
+        # Preserve the question and its context when it returns in a review.
+        for step in node["steps"]:
+            if step.get("cue"):
+                best = next(beat for beat in step["beats"] if beat["best"])
+                questions.append(_question(f"«{step['cue']}» {step['prompt']}", best["text"],
+                                           [b["text"] for b in step["beats"]], best["note"]))
     unique = {q["prompt"]: q for q in questions if q}
     # Prefer a change of task after the last practice question. Short lessons
     # keep the original question pool when removing it would shorten the check.
     if len(unique) > 3 and node["steps"]:
         unique.pop(node["steps"][-1].get("prompt"), None)
-    batch = RNG.sample(list(unique.values()), min(len(unique), 3))
+    batch = RNG.sample(list(unique.values()), min(len(unique), 2 if decision else 3))
+    if decision:
+        batch.append(decision)
+        unique[decision["prompt"]] = decision
     if review:
         # Reuse an actual prior item, not a reconstruction at the new level.
         candidates = reviewed if reviewed is not None else questions_for(review, user)
@@ -126,17 +147,15 @@ def begin(session: Session, user: User, node_id: str):
     band = track.band if isinstance(track, course_pace.Track) else None
     changed = row and band and json.loads(row.questions)[0].get("_band", band) != band
     if not row or row.completed_at or changed or now - row.started_at > timedelta(hours=2):
-        # Rotate English reviews as the learner advances. A single difficult
-        # lesson must not take over every future checkpoint.
-        ordering = ((Progress.completed_at.desc(), Progress.id.desc()) if band else
-                    (Progress.mistakes.desc(), Progress.completed_at.desc()))
+        # A difficult early lesson must not take over all later checkpoints.
+        # Mistakes also get their own spaced slot in daily practice.
         prior = session.scalars(select(Progress.node_id).where(
             Progress.user_id == user.id, Progress.node_id != node_id,
             Progress.node_id.startswith(user.language + "-"),
-        ).order_by(*ordering).limit(12))
+        ).order_by(Progress.completed_at.desc(), Progress.id.desc()).limit(12))
         review = next((n for key in prior if (n := get_node(key)) and n["kind"] == "lesson"), None)
         previous = None
-        if review and band:
+        if review:
             prior_questions = session.scalar(select(StudyCheck.questions).where(
                 StudyCheck.user_id == user.id, StudyCheck.node_id == review["id"],
                 StudyCheck.completed_at.is_not(None)))

@@ -1,6 +1,6 @@
 """Daily review and a short dialogue. Only the server scores the complete set."""
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from itertools import permutations
 from random import Random, SystemRandom
 
@@ -57,34 +57,39 @@ def _personal_tasks(session, user, today):
                               .order_by(DailyPractice.day.desc()))
     # Retire successful repeats. A later miss in a course check gets another chance.
     retired = {}
+    offered = {}
     pending = []
     for day in history:
-        for task, result in zip(json.loads(day.tasks)[:2], day.first_result or ""):
+        for index, task in enumerate(json.loads(day.tasks)[:2]):
+            if task.get("repeat"):
+                offered.setdefault(task["prompt"], day.day)
+            result = (day.first_result or "")[index:index+1]
             if result == "1":
                 retired.setdefault(task["prompt"], day.day)
-            elif task["prompt"] not in retired:
+            elif result == "0" and task["prompt"] not in retired:
                 pending.append(task)
     rows = session.execute(select(StudyCheck.questions, StudyCheck.started_at).where(
         StudyCheck.user_id == user.id, StudyCheck.node_id.startswith(user.language + "-"),
         StudyCheck.mistakes > 0).order_by(StudyCheck.started_at.desc()).limit(16))
     for raw, started in rows:
+        check_day = _today(user, started.replace(tzinfo=timezone.utc))
+        if check_day < today - timedelta(days=14):
+            continue
         for q in json.loads(raw):
             if not q.get("_needs_review") or q.get("_review"):
                 continue
-            if q["prompt"] in retired and retired[q["prompt"]] >= _today(user, started.replace(tzinfo=timezone.utc)):
+            if q["prompt"] in retired and retired[q["prompt"]] >= check_day:
                 continue
             pending.append(dict(prompt=q["prompt"], options=q["options"], context="",
                                 answer=q["options"][q["key"]], hint=q["explanation"],
                                 audio=q["card"][0] if q.get("card") else None, source="lesson"))
-    slot = 0
-    for task in pending:
-        if task["prompt"] in used:
+    # Keep one fresh warm-up. Give unseen mistakes priority and never open
+    # consecutive days with the same repeat, even if yesterday was abandoned.
+    for task in sorted(pending, key=lambda t: offered.get(t["prompt"], date.min)):
+        if task["prompt"] in used or offered.get(task["prompt"]) == today - timedelta(days=1):
             continue
-        tasks[slot] = {**task, "kind": "choice", "id": tasks[slot]["id"], "repeat": True}
-        used.add(task["prompt"])
-        slot += 1
-        if slot == 2:
-            break
+        tasks[0] = {**task, "kind": "choice", "id": tasks[0]["id"], "repeat": True}
+        break
     return tasks
 
 

@@ -49,6 +49,10 @@ def test_all_english_lessons_adapt_and_preserve_answers():
                 assert len(steps) >= 4
                 for step in steps:
                     _validate_step(lesson, step, "en")
-                vocab, listen, build, speak = steps[0], steps[1], steps[-2], steps[-1]
-                assert vocab["word"] == listen["tts"] == " ".join(build["answer"]) == speak["phrase"]
-                assert vocab["translation"] == listen["options"][listen["answer"]] == build["ru"] == speak["translation"]
+                by_kind = {step["type"]: step for step in steps}
+                vocab, listen, build, speak = (by_kind[k] for k in ("vocab", "listen", "build", "speak"))
+                best, = [b for b in by_kind["talk"]["beats"] if b["best"]]
+                assert vocab["word"] == best["text"] == " ".join(build["answer"]) == speak["phrase"]
+                assert vocab["translation"] == build["ru"] == speak["translation"]
+                assert listen["tts"] == best["reply"] != best["text"]
+                assert listen["options"][listen["answer"]] == best["note"]

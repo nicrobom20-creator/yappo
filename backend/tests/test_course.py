@@ -45,15 +45,20 @@ def test_workshops_are_playable_and_do_not_block_existing_routes():
         assert is_playable(workshop["nodes"][0]["id"], set())
         done = {n["id"] for chapter in chapters[:-2] for n in chapter["nodes"]}
         assert is_playable(chapters[-1]["nodes"][0]["id"], done)
+        routes = set()
         for node in workshop["nodes"][1:]:
             steps = steps_for(node["id"], User(language=code))
-            expected = ["vocab", "choice", "listen", "build", "speak"]
-            if code == "en":
-                expected.insert(-1, "choice")
-            assert [step["type"] for step in steps] == expected
+            route = tuple(step["type"] for step in steps)
+            assert {"vocab", "talk", "build", "speak"} <= set(route)
+            assert route not in routes
+            routes.add(route)
             scene = scene_script(code, "practice-" + node["id"].split("-")[-1])
-            assert scene["beats"][0]["model"] == steps[0]["word"]
+            assert scene["beats"][0]["model"] == next(s["word"] for s in steps if s["type"] == "vocab")
             assert scene["beats"][1]["model"] == steps[-1]["phrase"]
+            for step in steps:
+                if step["type"] == "talk":
+                    models = {turn["model"]: turn["ok"] for turn in scene["beats"]}
+                    assert {b["text"]: b["reply"] for b in step["beats"]} == models
 
 
 def test_city_trips_have_independent_progress_and_pins():
@@ -74,10 +79,18 @@ def test_city_trips_have_independent_progress_and_pins():
             if i:
                 assert not is_playable(node["id"], set())
                 steps = steps_for(node["id"], User(language=code))
-                assert steps[1]["options"][steps[1]["answer"]] == steps[0]["word"]
-                assert steps[2]["options"][steps[2]["answer"]] in steps[0]["example_ru"]
-                assert steps[0]["word"] == ("" if code == "zh" else " ").join(steps[3]["answer"])
-                assert steps[-1]["phrase"] == steps[0]["word"]
+                card = next(s for s in steps if s["type"] == "vocab")
+                hear = next(s for s in steps if s["type"] == "listen")
+                assert hear["options"][hear["answer"]] in card["example_ru"]
+                assert steps[-1]["phrase"] == card["word"]
+                if i == 2:
+                    fill = next(s for s in steps if s["type"] == "gap")
+                    assert fill["prompt"].replace("____", fill["options"][fill["answer"]]) == card["word"]
+                else:
+                    build = next(s for s in steps if s["type"] == "build")
+                    assert card["word"] == ("" if code == "zh" else " ").join(build["answer"])
+                if i == 4:
+                    assert len(steps[0]["pairs"]) == 3
             done.add(node["id"])
         assert frozenset(done) in PIN_CHAPTERS["pin-" + city]
         assert is_playable(chapters_for(code)[0]["nodes"][0]["id"], done)

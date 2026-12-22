@@ -1,10 +1,13 @@
 """Pick lesson lines from the learner's level and from how far they are in the city."""
 
+from itertools import groupby
+
 from app.course_pace import Track
+from app.course_util import build, listen
 from app.english_route import city_phrases
 from app.content import chapter_by_id, get_node
 from app.english_situations import SITUATIONS, practice_steps
-from app.first_encounters import FIRST_GAPS, first_gap
+from app.first_encounters import FIRST_GAPS, USES, first_gap
 from app.level_content import EXTRA
 from app.phrase_bank import NPC, window
 
@@ -168,7 +171,11 @@ def _steps_from(node: dict, phrases: list[dict], rank: int) -> list[dict]:
                 "hint": item["hint"],
             })
     else:
-        for item in phrases:
+        for i, item in enumerate(phrases):
+            if i == 2:
+                steps.append(listen(item["say"], _ru_options(item["ru"], phrases, count), 0,
+                                    f"{item['say']} — {item['ru']}.", "Как понять реплику на слух?"))
+                continue
             steps.append({
                 "type": "choice",
                 "prompt": f"Как сказать «{item['ru']}»?",
@@ -223,6 +230,49 @@ def _steps_from(node: dict, phrases: list[dict], rank: int) -> list[dict]:
     return steps
 
 
+def _interleave(steps, language):
+    """Keep authored lines and the focus skill. Never randomize step order:
+    hints, resuming a lesson and the server check must see the same material.
+    """
+    result = []
+    for kind, group in groupby(steps, key=lambda step: step["type"]):
+        run = list(group)
+        if len(run) < 3 or kind not in {"build", "listen", "speak", "vocab"}:
+            result.extend(run)
+            continue
+        if kind == "listen":
+            # Recall the wording after hearing it. Do not split hanzi, or
+            # require a keyboard for a learner who has disabled sound.
+            second = run[1]
+            parts = second["tts"].split()
+            if 2 <= len(parts) <= 8 and language != "zh":
+                run.insert(2, build(second["options"][second["answer"]], parts, []))
+            else:
+                meaning = second["options"][second["answer"]]
+                run.insert(2, dict(type="choice", prompt=f"Выбери фразу со смыслом «{meaning}»",
+                                   options=[s["tts"] for s in run], answer=1, explain=second["explain"]))
+        elif kind == "build":
+            # Replace every third reconstruction (starting with the second)
+            # with listening to the same sentence, retaining its translation.
+            meanings = list(dict.fromkeys(s["ru"] for s in run))
+            if len(meanings) >= 2:
+                for i in range(1, len(run), 3):
+                    item = run[i]
+                    phrase = item.get("tts") or ("" if language == "zh" else " ").join(item["answer"])
+                    run[i] = listen(phrase, meanings, meanings.index(item["ru"]),
+                                    f"{phrase} — {item['ru']}", "Какой смысл у этой фразы?")
+        elif kind == "speak" or not all(s["word"] in USES.get(language, {}) for s in run):
+            # Keep every microphone exercise and every vocabulary card.
+            # The first lesson already has interactive illustrated questions.
+            first = run[0]
+            text = first.get("word") or first["phrase"]
+            options = list(dict.fromkeys(s["translation"] for s in run[:2]))
+            if len(options) == 2:
+                run.insert(2, listen(text, options, 0, f"{text} — {options[0]}", "Узнаешь фразу без текста?"))
+        result.extend(run)
+    return result
+
+
 def steps_for(node_id: str, user) -> list[dict]:
     node = get_node(node_id)
     if node is None or node.get("kind") != "lesson":
@@ -246,8 +296,8 @@ def steps_for(node_id: str, user) -> list[dict]:
         position = next((i for i, s in enumerate(steps) if s["type"] == "speed"), len(steps))
         steps.insert(position, first_gap(node_id))
     if node_id in SITUATIONS:
-        return practice_steps(node_id, resolve_band(user), steps)
-    return steps
+        steps = practice_steps(node_id, resolve_band(user), steps)
+    return _interleave(steps, node["language"])
 
 
 def is_city_boss(node: dict) -> bool:

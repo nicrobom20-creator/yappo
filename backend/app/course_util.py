@@ -88,6 +88,17 @@ def speak(phrase, translation, hint):
     }
 
 
+def exchange(cue, goal, correct, alternative):
+    """Keep the other speaker's response attached to the line when shuffled."""
+    return {
+        "type": "talk", "cue": cue, "prompt": goal,
+        "beats": [
+            {"text": text, "note": note, "reply": reply, "best": index == 0}
+            for index, (text, reply, note) in enumerate((correct, alternative))
+        ],
+    }
+
+
 def lesson(node_id, chapter_id, title, skill, steps, xp=20):
     return {
         "id": node_id,

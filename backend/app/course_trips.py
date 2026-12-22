@@ -1,5 +1,5 @@
 """Optional city trips. Each row is a request and the local reply, in conversational order."""
-from app.course_util import build, chapter, choice, lesson, line, listen, speak, story, vocab
+from app.course_util import build, chapter, choice, gap, lesson, line, listen, match, speak, story, vocab
 
 # City key, name, starting scene, then title, request chunks, meaning, reply, meaning, note.
 TRIPS = {
@@ -87,13 +87,26 @@ def city_trip(code, index):
     ])]
     for i, (title, chunks, ru, reply, translation, note) in enumerate(rows):
         phrase = requests[i]
-        nodes.append(lesson(f"{cid}-{i+1}", cid, title, "conversation", [
-            vocab(phrase, ru, phrase + " — " + reply, ru + " — " + translation, PINYIN[i] if code == "zh" else ""),
-            choice("Как сказать «" + ru + "»?", requests, i, note, title),
-            listen(reply, [row[4] for row in rows], i, reply + " — " + translation, "Что ответил собеседник?"),
-            build(ru, chunks.split("|"), [rows[(i + 1) % len(rows)][1].split("|")[0]]),
-            speak(phrase, ru, note),
-        ]))
+        card = vocab(phrase, ru, phrase + " — " + reply, ru + " — " + translation, PINYIN[i] if code == "zh" else "")
+        hear = listen(reply, [row[4] for row in rows], i, reply + " — " + translation, "Что ответил собеседник?")
+        arrange = build(ru, chunks.split("|"), [rows[(i + 1) % len(rows)][1].split("|")[0]])
+        if i == 0:
+            steps = [card, arrange, hear]
+        elif i == 1:
+            # Work backwards from the answer, then reconstruct the request.
+            endings = list(dict.fromkeys(row[1].split("|")[-1] for row in rows))
+            first, last = chunks.split("|")
+            fill = gap(first + joiner + "____", endings, endings.index(last), note, ru=ru)
+            steps = [hear, card, fill]
+        elif i == 2:
+            ask = choice(f"Выбери реплику со смыслом «{ru}»", requests, i, note, title)
+            steps = [ask, hear, card, arrange]
+        else:
+            # Only the last stop asks about the three places already visited.
+            recall = match(f"{name} · вспомни три предыдущие остановки",
+                           [(requests[j], rows[j][2]) for j in range(i)])
+            steps = [recall, card, hear, arrange]
+        nodes.append(lesson(f"{cid}-{i+1}", cid, title, "conversation", [*steps, speak(phrase, ru, note)]))
     result = chapter(cid, index, name, intro, "Один день в городе", "Заверши четыре разговора.",
                      nodes, city=key, city_name=name)
     result["optional"] = True
