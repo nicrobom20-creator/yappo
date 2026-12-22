@@ -2,11 +2,12 @@ import { LessonStage, Options } from "./LessonStage";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, ApiError, haptic } from "../api";
-import type { User } from "../types";
+import type { User, CoursePace } from "../types";
 
 type Check = { token: string; goal: string; questions: { prompt: string; options: string[] }[] };
 type Feedback = { index: number; explanation: string };
 export type Completion = {
+  pace_change?: CoursePace;
   user: User;
   xp_gained: number;
   quests?: { id: string; xp: number }[];

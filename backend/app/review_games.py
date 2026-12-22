@@ -10,10 +10,11 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.clock import naive_utc
+from app.course_pace import BANDS, Track
 from app.leveling import steps_for
 from app.locking import locked_row
 from app.content import chapters_for, ordered_nodes
-from app.models import GameResult, GameRound, Progress, User
+from app.models import GameResult, GameRound, Progress, StudyCheck, User
 from app.services import ServiceError, _mark_studied, _today
 
 GAMES = (
@@ -119,8 +120,20 @@ def review_pool(session: Session, user: User) -> tuple[list[dict], list[dict]]:
         lessons = [node for node in first["nodes"] if node.get("kind") == "lesson"]
     phrases: list[dict] = []
     pairs: list[dict] = []
+    studied = {}
+    if language == "en" and done:
+        rows = session.execute(select(StudyCheck.node_id, StudyCheck.questions).where(
+            StudyCheck.user_id == user.id, StudyCheck.completed_at.is_not(None),
+            StudyCheck.node_id.in_([node["id"] for node in lessons])))
+        for key, items in rows:
+            band = json.loads(items)[0].get("_band")
+            if band in BANDS:
+                studied[key] = Track(band)
     for node in lessons:
-        steps = steps_for(node["id"], user) if node["id"].startswith("en-life-") else node.get("steps") or []
+        if node["id"] in studied:
+            steps = steps_for(node["id"], studied[node["id"]])
+        else:
+            steps = steps_for(node["id"], user) if node["id"].startswith("en-life-") else node.get("steps") or []
         extra_phrases, extra_pairs = _from_steps(steps)
         phrases.extend(extra_phrases)
         pairs.extend(extra_pairs)

@@ -1,3 +1,4 @@
+import { nextPace } from "./CoursePace";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMinimal } from "../lib/presentation";
@@ -87,6 +88,7 @@ export function SceneResult({ story, result }: { story: Story; result: Completio
       <button onClick={() => void speakAloud(phrase, lang)}><strong lang={lang}>{phrase}</strong><SpeakerHigh size={22}/></button>
       <p>{task.meaning}</p>
     </div>}
+    {result.pace_change && <p className="pace-change">{nextPace(result.pace_change)}</p>}
     {next && <div className="journey-next"><img src="/journey/passport.webp" alt=""/><div><small>Дальше</small>{next.title}</div></div>}
     <button className="nw-go" onClick={() => navigate(next ? (next.kind === "story" ? "/story/" : "/trial/") + next.id : "/")}>
       {next ? "Дальше по тропе" : "На карту"} <ArrowRight size={20}/>

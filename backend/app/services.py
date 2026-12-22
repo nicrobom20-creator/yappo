@@ -15,6 +15,7 @@ from app.locking import locked_row
 
 from app.clock import naive_utc
 from app.config import get_settings
+from app import course_pace
 from app.leveling import resolve_band, boss_steps, effective_band, hint_for, is_city_boss, steps_for, story_lines
 from app.first_encounters import REPLIES, with_context
 from app.content import (
@@ -193,9 +194,10 @@ def usage_view(session: Session, user: User, now: datetime | None = None) -> dic
 def spend_hint(session: Session, user: User, lesson_id: str, step_index: int, stage: int, now: datetime | None = None) -> dict:
     user = locked_row(session, User, User.id == user.id)
     node = _available_lesson(user, lesson_id, _done(session, user.id), now)
-    steps = steps_for(node["id"], user)
+    track = course_pace.route(session, user)
+    steps = steps_for(node["id"], track)
     if is_city_boss(node):
-        steps = steps + boss_steps(node, user)
+        steps = steps + boss_steps(node, track)
     if not 0 <= int(step_index) < len(steps):
         raise ServiceError(400, "Нет такого шага")
     today = _today(user, now)
@@ -658,7 +660,9 @@ def path_payload(session: Session, user: User) -> dict:
             "nodes": nodes,
         })
     mascot = MASCOTS.get(user.mascot, MASCOTS["parrot"])
-    return {"language": meta, "mascot_line": mascot["map_line"], "chapters": chapters}
+    track = course_pace.route(session, user)
+    return {"language": meta, "mascot_line": mascot["map_line"], "chapters": chapters,
+            "pace": track.public() if isinstance(track, course_pace.Track) else None}
 
 
 def _city_locked(user: User, node: dict, now: datetime | None = None) -> bool:
@@ -689,11 +693,12 @@ def lesson_payload(session: Session, user: User, lesson_id: str) -> dict:
     node = _available_lesson(user, lesson_id, done)
     meta = language_meta(user.language)
     chapter = chapter_by_id(node["chapter_id"])
-    band = effective_band(user, chapter["index"] if chapter else 1)
-    steps = [with_context(user.language, step) for step in shuffle_steps(steps_for(node["id"], user))]
+    track = course_pace.route(session, user)
+    band = effective_band(track, chapter["index"] if chapter else 1)
+    steps = [with_context(user.language, step) for step in shuffle_steps(steps_for(node["id"], track))]
     boss = is_city_boss(node)
     if boss:
-        steps = steps + boss_steps(node, user)
+        steps = steps + shuffle_steps(boss_steps(node, track))
     return {
         "id": node["id"],
         "title": node["title"],
@@ -703,6 +708,7 @@ def lesson_payload(session: Session, user: User, lesson_id: str) -> dict:
         "tts": meta["tts"],
         "language": user.language,
         "band": band,
+        "pace": track.public() if isinstance(track, course_pace.Track) else None,
         "boss": boss,
         "replay": lesson_id in done,
         "steps": steps,
@@ -717,6 +723,11 @@ _CAFE_REPLIES = {
         "Привет! Что вам принести?", "Как попросить кофе с собой?",
         "A coffee to go, please.", "A coffee for here, please.",
         "To go — с собой. For here — чтобы выпить здесь.", "Кофе с собой, пожалуйста.",
+    ),
+    "Would you like anything else?": (
+        "Хотите что-нибудь ещё?", "Как вежливо попросить счёт?",
+        "Just the bill, please.", "Another coffee, please.",
+        "The bill — счёт. Another coffee — ещё один кофе.", "Только счёт, пожалуйста.",
     ),
     "Could I get you anything else, or shall I bring the bill?": (
         "Вам что-нибудь ещё или принести счёт?", "Как вежливо попросить счёт?",
@@ -751,7 +762,8 @@ def story_payload(session: Session, user: User, story_id: str) -> dict:
     if _city_locked(user, node):
         raise ServiceError(403, "Этот город открыт с Premium")
     chapter = chapter_by_id(node["chapter_id"])
-    lines = story_lines(node["id"], user) or node["lines"]
+    track = course_pace.route(session, user)
+    lines = story_lines(node["id"], track) or node["lines"]
     return {
         "id": node["id"],
         "title": node["title"],
@@ -759,7 +771,8 @@ def story_payload(session: Session, user: User, story_id: str) -> dict:
         "lines": lines,
         "practice": _cafe_practice(lines) if story_id == f"{user.language}-1-story" else None,
         "xp": node["xp"],
-        "band": effective_band(user, chapter["index"] if chapter else 1),
+        "band": effective_band(track, chapter["index"] if chapter else 1),
+        "pace": track.public() if isinstance(track, course_pace.Track) and node["id"] in {"en-1-story", "en-2-story", "en-3-story", "en-4-story"} else None,
     }
 
 
@@ -859,7 +872,7 @@ def _mark_studied(user: User, now: datetime, today) -> None:
     user.last_study_at = now
 
 
-def complete_lesson(session: Session, user: User, lesson_id: str, mistakes: int, combo: int = 0, now: datetime | None = None) -> dict:
+def complete_lesson(session: Session, user: User, lesson_id: str, mistakes: int, combo: int = 0, now: datetime | None = None, *, studied_band: str | None = None) -> dict:
     user = locked_row(session, User, User.id == user.id)
     if not user.onboarded:
         raise ServiceError(400, "Сначала пройди знакомство")
@@ -911,7 +924,8 @@ def complete_lesson(session: Session, user: User, lesson_id: str, mistakes: int,
         if item:
             badges.append(item)
     badges.extend(chapter_badges)
-    speaking_lesson = any(step["type"] == "speak" for step in steps_for(lesson_id, user))
+    studied = course_pace.Track(studied_band) if studied_band else course_pace.route(session, user)
+    speaking_lesson = any(step["type"] == "speak" for step in steps_for(lesson_id, studied))
     quests = _claim_daily(session, user, today, now_n, speaking_lesson=speaking_lesson)
     badges.extend(_sync_achievements(session, user, now_n))
     session.commit()
@@ -1093,6 +1107,7 @@ async def send_chat(
         Progress.user_id == user.id, Progress.mistakes > 0,
         Progress.node_id.startswith(user.language + "-")).order_by(Progress.completed_at.desc()).limit(1))
     weak_skill = (get_node(recent) or {}).get("skill", "") if recent else ""
+    course_band = resolve_band(course_pace.route(session, user))
     session.commit()
     result = await chat_reply(
         get_settings(),
@@ -1102,7 +1117,7 @@ async def send_chat(
         user_text=text.strip(),
         mascot_name=mascot_name,
         mascot_id=user.mascot or "parrot",
-        band=resolve_band(user),
+        band=course_band,
         local_only=user.kids_mode or user.age_band != "adult",
         focus=focus, weak_skill=weak_skill,
     )
@@ -1182,6 +1197,7 @@ async def voice_turn(
             "call_limit": limit,
         })
     row.call_seconds = used + 12 if limit is None else min(limit, used + 12)
+    course_band = resolve_band(course_pace.route(session, user))
     session.commit()
     mascot_name = MASCOTS.get(user.mascot, MASCOTS["parrot"])["name"]
     try:
@@ -1194,7 +1210,7 @@ async def voice_turn(
                 user_text=text.strip(),
                 mascot_name=mascot_name,
                 mascot_id=user.mascot or "parrot",
-                band=resolve_band(user),
+                band=course_band,
                 local_only=user.kids_mode or user.age_band != "adult",
             ),
             timeout=1.7,

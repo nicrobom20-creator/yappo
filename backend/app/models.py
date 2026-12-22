@@ -485,6 +485,16 @@ class ReferralReward(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class CoursePace(Base):
+    """One current course setting per learner and language, no recordings or answer history."""
+    __tablename__ = "course_pace"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    language: Mapped[str] = mapped_column(String(8), primary_key=True)
+    band: Mapped[str] = mapped_column(String(16))
+    clean: Mapped[int] = mapped_column(default=0)
+    reason: Mapped[str] = mapped_column(String(16), default="initial")
+
+
 class StudyCheck(Base):
     """One bounded checkpoint per learner and course node."""
     __tablename__ = "study_checks"

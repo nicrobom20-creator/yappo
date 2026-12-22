@@ -1,5 +1,6 @@
+import { PacePicker, type PaceProps } from "./CoursePace";
 import { useMinimal } from "../lib/presentation";
-import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLessonVoice } from "../lib/lessonVoice";
 import { isMuted } from "../lib/sound";
@@ -31,6 +32,41 @@ export function useLessonMute() {
   }, []);
 }
 
+type ReplayProps = { phrase: string; lang: string; listening: boolean; auto: boolean };
+
+function Replay({ phrase, lang, listening, auto }: ReplayProps) {
+  const [state, setState] = useState<"idle" | "loading" | "playing" | "failed">("idle");
+  const [reveal, setReveal] = useState(false);
+  const version = useRef(0);
+  async function play(rate = 1) {
+    const id = ++version.current;
+    setReveal(false);
+    setState("loading");
+    const result = await speakAloud(phrase,lang,rate,() => {
+      if (version.current === id) setState("playing");
+    }, "exercise");
+    if (version.current === id) setState(result === "unavailable" ? "failed" : "idle");
+  }
+  useEffect(() => {
+    if (auto && !isMuted()) void play();
+    return () => { version.current++; stopSpeech(); };
+  }, [phrase,lang,auto]);
+  return <>
+    <div className={`learn-replay replay-${state}`}>
+      <button type="button" aria-label="Послушать" onClick={() => void play()}>
+        <SpeakerHigh size={23} weight="fill" />
+      </button>
+      <button type="button" aria-label="Послушать медленнее" onClick={() => void play(.75)}>0,75×</button>
+    </div>
+    {state === "loading" && <span className="sr-only" role="status">Загружаю озвучку</span>}
+    {state === "failed" && <div className="audio-help">
+      <small role="status">Звук недоступен. Попробуйте ещё раз.</small>
+      {listening && (reveal ? <strong lang={lang}>{phrase}</strong> :
+        <button type="button" onClick={() => setReveal(true)}>Показать фразу</button>)}
+    </div>}
+  </>;
+}
+
 interface StageProps {
   title: string;
   city?: string;
@@ -39,12 +75,13 @@ interface StageProps {
   count: number;
   pose: Pose;
   speech: ReactNode;
-  audio?: { phrase: string; lang: string };
+  audio?: ReplayProps;
+  difficulty?: PaceProps;
   children: ReactNode;
   actions?: ReactNode;
 }
 
-export function LessonStage({ title, city, cafe, index, count, pose, speech, audio, children, actions }: StageProps) {
+export function LessonStage({ title, city, cafe, index, count, pose, speech, audio, difficulty, children, actions }: StageProps) {
   const minimal = useMinimal();
   const { user } = useApp();
   const navigate = useNavigate();
@@ -65,6 +102,7 @@ export function LessonStage({ title, city, cafe, index, count, pose, speech, aud
             <b>{index+1} / {count}</b>
           </div>}
         </div>
+        {difficulty && <PacePicker {...difficulty} />}
         <MuteButton />
       </header>
       {!minimal && cafe && <div className="learn-bar" aria-hidden="true" />}
@@ -73,12 +111,7 @@ export function LessonStage({ title, city, cafe, index, count, pose, speech, aud
           pose={gesture} talking={talking} />
         <div key={index} className="learn-bubble">
           {speech}
-          {audio && <div className="learn-replay">
-            <button type="button" aria-label="Послушать" onClick={() => void speakAloud(audio.phrase, audio.lang)}>
-              <SpeakerHigh size={23} weight="fill" />
-            </button>
-            <button type="button" aria-label="Послушать медленнее" onClick={() => void speakAloud(audio.phrase, audio.lang, .75)}>0,75×</button>
-          </div>}
+          {audio && <Replay {...audio} />}
         </div>
       </div>
     </div>

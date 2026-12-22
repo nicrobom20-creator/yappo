@@ -6,6 +6,7 @@ from datetime import timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import course_pace
 from app.clock import naive_utc
 from app.content import get_node, is_playable, ordered_nodes
 from app.leveling import steps_for, story_lines
@@ -43,10 +44,29 @@ def _terms(node):
     ]
 
 
-def questions_for(node, user, review=None):
+def questions_for(node, user, review=None, reviewed=None):
     nodes = ordered_nodes(node["language"])
     if node["kind"] == "story":
         lines = story_lines(node["id"], user) or node["lines"]
+        # Calibrate with the actual dialogue, without another onboarding form.
+        if node["id"] == "en-1-story" and isinstance(user, course_pace.Track) and user.band != "beginner":
+            if user.band == "mid":
+                return [
+                    _question("Что предложил Оливер?", "Заказать что-нибудь ещё",
+                              ["Пересесть за другой стол", "Заплатить картой"],
+                              "Would you like anything else? — Хотите что-нибудь ещё?"),
+                    _question("Вы готовы платить. Как попросить счёт?", "Just the bill, please.",
+                              ["Another coffee, please.", "Just the menu, please."],
+                              "The bill — счёт. Меню до заказа называют the menu."),
+                ]
+            return [
+                _question("Что значит «I'm easy either way»?", "Мне подходят оба варианта",
+                          ["Я знаю короткую дорогу", "Мне нужна сдача"],
+                          "Either way — в любом из двух случаев. Оба варианта подходят."),
+                _question("Как понять «That really hit the spot»?", "Это как раз то, что нужно",
+                          ["Это место занято", "Мы опоздали"],
+                          "Так говорят о том, что пришлось очень кстати, например о чашке чая."),
+            ]
         spoken = [line["text"] for line in lines if line["speaker"] == "npc"]
         if not spoken:
             spoken = [lines[0]["text"]]
@@ -78,9 +98,18 @@ def questions_for(node, user, review=None):
         unique.pop(node["steps"][-1].get("prompt"), None)
     batch = RNG.sample(list(unique.values()), min(len(unique), 3))
     if review:
-        old = [q for q in questions_for(review, user) if q["prompt"] not in unique]
+        # Reuse an actual prior item, not a reconstruction at the new level.
+        candidates = reviewed if reviewed is not None else questions_for(review, user)
+        old = [q for q in candidates if not q.get("_review") and q["prompt"] not in unique]
         if old:
-            batch.append({**old[0], "prompt": "Повторение · " + old[0]["prompt"]})
+            prior = next((q for q in old if q.get("_needs_review")), old[0])
+            answer = prior["options"][prior["key"]]
+            again = _question("Повторение · " + prior["prompt"], answer,
+                              prior["options"], prior["explanation"])
+            if again:
+                if prior.get("card"):
+                    again["card"] = prior["card"]
+                batch.append({**again, "_review": True})
     return batch
 
 
@@ -93,18 +122,33 @@ def begin(session: Session, user: User, node_id: str):
         raise ServiceError(403, "Занятие пока закрыто")
     row = session.scalar(select(StudyCheck).filter_by(user_id=user.id, node_id=node_id))
     now = naive_utc()
-    if not row or row.completed_at or now - row.started_at > timedelta(hours=2):
+    track = course_pace.route(session, user)
+    band = track.band if isinstance(track, course_pace.Track) else None
+    changed = row and band and json.loads(row.questions)[0].get("_band", band) != band
+    if not row or row.completed_at or changed or now - row.started_at > timedelta(hours=2):
+        # Rotate English reviews as the learner advances. A single difficult
+        # lesson must not take over every future checkpoint.
+        ordering = ((Progress.completed_at.desc(), Progress.id.desc()) if band else
+                    (Progress.mistakes.desc(), Progress.completed_at.desc()))
         prior = session.scalars(select(Progress.node_id).where(
             Progress.user_id == user.id, Progress.node_id != node_id,
             Progress.node_id.startswith(user.language + "-"),
-        ).order_by(Progress.mistakes.desc(), Progress.completed_at.desc()).limit(12))
+        ).order_by(*ordering).limit(12))
         review = next((n for key in prior if (n := get_node(key)) and n["kind"] == "lesson"), None)
-        questions = questions_for(node, user, review)
+        previous = None
+        if review and band:
+            prior_questions = session.scalar(select(StudyCheck.questions).where(
+                StudyCheck.user_id == user.id, StudyCheck.node_id == review["id"],
+                StudyCheck.completed_at.is_not(None)))
+            previous = json.loads(prior_questions) if prior_questions else []
+        questions = questions_for(node, track, review, previous)
         if not questions or not all(questions):
             raise ServiceError(409, "Не удалось собрать проверку")
         if not row:
             row = StudyCheck(user_id=user.id, node_id=node_id)
             session.add(row)
+        if band:
+            questions[0]["_band"] = band
         row.questions = json.dumps(questions, ensure_ascii=False)
         row.token = secrets.token_hex(16)
         row.started_at = now
@@ -131,6 +175,14 @@ def submit(session: Session, user: User, node_id: str, kind: str, token: str, an
         raise ServiceError(422, "Ответь на все вопросы")
     errors = [dict(index=i, explanation=q["explanation"]) for i, q in enumerate(questions)
               if answers[i] != q["key"]]
+    # Remember which questions need practice. Retries and old review
+    # cards neither inflate a strong streak nor penalise a learner twice.
+    meta = questions[0]
+    if errors and not row.completed_at and "_band" in meta and "_missed" not in meta:
+        for error in errors:
+            questions[error["index"]]["_needs_review"] = True
+        meta["_missed"] = sum(not questions[e["index"]].get("_review") for e in errors)
+        row.questions = json.dumps(questions, ensure_ascii=False)
     if errors and not row.completed_at:
         for error in errors:
             q = questions[error["index"]]
@@ -139,8 +191,25 @@ def submit(session: Session, user: User, node_id: str, kind: str, token: str, an
         row.mistakes = min(30, row.mistakes + len(errors))
         session.commit()
         raise ServiceError(422, {"message": "Посмотри разбор и попробуй снова", "errors": errors})
+    change = None
+    if not row.completed_at and user.language == "en" and "_band" in meta:
+        track = course_pace.route(session, user)
+        if track.band == meta["_band"] and not session.scalar(select(Progress.id).filter_by(user_id=user.id, node_id=node_id)):
+            missed = meta.get("_missed", 0)
+            count = sum(not q.get("_review") for q in questions)
+            if kind == "lesson" or missed >= 2:
+                updated = course_pace.after_check(track, count, missed)
+                if updated != track:
+                    course_pace.save(session, user, updated)
+                    if updated.band != track.band:
+                        change = updated.public()
     row.completed_at = row.completed_at or naive_utc()
     # Both completion services commit progress and the check in the same transaction.
     if kind == "story":
-        return complete_story(session, user, node_id)
-    return complete_lesson(session, user, node_id, row.mistakes, 0 if row.mistakes else len(questions))
+        result = complete_story(session, user, node_id)
+    else:
+        result = complete_lesson(session, user, node_id, row.mistakes, 0 if row.mistakes else len(questions),
+                                 studied_band=meta.get("_band"))
+    if change:
+        result["pace_change"] = change
+    return result

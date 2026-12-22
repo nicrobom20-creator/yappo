@@ -219,7 +219,7 @@ _SCENES = {
     "fr": fr_scenes,
 }
 
-STEP_TYPES = {"vocab", "choice", "match", "build", "listen", "speak", "gap", "speed"}
+STEP_TYPES = {"vocab", "choice", "match", "build", "listen", "speak", "gap", "speed", "talk", "dictate"}
 CHAPTER_ONE_SKILLS = {"vocabulary", "choice", "match", "build", "listen", "speak"}
 
 
@@ -469,9 +469,14 @@ def _validate_step(node_id: str, step: dict, language: str) -> None:
     elif kind == "listen":
         if not step["tts"] or not (0 <= step["answer"] < len(step["options"])):
             raise ValueError(f"{node_id}: listen")
-    elif kind == "speak":
-        if not step["phrase"] or not step["translation"]:
-            raise ValueError(f"{node_id}: speak")
+    elif kind in {"speak", "dictate"}:
+        if not step.get("phrase") or not step.get("translation"):
+            raise ValueError(f"{node_id}: {kind}")
+    elif kind == "talk":
+        beats = step.get("beats", [])
+        if (len(beats) < 2 or sum(bool(b.get("best")) for b in beats) != 1
+                or not all(b.get("text") and b.get("note") for b in beats)):
+            raise ValueError(f"{node_id}: talk")
 
 
 validate_catalog()

@@ -1,5 +1,7 @@
 """Pick lesson lines from the learner's level and from how far they are in the city."""
 
+from app.course_pace import Track
+from app.english_route import city_phrases
 from app.content import chapter_by_id, get_node
 from app.english_situations import SITUATIONS, practice_steps
 from app.first_encounters import FIRST_GAPS, first_gap
@@ -17,12 +19,16 @@ SELF = {
 
 
 def resolve_band(user) -> str:
+    if isinstance(user, Track):
+        return user.band
     raw = (getattr(user, "placement_level", "") or getattr(user, "english_level", "") or "start").strip()
     return SELF.get(raw, "beginner")
 
 
 def effective_band(user, chapter_index: int) -> str:
-    """Later cities are harder than the level the learner picked."""
+    """On the adaptive English route the city changes the context, not the band."""
+    if isinstance(user, Track):
+        return user.band
     base = ORDER.index(resolve_band(user))
     shift = max(0, int(chapter_index) - 1)
     return ORDER[min(len(ORDER) - 1, base + min(shift, 2))]
@@ -79,6 +85,8 @@ def difficulty_rank(node: dict, user) -> int:
         ordered = nodes
     position = next((i for i, item in enumerate(ordered) if item["id"] == node.get("id")), 0)
     level = {"beginner": 0, "mid": 4, "advanced": 8}[resolve_band(user)]
+    if isinstance(user, Track):
+        return level
     return level + (index - 1) * 2 + position
 
 
@@ -224,11 +232,16 @@ def steps_for(node_id: str, user) -> list[dict]:
     band = effective_band(user, index)
     if (node_id.startswith("it-") or "-life-" in node_id or "-workshop-" in node_id) and node.get("steps"):
         steps = [dict(step) for step in node["steps"]]
+    elif isinstance(user, Track) and band == "beginner" and node_id != "en-1-vocab" and node.get("skill") != "listen":
+        steps = [dict(step) for step in node["steps"]]
     elif custom := EXTRA.get(node_id, {}).get(band):
         steps = [dict(step) for step in custom]
     else:
         rank = difficulty_rank(node, user)
-        steps = _steps_from(node, window(node.get("language") or "en", rank), rank)
+        local = city_phrases(node, band) if isinstance(user, Track) and node_id != "en-1-vocab" else []
+        # The city finale supplies its own dialogue and dictation.
+        generated_rank = min(rank, 4) if local and is_city_boss(node) else rank
+        steps = _steps_from(node, local or window(node.get("language") or "en", rank), generated_rank)
     if band == "beginner" and node_id in FIRST_GAPS and not any(s["type"] == "gap" for s in steps):
         position = next((i for i, s in enumerate(steps) if s["type"] == "speed"), len(steps))
         steps.insert(position, first_gap(node_id))
@@ -249,6 +262,20 @@ def boss_steps(node: dict, user) -> list[dict]:
     """Finale uses a harder slice than the lesson that leads into it."""
     language = node.get("language") or "en"
     rank = difficulty_rank(node, user) + 3
+    if isinstance(user, Track):
+        phrases = city_phrases(node, user.band)
+        if not phrases:
+            # Optional conversations already finish with their own role play.
+            return []
+        best, heard = phrases[0], phrases[-1]
+        return [
+            dict(type="dictate", prompt="Запишите фразу на слух", phrase=heard["say"],
+                 translation=heard["ru"], tts=heard["say"]),
+            dict(type="talk", prompt=f"Как выразить мысль «{best['ru']}»?", beats=[
+                dict(text=best["say"], note=best["ru"], best=True),
+                dict(text=heard["say"], note=f"Здесь смысл другой. {heard['ru']}", best=False),
+            ]),
+        ]
     phrases = window(language, rank)
     heard = phrases[-1]
     best = phrases[0]
@@ -274,9 +301,9 @@ def boss_steps(node: dict, user) -> list[dict]:
 STORIES = {
     "en-1-story": {
         "mid": [
-            {"speaker": "mascot", "text": "В этом кафе одного hello уже мало. Послушай, как просят счёт.", "emotion": "wave", "name": ""},
-            {"speaker": "npc", "text": "Could I get you anything else, or shall I bring the bill?", "emotion": "happy", "name": "Оливер"},
-            {"speaker": "mascot", "text": "Anything else — что-нибудь ещё. The bill — счёт. Сейчас скажешь это сам.", "emotion": "think", "name": ""},
+            {"speaker": "mascot", "text": "Вы закончили обед. Оливер предложит что-нибудь ещё. Попросите счёт.", "emotion": "wave", "name": ""},
+            {"speaker": "npc", "text": "Would you like anything else?", "emotion": "happy", "name": "Оливер"},
+            {"speaker": "mascot", "text": "Would you like — хотите ли вы. Anything else — что-нибудь ещё.", "emotion": "think", "name": ""},
         ],
         "advanced": [
             {"speaker": "mascot", "text": "Оливер говорит быстро и идиомами. Не переводи слово в слово — лови смысл.", "emotion": "wave", "name": ""},
@@ -286,9 +313,9 @@ STORIES = {
     },
     "en-2-story": {
         "mid": [
-            {"speaker": "mascot", "text": "На рынке тебя спросят про оплату, не про «хлеб» из учебника.", "emotion": "wave", "name": ""},
-            {"speaker": "npc", "text": "Are you just looking, or do you take cards as well?", "emotion": "happy", "name": "Майя"},
-            {"speaker": "mascot", "text": "Just looking — просто смотрю. Do you take cards — вы принимаете карты?", "emotion": "think", "name": ""},
+            {"speaker": "mascot", "text": "Вы на рынке. Продавец уточнит, как вы хотите заплатить.", "emotion": "wave", "name": ""},
+            {"speaker": "npc", "text": "Would you like to pay by card?", "emotion": "happy", "name": "Майя"},
+            {"speaker": "mascot", "text": "Хотите заплатить картой? By card — картой, in cash — наличными.", "emotion": "think", "name": ""},
         ],
         "advanced": [
             {"speaker": "mascot", "text": "Цена кусается. Здесь торгуются, а не читают карточки.", "emotion": "wave", "name": ""},
@@ -320,6 +347,11 @@ def story_lines(node_id: str, user) -> list[dict] | None:
     custom = STORIES.get(node_id, {}).get(band)
     if custom:
         return custom
+    if isinstance(user, Track):
+        phrases = city_phrases(node, user.band)
+        if not phrases or user.band == "beginner" or node_id == "en-1-boss":
+            return node["lines"]
+        return _story_from("en", phrases)
     rank = difficulty_rank(node, user)
     if rank == 0:
         return None

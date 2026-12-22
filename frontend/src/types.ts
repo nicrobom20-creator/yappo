@@ -182,6 +182,7 @@ export interface Chapter {
 }
 
 export interface PathData {
+  pace?: CoursePace | null;
   language: PublicLanguage & { place?: string };
   mascot_line: string;
   chapters: Chapter[];
@@ -216,7 +217,13 @@ export interface Step {
   beats?: Beat[];
 }
 
+export type CoursePace = {
+  band: "beginner" | "mid" | "advanced";
+  reason: "initial" | "easier" | "harder" | "steady" | "review" | "chosen" | "support";
+};
+
 export interface Lesson {
+  pace?: CoursePace | null;
   city?: string;
   city_name?: string;
   replay: boolean;
@@ -249,6 +256,7 @@ export interface CafePractice {
 }
 
 export interface Story {
+  pace?: CoursePace | null;
   practice?: CafePractice | null;
   city?: string;
   city_name?: string;

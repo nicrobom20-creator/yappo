@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, StrictInt, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import english_placement, partners_bot
+from app import course_pace, english_placement, partners_bot
 from app.admin_service import (
     Access,
     add_admin,
@@ -127,6 +127,10 @@ class AccountIn(BaseModel):
 class LoginIn(BaseModel):
     email: str
     password: str
+
+
+class CoursePaceIn(BaseModel):
+    band: Literal["beginner", "mid", "advanced"]
 
 
 class PlacementIn(BaseModel):
@@ -755,7 +759,10 @@ def create_app() -> FastAPI:
     @app.post("/api/placement")
     def placement_post(body: PlacementIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
         result = grade_placement(body.answers)
+        user = locked_row(session, User, User.id == user.id)
         user.placement_level = result["level"]
+        if user.language == "en":
+            course_pace.save(session, user, course_pace.initial(user))
         session.commit()
         return result
 
@@ -999,6 +1006,16 @@ def create_app() -> FastAPI:
         except ServiceError as error:
             _raise(error)
         return serialize_user(session, user)
+
+    @app.patch("/api/course/pace")
+    def set_course_pace(body: CoursePaceIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+        user = locked_row(session, User, User.id == user.id)
+        if not user.onboarded or user.language != "en":
+            raise HTTPException(400, detail="Эта настройка доступна в курсе английского.")
+        track = course_pace.Track(body.band, "chosen")
+        course_pace.save(session, user, track)
+        session.commit()
+        return track.public()
 
     @app.get("/api/path")
     def path(user: User = Depends(current_user), session: Session = Depends(get_session)):

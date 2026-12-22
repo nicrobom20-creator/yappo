@@ -70,7 +70,7 @@ def run(browser):
     expect(p.locator(".learn-guide")).to_be_visible()
     screen("word")
     hit("Ввести с клавиатуры")
-    p.get_by_label("Ваш перевод").fill("Hi")
+    p.get_by_label("Ваш перевод").fill("Goodbye")
     hit("Проверить")
     expect(p.locator(".learn-feedback")).to_contain_text("Hello")
     hit("Ещё раз")

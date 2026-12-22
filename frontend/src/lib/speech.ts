@@ -161,12 +161,42 @@ export function stopSpeech() {
   window.speechSynthesis?.cancel();
 }
 
+// Keep at most four short, authored exercises in memory until the lesson
+// closes. No recordings, replies from the call, or free-form text enter this map.
+const clips = new Map<string, Blob>();
+let upcoming: { url: string; abort: AbortController; load: Promise<Blob | null> } | undefined;
+
+function remember(url: string, audio: Blob) {
+  if (audio.size > 0 && audio.size <= 512 * 1024 && audio.type.startsWith("audio/")) {
+    if (clips.size >= 4) clips.delete(clips.keys().next().value!);
+    clips.set(url, audio);
+  }
+  return audio;
+}
+
+export function forgetLessonAudio() {
+  upcoming?.abort.abort();
+  upcoming = undefined;
+  clips.clear();
+}
+
 export function preloadSpeech(text: string, lang: string) {
-  const clean = (text || "").trim();
+  const clean = text.trim();
   if (!clean) return;
-  const ahead = new Audio();
-  ahead.preload = "auto";
-  ahead.src = speechUrl(clean, lang);
+  const url = speechUrl(clean, lang);
+  if (clips.has(url) || upcoming?.url === url) return;
+  upcoming?.abort.abort();
+  const abort = new AbortController();
+  const timer = window.setTimeout(() => abort.abort(), 6500);
+  const load = fetch(url, { signal: abort.signal }).then(async response => {
+    if (!response.ok) return null;
+    const audio = await response.blob();
+    return abort.signal.aborted ? null : remember(url,audio);
+  }).catch(() => null).finally(() => {
+    clearTimeout(timer);
+    if (upcoming?.abort === abort) upcoming = undefined;
+  });
+  upcoming = { url, abort, load };
 }
 
 function voiceFor(lang: string, localOnly = false): SpeechSynthesisVoice | null {
@@ -221,8 +251,23 @@ async function speakDevice(text: string, lang: string, rate: number, signal: Abo
   });
 }
 
-async function playOnce(text: string, lang: string, rate: number, signal: AbortSignal, playing?: () => void): Promise<void> {
-  const response = await fetch(speechUrl(text, lang), { signal });
+async function downloadVoice(url: string, signal: AbortSignal, exercise: boolean): Promise<Blob> {
+  const hit = exercise && clips.get(url);
+  if (hit) return hit;
+  if (exercise && upcoming?.url === url) {
+    const pending = upcoming;
+    // Playback owns this download now. Preloading the following step must
+    // not abort a clip the learner is already waiting to hear.
+    upcoming = undefined;
+    const cancel = () => pending.abort.abort();
+    signal.addEventListener("abort", cancel);
+    try {
+      const loaded = await pending.load;
+      if (!loaded || signal.aborted) throw new Error("audio");
+      return loaded;
+    } finally { signal.removeEventListener("abort", cancel); }
+  }
+  const response = await fetch(url, { signal });
   if (!response.ok) {
     let message = "Озвучка недоступна";
     if (response.status === 429) {
@@ -233,6 +278,13 @@ async function playOnce(text: string, lang: string, rate: number, signal: AbortS
     throw new Error(message);
   }
   const blob = await response.blob();
+  return exercise && !signal.aborted ? remember(url,blob) : blob;
+}
+
+async function playOnce(text: string, lang: string, rate: number, signal: AbortSignal,
+                        exercise: boolean, playing?: () => void): Promise<void> {
+  const url = speechUrl(text,lang);
+  const blob = await downloadVoice(url,signal,exercise);
   if (signal.aborted) return;
   const audio = sharedPlayer();
   audio.pause();
@@ -249,6 +301,7 @@ async function playOnce(text: string, lang: string, rate: number, signal: AbortS
       signal.removeEventListener("abort", abort);
       audio.onplaying = audio.onended = audio.onerror = null;
       URL.revokeObjectURL(objectUrl);
+      if (error && exercise) clips.delete(url);
       if (error) reject(error);
       else resolve();
     };
@@ -265,7 +318,8 @@ async function playOnce(text: string, lang: string, rate: number, signal: AbortS
 }
 
 // The server handles retries. Bound time to first sound, never the length of a word.
-async function playVoice(text: string, lang: string, rate: number, signal: AbortSignal, call: boolean, playing?: () => void) {
+async function playVoice(text: string, lang: string, rate: number, signal: AbortSignal, mode: VoiceMode, playing?: () => void) {
+  const call = mode === "call";
   const network = new AbortController();
   const cancel = () => network.abort();
   let started = false;
@@ -273,7 +327,7 @@ async function playVoice(text: string, lang: string, rate: number, signal: Abort
   const timer = window.setTimeout(cancel, local ? (call ? 450 : 1250) : 6500);
   signal.addEventListener("abort", cancel);
   try {
-    await playOnce(text, lang, rate, network.signal, () => {
+    await playOnce(text, lang, rate, network.signal, mode === "exercise", () => {
       if (network.signal.aborted) return;
       clearTimeout(timer);
       started = true;
@@ -290,30 +344,28 @@ async function playVoice(text: string, lang: string, rate: number, signal: Abort
   }
 }
 
+type VoiceMode = "call" | "lesson" | "exercise";
 export async function speakAloud(text: string, lang: string, rate = 1, playing?: () => void,
-                                mode: "lesson" | "call" = "lesson"): Promise<void> {
+                                mode: VoiceMode = "lesson"): Promise<"spoken" | "cancelled" | "unavailable"> {
   const clean = (text || "").trim();
-  if (!clean) return;
+  if (!clean) return "unavailable";
   stopSpeech();
   const controller = new AbortController();
   speechSession = controller;
   const releaseMusic = holdMusic();
+  let played = false;
   const playback = rate > 0 && rate < 1 ? rate : Number(speechPace.get());
   const timer = window.setTimeout(() => {
     controller.abort();
     window.speechSynthesis?.cancel();
   }, mode === "call" ? 30000 : 15000);
   try {
-    if (mode === "call") {
-      await playVoice(clean, lang, playback, controller.signal, true, playing);
-      return;
-    }
-    const onPlaying = () => {
+    await playVoice(clean, lang, playback, controller.signal, mode, () => {
       if (speechSession !== controller || controller.signal.aborted) return;
-      lessonVoice(controller.signal);
+      played = true;
+      if (mode !== "call") lessonVoice(controller.signal);
       playing?.();
-    };
-    await playVoice(clean, lang, playback, controller.signal, false, onPlaying);
+    });
   } catch {
     // The written line remains usable in WebViews with partial Web Speech support.
   } finally {
@@ -324,6 +376,7 @@ export async function speakAloud(text: string, lang: string, rate = 1, playing?:
       lessonVoice();
     }
   }
+  return controller.signal.aborted ? "cancelled" : played ? "spoken" : "unavailable";
 }
 
 /** A whole sentence fits. The recorder also stops by itself after the learner goes quiet. */

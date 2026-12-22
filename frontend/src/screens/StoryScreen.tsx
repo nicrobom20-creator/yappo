@@ -1,3 +1,4 @@
+import { PacePicker } from "../components/CoursePace";
 import { useMinimal } from "../lib/presentation";
 import { useLessonVoice } from "../lib/lessonVoice";
 import { StudyCheck, type Completion } from "../components/StudyCheck";
@@ -25,6 +26,7 @@ export function StoryScreen() {
   const { user, setUser, notify } = useApp();
   const minimal = useMinimal();
   const stage = useRef<HTMLDivElement>(null);
+  const [revision, setRevision] = useState(0);
   const [story, setStory] = useState<Story | null>(null);
   const [index, setIndex] = useState(0);
   const [listening, setListening] = useState(false);
@@ -36,8 +38,19 @@ export function StoryScreen() {
   const [spoken, setSpoken] = useState("");
 
   useEffect(() => {
-    api<Story>(`/api/stories/${id}`).then(setStory).catch((reason: Error) => setError(reason.message));
-  }, [id]);
+    const controller = new AbortController();
+    setStory(null);
+    setError("");
+    setChecking(false);
+    setDone(null);
+    setReaction(undefined);
+    setIndex(0);
+    setSpoken("");
+    api<Story>(`/api/stories/${id}`, {signal: controller.signal})
+      .then(data => { if (!controller.signal.aborted) setStory(data); })
+      .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); });
+    return () => controller.abort();
+  }, [id, revision]);
 
   const line = story?.lines[index];
   const gesture = useGesture(listening ? "listen" : reaction ||
@@ -148,6 +161,7 @@ export function StoryScreen() {
         <div className="journey-header">
           <button type="button" className="journey-round" aria-label="На карту" onClick={() => navigate("/")}><ArrowLeft size={20}/></button>
           {cafe || minimal ? progress : <div><h1>{story.title}</h1><small>{story.city_name || user.city} · Уровень {user.level}</small></div>}
+          {!listening && <PacePicker pace={story.pace} onChange={() => setRevision(n => n+1)} />}
           <MuteButton />
         </div>
         {!minimal && !cafe && progress}
@@ -209,6 +223,7 @@ export function StoryScreen() {
           <SpeakGate
             phrase={spoken || line.text}
             lang={user.language}
+            translation={answering ? reply?.meaning : gloss?.text}
             onPass={() => {
               chime("ok");
               haptic("success");

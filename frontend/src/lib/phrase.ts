@@ -44,8 +44,6 @@ const PINYIN: Record<string, string> = {
   午: "wu", 早: "zao", 对: "dui", 起: "qi",
 };
 
-const STOP = new Set(["a", "an", "the", "please", "to", "of"]);
-
 export function normalizePhrase(value: string): string {
   let text = (value || "").normalize("NFKC").toLowerCase().replace(/[‘’ʼ`´]/g, "'");
   for (const [pattern, to] of CONTRACTIONS) text = text.replace(pattern, to);
@@ -88,44 +86,26 @@ export function similarity(left: string, right: string): number {
   return 1 - dist / Math.max(left.length, right.length);
 }
 
-function closeWord(heard: string, wanted: string): boolean {
-  if (heard === wanted) return true;
-  if (heard.includes(wanted) || wanted.includes(heard)) return true;
-  if (Math.min(heard.length, wanted.length) <= 4 && levenshtein(heard, wanted) <= 1) return true;
-  return similarity(heard, wanted) >= 0.75;
-}
-
-function contentClose(heard: string, target: string): boolean {
-  const drop = (token: string) => token && !STOP.has(token);
-  const left = heard.split(" ").filter(drop);
-  const right = target.split(" ").filter(drop);
-  if (!left.length || !right.length) return false;
-  const [small, large] = left.length <= right.length ? [left, right] : [right, left];
-  const hits = small.filter((token) => large.some((other) => closeWord(token, other))).length;
-  return hits / small.length >= 0.75;
-}
-
-function sameEnough(heard: string, target: string): boolean {
-  if (!heard || !target) return false;
-  const compact = (value: string) => value.replace(/\s/g, "");
-  if (heard.includes(target) || target.includes(heard) || compact(heard).includes(compact(target)) || compact(target).includes(compact(heard))) {
-    return true;
-  }
-  const heardTokens = heard.split(" ").filter(Boolean);
-  const need = target.split(" ").filter(Boolean);
-  if (need.length) {
-    const bag = new Set(heardTokens);
-    const hits = need.filter((token) => bag.has(token)).length;
-    if (hits / need.length >= 0.6) return true;
-  }
-  if (similarity(compact(heard), compact(target)) >= 0.75) return true;
-  return contentClose(heard, target);
-}
+// Recognition is evidence of words, not of pronunciation quality. Preserve
+// word order, negation, numbers and the object of a request. Only allow
+// known transcriptions, never a partial substring or a percentage of hits.
+const TRANSCRIPTS = new Map([
+  ["hallo", "hello"], ["helo", "hello"], ["thank yu", "thank you"],
+  ["a tee please", "a tea please"], ["i would like coffee", "a coffee please"],
+  ["i would like tea", "a tea please"],
+]);
 
 export function phraseHit(heard: string, target: string): boolean {
   const a = normalizePhrase(heard);
   const b = normalizePhrase(target);
-  if (sameEnough(a, b)) return true;
-  if (hasHan(heard) || hasHan(target)) return sameEnough(toPinyin(heard), toPinyin(target));
-  return false;
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (hasHan(a) || hasHan(b)) {
+    const compact = (s: string) => s.replace(/\s+/gu, "");
+    if (hasHan(a) && hasHan(b)) return compact(a) === compact(b);
+    // Compare an entire pinyin transcription. Two different Han strings
+    // must not match just because their readings sound alike.
+    return toPinyin(a) === toPinyin(b);
+  }
+  return TRANSCRIPTS.get(a) === b;
 }

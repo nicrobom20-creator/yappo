@@ -36,7 +36,7 @@
 .minimal :is(.journey-daily,.onboard-night,.journey-story,.learning,.journey-result,.speak-stage,.journey-map,.learn-panel) {
   background:var(--paper); box-shadow:none; border:none; border-radius:0;
 }
-.minimal :is(.journey-map .nw-shade,.journey-sky,.journey-result .journey-prize i,.speak-shade,.speak-heard,.learn-scene::after,.lesson-actor::before,.journey-result::before) { display:none; }
+.minimal :is(.journey-map .nw-shade,.journey-sky,.journey-result .journey-prize i,.speak-shade,.learn-scene::after,.lesson-actor::before,.journey-result::before) { display:none; }
 .minimal :is(.nw-city,.journey-header,.journey-story>header,.nw-brand,.nw-now,.journey-goal) { text-shadow:none; }
 .minimal :is(.nw-pill,.journey-round,.journey-header .flat-pill,.learn-replay button,.nw-boss,.nw-now,.nw-local,.nw-icon,.glass,.learn-repeat,.voice-pick button,.write-answer) {
   box-shadow:none; background:var(--raised); border:1px solid var(--rule); color:inherit;
@@ -132,7 +132,7 @@
 .minimal .speak-stage .speak-title { margin:24px 0 0; font:750 27px/1.22 Onest,sans-serif; }
 .minimal .speak-stage .speak-parrot { width:clamp(72px,16dvh,136px); height:clamp(72px,16dvh,136px); margin:4dvh auto 0; }
 .minimal .speak-stage .speak-task { text-align:center; margin:14px 0; padding:24px 16px; }
-.minimal .speak-stage .speak-words { justify-content:center; font-size:clamp(21px,6.1vw,26px); margin:0; gap:4px 7px; }
+.minimal .speak-stage .speak-words { width:100%; justify-content:center; font-size:clamp(21px,6.1vw,26px); margin:0; gap:4px 7px; }
 .minimal .speak-stage .speak-words .is-wait { color:#f4f7fc; }
 .minimal .say-meaning { font-size:17px; color:var(--soft); margin-top:10px; }
 .minimal .speak-stage .speak-wave { margin-top:auto; }
@@ -147,7 +147,7 @@
   .minimal .speak-stage .speak-parrot { width:64px; height:64px; margin-top:5px; }
   .minimal .speak-stage .speak-task { margin:6px 0; padding:14px; }
 }
-.minimal .speak-stage :is(.speak-ask,.speak-task,.speak-tip) { background:var(--raised); border:1.5px solid var(--rule); box-shadow:none; }
+.minimal .speak-stage .speak-task { background:var(--raised); border:1.5px solid var(--rule); box-shadow:none; }
 @media (max-height:680px) {
   .minimal .learn-guide,.minimal .journey-story .story-guide { margin-block:10px; }
   .minimal .journey-story .story-guide { flex-basis:60px; }
@@ -179,7 +179,7 @@
 .minimal .learn-options { margin-top:10px; }
 .minimal .learn-task:has(.write-answer) .write-toggle { display:block; margin:8px auto 0; }
 .minimal .learn-task:has(.write-answer) fieldset { display:flex; flex-direction:column; }
-.minimal .learn-task:has(.write-answer) .write-answer { order:-1; }
+.minimal .learn-task:has(.write-answer) .write-block { order:-1; }
 .minimal .learn-guide:has(.learn-bubble strong) { margin-bottom:clamp(10px,2.4dvh,26px); }
 .minimal .learn-panel .learn-task:has(.sentence-exercise) + .learn-actions { display:none; }
 @media (max-height:580px) {

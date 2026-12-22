@@ -349,6 +349,7 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
           )}
           {phase === "level" && (
             <div className="grid gap-2">
+              {languages[0] === "en" && <p className="pace-intro">Это точка старта. Яппо подстроит сложность по ответам в уроках. Её можно менять в любой момент.</p>}
               {LEVELS.map(([id, label]) => (
                 <button key={id} type="button" disabled={busy} aria-pressed={level === id} onClick={() => setLevel(id)} className={`choice-btn px-3 py-3 text-left ${level === id ? "choice-on" : ""}`}>{label}</button>
               ))}
@@ -376,7 +377,7 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
             <div className="glass p-4">
               <div className="text-xs uppercase tracking-[0.16em] text-gold2">{LEVEL_COPY[result.level].title}</div>
               <p className="mt-2 text-sm">Верно {result.correct} из {result.total}.</p>
-              <p className="mt-2 text-sm text-cream/70">Тест проверяет лексику, грамматику и понимание текста. Он не оценивает произношение и не определяет уровень CEFR.</p>
+              <p className="mt-2 text-sm text-cream/70">Это рекомендация для старта. Дальше Яппо подстроит уроки по вашим ответам. Тест не оценивает произношение и не определяет уровень CEFR.</p>
               <p className="mt-4 text-sm">Выбери спутника</p>
               <div className="mt-4 grid grid-cols-5 gap-1">
                 {config?.mascots.filter(item => !item.secret || user?.mascots_unlocked?.includes(item.id) || user?.mascot === item.id).map((item) => (

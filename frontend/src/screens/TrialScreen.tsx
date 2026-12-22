@@ -1,5 +1,7 @@
+import { nextPace } from "../components/CoursePace";
+import { WrittenAnswer, SampleAnswer } from "../components/WrittenAnswer";
 import { useMinimal } from "../lib/presentation";
-import { gapParts, writingMatch } from "../lib/writing";
+import { gapParts, reviewWriting } from "../lib/writing";
 import { LessonStage, Options } from "../components/LessonStage";
 import { isMuted } from "../lib/sound";
 import { StudyCheck, type Completion } from "../components/StudyCheck";
@@ -18,7 +20,7 @@ import { StarsPayActions, StarsPlanTiles, useStarsCheckout, useStarsPrices } fro
 import type { StarsPlan } from "../lib/stars";
 import { lessonLimitBlocked } from "../lib/lessonGate";
 import { markUnlock, prefersReducedMotion } from "../lib/motion";
-import { chime, phraseHit, preloadSpeech, speakAloud, stopSpeech } from "../lib/speech";
+import { chime, forgetLessonAudio, preloadSpeech, speakAloud, stopSpeech } from "../lib/speech";
 import { completeBubble, daysWord } from "../lib/world";
 import { useApp } from "../state";
 import type { Lesson, MascotId, Step } from "../types";
@@ -48,11 +50,12 @@ export function TrialScreen() {
   const [praise, setPraise] = useState("");
   const [clock, setClock] = useState(0);
   const [checking, setChecking] = useState(false);
-  const [done, setDone] = useState<{ xp: number; extra: number; replay?: boolean; next?: { id: string; kind: string; title: string } | null } | null>(null);
+  const [done, setDone] = useState<{ xp: number; extra: number; paceNote?: string; replay?: boolean; next?: { id: string; kind: string; title: string } | null } | null>(null);
   const [forceLoad, setForceLoad] = useState(0);
   const loadedFor = useRef("");
   const speedTimer = useRef(0);
   const nextTimer = useRef(0);
+  const nextAudio = useRef(0);
   const hintRequest = useRef<AbortController | null>(null);
   const forceSeen = useRef(0);
 
@@ -96,6 +99,7 @@ export function TrialScreen() {
     };
   }, [id, user?.premium, user?.usage?.lessons_limit, forceLoad]);
 
+  useEffect(() => forgetLessonAudio, [id]);
   const step = lesson?.steps[index];
   const rightOrder = useMemo(() => (step?.type === "match" ? shuffle(step.pairs?.map((_, i) => i) || []) : []), [step]);
 
@@ -113,10 +117,15 @@ export function TrialScreen() {
     setHidden([]);
     setHintPair(null);
     if (!isMuted() && (step?.type === "vocab" || step?.type === "listen" || step?.type === "dictate")) {
-      const spoken = step.tts || step.word || step.phrase || "";
-      void speakAloud(spoken, lesson?.tts || "en-US");
-      const upcoming = lesson?.steps[index + 1];
-      if (upcoming) preloadSpeech(upcoming.tts || upcoming.word || upcoming.phrase || "", lesson?.tts || "en-US");
+      const next = lesson?.steps[index + 1];
+      if (next) {
+        const lang = lesson?.tts || "en-US";
+        // Start the current line first so a pending preload can be reused.
+        const timer = window.setTimeout(() => {
+          if (!isMuted()) preloadSpeech(next.tts || next.word || next.phrase || "", lang);
+        }, 280);
+        nextAudio.current = timer;
+      }
     }
     if (step?.type === "speed") {
       let remaining = step.seconds || 8;
@@ -134,6 +143,7 @@ export function TrialScreen() {
     return () => {
       window.clearInterval(speedTimer.current);
       window.clearTimeout(nextTimer.current);
+      window.clearTimeout(nextAudio.current);
       hintRequest.current?.abort();
       hintRequest.current = null;
       stopSpeech();
@@ -152,7 +162,7 @@ export function TrialScreen() {
     chime(result.user.level > learner.level ? "level" : "win");
     haptic("success");
     const extra = (result.quests || []).reduce((total, item) => total + item.xp, 0);
-    setDone({ xp: result.xp_gained + extra, extra, replay: result.replay, next: result.next });
+    setDone({ xp: result.xp_gained + extra, extra, paceNote: nextPace(result.pace_change), replay: result.replay, next: result.next });
 
   }
 
@@ -221,16 +231,6 @@ export function TrialScreen() {
         .catch(() => notify("Фразу не удалось сохранить. Повтори урок с карты."));
     }
     advance();
-  }
-
-  function checkTyped() {
-    if (!step?.phrase) return;
-    setChecked(true);
-    if (phraseHit(typed, step.phrase)) right();
-    else {
-      setNote(step.translation || "Послушай ещё раз и напиши ближе к фразе.");
-      wrong();
-    }
   }
 
   function pickTalk(beatIndex: number) {
@@ -354,11 +354,13 @@ export function TrialScreen() {
 
   if (checking) return <StudyCheck id={id} kind="lessons" onDone={finish} onLimit={() => { setChecking(false); setBlocked("limit"); }} />;
 
+  const difficulty = { pace: lesson.pace, onChange: () => setForceLoad(value => value + 1) };
   if (!done && step.type === "speak") {
     const total = Math.max(1, lesson.steps.length);
     return (
       <SpeakGate
         variant="stage"
+        difficulty={difficulty}
         city={lesson.city}
         phrase={step.phrase || ""}
         translation={step.translation || ""}
@@ -407,6 +409,7 @@ export function TrialScreen() {
             <div className="flat-kicker">Урок пройден</div>
             <div className="complete-xp">+{done.xp} <Star size={40} weight="fill" className="text-sun" aria-label="опыта" /></div>
             {done.extra > 0 && <p className="text-sm text-gold2">Из них {done.extra} XP за задания дня</p>}
+            {done.paceNote && <p className="pace-change">{done.paceNote}</p>}
             {done.replay && <p className="text-sm text-gold2">Урок уже зачтён. Повтор не расходует лимит.</p>}
             <div className="complete-tiles">
               <div className="complete-tile">
@@ -452,7 +455,9 @@ export function TrialScreen() {
   const vocabulary = step.type === "vocab";
   const context = step.context;
   const listening = step.type === "listen" || step.type === "dictate";
-  const audio = (vocabulary && (!writing || checked)) || listening ? { phrase: step.tts || step.word || step.phrase || "", lang: lesson.tts } : undefined;
+  const audio = (vocabulary && (!writing || checked)) || listening
+    ? { phrase: step.tts || step.word || step.phrase || "", lang: lesson.tts, listening, auto: !writing }
+    : undefined;
   const options = context?.options || step.options || step.beats?.map(beat => beat.text) || [];
   const answer = context?.answer ?? (typeof step.answer === "number" ? step.answer : step.beats?.findIndex(beat => beat.best));
   const timed = step.type === "speed";
@@ -461,22 +466,29 @@ export function TrialScreen() {
   const detail = context ? context.explanation : step.type === "dictate" ? step.phrase : note || step.explain;
   const task = step.type;
   const gap = task === "gap" ? gapParts(step.prompt) : null;
-  const target = vocabulary ? step.word : gap && answer != null ? options[answer] : undefined;
+  const target = task === "dictate" ? step.phrase : vocabulary ? step.word : gap && answer != null ? options[answer] : undefined;
   const write = writing && !!target;
+  const textPractice = write || task === "dictate";
+  const kind = task === "dictate" ? "dictation" : gap ? "gap" : "translation";
+  const feedback = checked && textPractice && target
+    ? reviewWriting(typed,target,lesson.language || lesson.tts,kind) : undefined;
   const direct = minimal && (task === "choice" || task === "gap" || task === "talk" || task === "match");
   const instruction = write ? (gap ? "Дополните перевод" : "Напишите перевод")
     : task === "build" ? "Соберите фразу" : vocabulary ? "Вспомните значение"
     : task === "match" ? "Найдите пары" : listening ? "Послушайте фразу"
     : task === "gap" ? "Заполните пропуск" : "Выберите ответ";
+  const answerLang = lesson.language || lesson.tts;
   function checkWriting() {
     if (!target || checked || !typed.trim()) return;
     setChecked(true);
     stopSpeech();
-    if (writingMatch(typed, target)) right();
-    else wrong("Сверьте с образцом");
+    const result = reviewWriting(typed, target, answerLang, kind);
+    if (result.correct) right(result.message);
+    else wrong(result.message);
   }
   return <LessonStage title={minimal ? instruction : lesson.title} city={lesson.city} cafe={id === "en-1-vocab"}
     index={index} count={lesson.steps.length} pose={pose} audio={audio}
+    difficulty={timed && !checked ? undefined : difficulty}
     speech={write ? <strong>{gap ? step.ru || "Дополните фразу" : step.translation}</strong>
       : direct ? <strong>{prompt}</strong>
       : minimal && task === "build" ? <strong>{step.ru}</strong>
@@ -484,11 +496,17 @@ export function TrialScreen() {
       <strong lang={lesson.language}>{step.word}</strong>
       {step.reading && <small>{step.reading}</small>}
     </> : timed ? <strong>{clock} с</strong> : stepHelp(task)}
-    actions={task !== "build" && <div className={context ? checked ? "learn-response" : "learn-response learn-prompt" : "contents"} key={index}>
+    actions={task !== "build" && <div className={context && !write ? checked ? "learn-response" : "learn-response learn-prompt" : "contents"} key={index}>
       {checked && <div role="status" className={`learn-feedback ${combo ? "is-right" : ""}`}>
         <b>{combo ? <Check weight="bold"/> : <Lightbulb weight="fill" />}{praise}</b>
-        {write ? <strong>{target}</strong> : context && <strong>{step.word} — {step.translation}</strong>}
-        {detail && <p>{detail}</p>}
+        {feedback && target ? <>
+          {feedback.alternative && <small>В уроке эта фраза звучит так</small>}
+          <SampleAnswer target={target} focus={feedback.focus} lang={lesson.language || lesson.tts}/>
+          {task === "dictate" && step.translation && <p>{step.translation}</p>}
+        </> : <>
+          {context && <strong>{step.word} — {step.translation}</strong>}
+          {detail && <p>{detail}</p>}
+        </>}
       </div>}
       {!checked && !write && !vocabulary && hintsRemain > 0 &&
         <button type="button" className="learn-hint" onClick={() => void askHint()}>
@@ -497,14 +515,13 @@ export function TrialScreen() {
       {!checked && hintText && <p className="learn-note" role="status">{hintText}</p>}
       {checked ? <div className="learn-buttons">
         {canRetry && <button className="learn-repeat" onClick={() => {
-          setPicked(null); setTyped(""); setChecked(false); setPraise(""); setNote("");
+          setPicked(null); setChecked(false); setPraise(""); setNote("");
         }}>Ещё раз</button>}
         <button className="nw-go" onClick={goNext}>Дальше</button>
-      </div> : write ? <button className="nw-go" disabled={!typed.trim()} onClick={checkWriting}>Проверить</button>
+      </div> : textPractice ? <button className="nw-go" disabled={!typed.trim()} onClick={checkWriting}>Проверить</button>
       : context ?
         <details className="learn-translation"><summary>Показать перевод</summary>{step.translation}</details>
       : vocabulary ? <button className="nw-go" onClick={goNext}>Запомнил</button>
-      : task === "dictate" ? <button className="nw-go" disabled={!typed.trim()} onClick={checkTyped}>Проверить</button>
       : task !== "match" && task !== "talk" && <button className="nw-go" disabled={picked == null} onClick={() => checkChoice(picked)}>Проверить</button>}
     </div>}>
     {task === "build" ?
@@ -514,24 +531,15 @@ export function TrialScreen() {
       : <fieldset>
         <legend className={direct || (minimal && write) ? "sr-only" : ""}>{write ? gap ? "Дополните фразу" : "Как это будет на языке урока?" : prompt}</legend>
         {gap && !write && step.ru && <p className="learn-note">{step.ru}</p>}
-        {target && !checked && <button type="button" className="write-toggle" aria-pressed={write} onClick={() => {
+        {target && task !== "dictate" && !checked && <button type="button" className="write-toggle" aria-pressed={write} onClick={() => {
           stopSpeech(); setWriting(!writing); setPicked(null); setTyped(""); setHintText("");
         }}>{write ? "Вернуться к заданию" : "Ввести с клавиатуры"}</button>}
         {!write && !minimal && step.sub && step.sub !== "Как бы ты сказал?" && <p className="learn-note">{step.sub}</p>}
-        {write ? <label className={gap ? "write-answer fill-word" : "write-answer"}>
-          {gap?.[0]}<input aria-label={gap ? "Пропущенное слово" : "Ваш перевод"}
-            value={typed} lang={lesson.language} autoFocus autoComplete="off" autoCorrect="off"
-            autoCapitalize="off" spellCheck={false} enterKeyHint="done" disabled={checked}
-            placeholder={gap ? "" : "Введите перевод"} maxLength={200}
-            onChange={event => setTyped(event.target.value)}
-            onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) checkWriting(); }}/>
-          {gap?.[1]}</label> : task === "match" ?
+        {textPractice ? <WrittenAnswer value={typed} update={setTyped} check={checkWriting}
+          checked={checked} gap={gap} kind={kind} lang={lesson.language || lesson.tts}/>
+          : task === "match" ?
           <Match step={step} matched={matched} leftPick={leftPick} onLeft={setLeftPick}
             rightOrder={rightOrder} onRight={onMatchRight} hintPair={hintPair} />
-          : task === "dictate" ?
-          <input className="field mt-3" value={typed} disabled={checked}
-            onChange={event => setTyped(event.target.value)} placeholder="Напиши, что слышишь"
-            autoCapitalize="off" autoCorrect="off" />
           : vocabulary && !context ?
           step.example && step.example !== step.word && <p className="learn-note">{step.example}<br/>{step.example_ru}</p>
           : <Options options={options} hidden={hidden} selected={picked}

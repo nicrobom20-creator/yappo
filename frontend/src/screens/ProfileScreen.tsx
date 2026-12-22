@@ -1,3 +1,4 @@
+import { PacePicker } from "../components/CoursePace";
 import { PromoRedeem } from "../components/PromoRedeem";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -8,28 +9,26 @@ import { ArrowLeft, BookOpen, Fire, GearSix, Star } from "../components/icons";
 import { useApp } from "../state";
 import type { Chapter, PathData } from "../types";
 
-const LEVEL_NAME: Record<string, string> = {
-  start: "A1",
-  words: "A1",
-  base: "A2",
-  talk: "A2",
-  confident: "B1",
-};
-
 export function ProfileScreen() {
   const { user } = useApp();
   const navigate = useNavigate();
+  const [pace, setPace] = useState<PathData["pace"]>();
   const [chapters, setChapters] = useState<Chapter[]>([]);
 
   useEffect(() => {
-    api<PathData>("/api/path").then((data) => setChapters(data.chapters)).catch(() => undefined);
+    const controller = new AbortController();
+    api<PathData>("/api/path", {signal:controller.signal}).then(data => {
+      if (controller.signal.aborted) return;
+      setChapters(data.chapters);
+      setPace(data.pace);
+    }).catch(() => undefined);
+    return () => controller.abort();
   }, [user?.language]);
 
   if (!user) return null;
   const ratio = user.level_goal ? Math.min(100, (user.level_xp / user.level_goal) * 100) : 0;
   const london = chapters.flatMap(c => c.nodes).find(n => n.id === "en-1-story");
   const week = user.home?.week?.days || [];
-  const cefr = user.language === "en" ? LEVEL_NAME[user.placement_level || user.english_level] : null;
   const rank = user.level >= 10 ? "Капитан" : user.level >= 7 ? "Путешественник" : user.level >= 4 ? "Гость" : "Новичок";
 
   return (
@@ -44,10 +43,11 @@ export function ProfileScreen() {
           <Character studio outfits={user.outfits} mascot={user.mascot || "parrot"} pose="wave" className="h-full w-full" />
         </div>
         <div><h2>{user.name}</h2>
-          <p>{user.language_name}{cefr && ` · ${cefr}`}</p>
-          <b>★ Уровень {user.level}</b>
+          <p>{user.language_name}</p>
+          <b>★ Игровой уровень {user.level}</b>
         </div>
       </div>
+      {user.language === "en" && <PacePicker profile pace={pace} onChange={setPace}/>}
       <div className="journey-metrics">
         <div><b><Star weight="fill" color="#ffce5b"/>{user.xp}</b>Опыт</div>
         <div><b><BookOpen weight="fill" color="#7cf2bd"/>{user.home?.words || 0}</b>Слов выучено</div>
