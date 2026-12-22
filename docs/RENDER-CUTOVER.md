@@ -35,6 +35,12 @@
 
 Прежний подкаталог `yappo/` относится к репозиторию портфолио. Убрать старые фильтры сборки с этим префиксом. Сохранить адрес https://yappo-8jvt.onrender.com для WEBAPP_URL и PUBLIC_BASE_URL. Не запускать одновременно второй сервис с теми же ботами и рабочей БД.
 
+## Публикация после переключения
+
+Автоматический запуск [Confirm Yappo rollout](https://github.com/nicrobom20-creator/yappo/actions/workflows/release.yml) только проверяет сайт. Для публикации из GitHub Actions у существующего сервиса можно использовать его Deploy Hook в секрете Actions `RENDER_DEPLOY_HOOK`. Не добавлять адрес хука в файлы, команды, переписку или журналы. Токены Telegram и доступ к БД для этого не нужны.
+
+Дождаться успешного запуска Yappo checks для текущего коммита main. При отсутствии активной сборки Render запустить `gh workflow run release.yml --ref main -f publish=true -R nicrobom20-creator/yappo`. Команда сверяет коммит, пропускает публикацию уже работающей версии и проверяет результат через /ready и сайт партнёров. При отсутствии хука поддерживается настроенный секрет Actions `RENDER_API_KEY` с проверкой источника и текущих сборок. При ошибке сначала проверить [события сервиса](https://dashboard.render.com/web/srv-dbuq5j2jnfac73e0oukg/events).
+
 ## Подтверждение и откат
 
 1. Вручную развернуть согласованную ревизию. На [/ready](https://yappo-8jvt.onrender.com/ready) ожидать JSON с ok=true, release равным первым 12 символам SHA деплоя и webhook_verified=true. Старая сборка на этом пути может отдать HTML и HTTP 200.

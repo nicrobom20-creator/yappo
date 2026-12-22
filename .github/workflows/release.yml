@@ -5,13 +5,19 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Deploy the tested main commit to the existing Yappo Render service before verification"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: verify-live-yappo
-  cancel-in-progress: true
+  group: ${{ inputs.publish && 'publish-live-yappo' || 'verify-live-yappo' }}
+  cancel-in-progress: ${{ !inputs.publish }}
 
 jobs:
   production:
@@ -22,6 +28,85 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
+      - name: Require successful push checks for the current main commit
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = nicrobom20-creator/yappo
+          test "$GITHUB_REF" = refs/heads/main
+          result=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&per_page=1" --jq '.workflow_runs[0].conclusion')
+          if [[ "$result" != success ]]; then
+            echo "::error::Yappo checks must pass on main for this exact revision before deployment"
+            exit 1
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+      - name: Request deployment of the checked commit
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        env:
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK || secrets.RENDER_DEPLOY_HOOK_URL }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import http.client, json, os, re
+          service = "srv-dbuq5j2jnfac73e0oukg"
+          sha = os.environ["GITHUB_SHA"]
+          hook = os.environ.get("RENDER_DEPLOY_HOOK", "").strip()
+          key = os.environ.get("RENDER_API_KEY", "").strip()
+
+          def stop(message):
+              print("::error::" + message)
+              raise SystemExit(1)
+
+          def request(host, path, *, auth=False, body=None):
+              # Fixed HTTPS hosts, no redirects and no response bodies or URLs in logs.
+              conn = http.client.HTTPSConnection(host, timeout=15)
+              headers = {"Accept": "application/json", "Content-Type": "application/json"}
+              if auth:
+                  headers["Authorization"] = "Bearer " + key
+              try:
+                  conn.request("GET" if body is None else "POST", path, body=body, headers=headers)
+                  res = conn.getresponse()
+                  if not 200 <= res.status < 300:
+                      stop(f"Render returned HTTP {res.status}. Check the service events before retrying.")
+                  if body is None:
+                      return json.loads(res.read(500_000))
+              except Exception:
+                  stop("Render request could not be confirmed. Check the service events before retrying.")
+              finally:
+                  conn.close()
+
+          live = request("yappo-8jvt.onrender.com", "/ready").get("release", "")
+          if not re.fullmatch(r"[a-f0-9]{12}", live) or not re.fullmatch(r"[a-f0-9]{40}", sha):
+              stop("Unable to identify both the live and target releases")
+          if live == sha[:12]:
+              print("::notice::Already live. Skipping deployment.")
+          elif hook:
+              prefix = "https://api.render.com"
+              path = "/deploy/" + service + "?key="
+              if not re.fullmatch(re.escape(prefix + path) + r"[A-Za-z0-9._~%-]+", hook):
+                  stop("Expected an unmodified Render deploy hook for the Yappo service")
+              request("api.render.com", hook[len(prefix):] + "&ref=" + sha, body=b"")
+              print("::notice::Render accepted the deploy hook. Checking the live revision.")
+          elif key:
+              path = "/v1/services/" + service
+              config = request("api.render.com", path, auth=True)
+              repo = config.get("repo", "").removesuffix(".git")
+              if repo != "https://github.com/nicrobom20-creator/yappo" or config.get("branch") != "main":
+                  stop("Render source does not match yappo/main")
+              recent = request("api.render.com", path + "/deploys?limit=10", auth=True)
+              active = [item["deploy"] for item in recent if item["deploy"]["status"] in
+                        ("created", "queued", "build_in_progress", "pre_deploy_in_progress", "update_in_progress")]
+              if any(d.get("commit", {}).get("id") != sha for d in active):
+                  stop("Another revision is deploying. No new deployment requested.")
+              if not active:
+                  request("api.render.com", path + "/deploys", auth=True,
+                          body=json.dumps({"commitId": sha, "clearCache": "do_not_clear"}))
+              print("::notice::Render deployment requested or in progress. Checking the live revision.")
+          else:
+              stop(f"Render serves {live}. Configure RENDER_DEPLOY_HOOK in GitHub Actions secrets to publish.")
+          PY
       - name: Confirm live revision, database, Telegram and built client
         env:
           EXPECTED_REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
