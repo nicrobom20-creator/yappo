@@ -43,3 +43,30 @@ def test_unrelated_steps_are_preserved():
     for step in ({"type": "vocab", "word": "Bye"}, {"type": "choice", "word": "Hello"}):
         assert with_context("en", step) is step
     assert _cafe_practice([{"speaker": "npc", "text": "Goodbye"}]) is None
+
+
+def test_gap_has_a_translation_and_one_missing_part():
+    from app.course_en import chapters
+    gaps = [step for chapter in chapters() for node in chapter["nodes"]
+            for step in node.get("steps", []) if step["type"] == "gap"]
+    assert len(gaps) >= 5
+    for step in gaps:
+        assert step["ru"] and step["prompt"].count("____") == 1
+        assert step["options"][step["answer"]]
+
+
+@pytest.mark.parametrize("language", ["en", "fr", "it", "zh", "de", "es"])
+def test_writing_task_uses_the_previous_lesson(language):
+    from app.first_encounters import FIRST_GAPS
+    from app.services import shuffle_steps
+
+    user = SimpleNamespace(language=language, english_level="start")
+    lesson = f"{language}-1-choice"
+    words = [x["word"] for x in steps_for(f"{language}-1-vocab", user) if x["type"] == "vocab"]
+    for _ in range(3):
+        activities = shuffle_steps(steps_for(lesson, user))
+        gap, = [step for step in activities if step["type"] == "gap"]
+        expected = FIRST_GAPS[lesson][2]
+        assert gap["options"][gap["answer"]] == expected
+        assert gap["ru"] and gap["prompt"].count("____") == 1
+        assert any(expected in w for w in words)

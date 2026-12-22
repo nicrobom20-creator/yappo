@@ -7,7 +7,7 @@ from app.tts import VOICES, _writable, ensure_audio, voice_for
 
 
 def test_each_course_language_has_a_native_voice():
-    assert voice_for("en-GB") == "en-US-JennyNeural"
+    assert voice_for("en-GB") == "en-GB-SoniaNeural"
     assert voice_for("en") == VOICES["en"]
     assert voice_for("fr-FR") == "fr-FR-DeniseNeural"
     assert voice_for("es-ES") == "es-ES-ElviraNeural"
@@ -21,7 +21,7 @@ def test_tts_caches_and_serves_with_a_long_lifetime(tmp_path, monkeypatch):
     monkeypatch.setenv("TTS_DIR", str(tmp_path))
 
     async def fake_synth(text, voice, dest: Path):
-        assert voice == "en-US-JennyNeural"
+        assert voice in {"en-US-JennyNeural", "en-GB-SoniaNeural"}
         assert text == "Hello"
         dest.write_bytes(b"ID3" + b"hello-audio" * 20)
 
@@ -30,7 +30,9 @@ def test_tts_caches_and_serves_with_a_long_lifetime(tmp_path, monkeypatch):
 
     first = asyncio.run(ensure_audio("Hello", "en-GB"))
     second = asyncio.run(ensure_audio("Hello", "en"))
-    assert first == second
+    assert first != second
+    assert asyncio.run(ensure_audio("Hello", "en-US")) == second
+    assert asyncio.run(ensure_audio("Hello", "en_GB")) == first
     assert first.read_bytes().startswith(b"ID3")
 
     from app.main import create_app

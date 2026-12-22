@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useMinimal } from "../lib/presentation";
 import { isMuted } from "../lib/sound";
 import { haptic } from "../api";
 import { speakAloud, stopSpeech } from "../lib/speech";
@@ -58,6 +59,7 @@ export function CafeQuestion({ task, voice, choose, repeat, lang, name, react }:
 export function SceneResult({ story, result }: { story: Story; result: Completion }) {
   const navigate = useNavigate();
   const lang = result.user.language;
+  const minimal = useMinimal();
   const london = story.id === "en-1-story";
   const task = story.practice;
   const phrase = task?.options.find(op => op.id === task.answer)?.text;
@@ -65,7 +67,7 @@ export function SceneResult({ story, result }: { story: Story; result: Completio
   const stars = result.xp_gained;
   useEffect(() => () => stopSpeech(), []);
   return <main className="journey-result">
-    <img className="journey-sky" src={london ? "/journey/street.webp" : `/art/${story.city || "world"}-720.webp`} alt="" />
+    {!minimal && <img className="journey-sky" src={london ? "/journey/street.webp" : `/art/${story.city || "world"}-720.webp`} alt="" />}
     <button className="journey-round close" aria-label="На карту" onClick={() => navigate("/")}><X size={20}/></button>
     <small>{story.city_name || result.user.city} · {story.title}</small>
     <h1>Сцена пройдена</h1>

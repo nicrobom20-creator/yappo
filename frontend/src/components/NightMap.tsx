@@ -1,3 +1,4 @@
+import { useMinimal } from "../lib/presentation";
 import { MusicButton } from "./MusicControls";
 import { useLessonVoice } from "../lib/lessonVoice";
 import { ArrowRight, CaretDown, Check, Fire, Star } from "./icons";
@@ -68,6 +69,7 @@ export function NightMap({
 }) {
   const navigate = useNavigate();
   const talking = useLessonVoice();
+  const minimal = useMinimal();
   const [shieldOpen, setShieldOpen] = useState(Boolean(user.home?.shield?.open));
   const artKey = city?.def.key || "london";
   const [broken, setBroken] = useState("");
@@ -102,12 +104,12 @@ export function NightMap({
 
   return (
     <div className="nw journey-map">
-      <img
+      {!minimal && <img
         className="nw-bg"
         src={art}
         alt=""
         onError={() => setBroken(artKey)}
-      />
+      />}
       <div className="nw-shade" />
       <header className="nw-top">
         <div className="nw-brand"><Character mascot="parrot" pose="wave" className="h-10 w-10" /><b>Yappo</b></div>
@@ -157,7 +159,15 @@ export function NightMap({
           </select>
         </label>
       )}
-      <div className="journey-path">
+      {minimal ? <section className="focus-path" aria-label="Маршрут">
+        {done.slice(-1).map(item => <button key={item.id} onClick={() => onStart(item)}>
+          <span><Check size={17}/></span>{item.title}<small>Повторить</small>
+        </button>)}
+        {current && city?.state !== "locked" && <button className="here" onClick={() => onStart(current)}>
+          <span>{current.lessonNumber}</span>{current.title}<ArrowRight size={19}/></button>}
+        {section?.locked.slice(0,2).map(item => <div key={item.id}>
+          <span>{item.lessonNumber}</span>{item.title}<small>Далее</small></div>)}
+      </section> : <div className="journey-path">
         <svg viewBox="0 0 360 340" preserveAspectRatio="none" aria-hidden="true">
           <path d="M194 310 Q187 269 139 238 C76 180 266 164 215 107 Q202 76 164 46" fill="none" stroke="#fff4cc" strokeLinecap="round" strokeWidth="5" strokeDasharray="1 13"/>
         </svg>
@@ -174,7 +184,7 @@ export function NightMap({
         {done.length > 0 && <button type="button" className="journey-node past"
           aria-label={`Повторить · ${done[done.length - 1].title}`} onClick={() => onStart(done[done.length - 1])}><Check size={21} /></button>}
         <MapCompanion key={artKey} user={user} talking={talking} />
-      </div>
+      </div>}
       {city?.state === "locked" ? (
         <article className="nw-now">
           <p>СЕКРЕТНЫЙ ГОРОД</p>

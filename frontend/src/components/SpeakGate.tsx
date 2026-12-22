@@ -1,3 +1,5 @@
+import { Microphone, SpeakerHigh } from "./icons";
+import { useMinimal } from "../lib/presentation";
 import { isMuted } from "../lib/sound";
 import { useLessonVoice } from "../lib/lessonVoice";
 import { useEffect, useRef, useState } from "react";
@@ -39,6 +41,7 @@ export function SpeakGate({
   onClose?: () => void;
   onListening?: (listening: boolean) => void;
 }) {
+  const minimal = useMinimal();
   const { user } = useApp();
   const talking = useLessonVoice();
   const [phase, setPhase] = useState<"hear" | "ready" | "listen" | "miss">("hear");
@@ -141,7 +144,7 @@ export function SpeakGate({
     const tip = coachTip(phrase, heard);
     return (
       <div className="speak-stage">
-        <img className="speak-bg" src={`/art/${city}-720.webp`} alt="" />
+        {!minimal && <img className="speak-bg" src={`/art/${city}-720.webp`} alt="" />}
         <div className="speak-shade" />
         <header className="speak-top">
           <button type="button" className="nw-icon" onClick={onClose} aria-label="Закрыть">×</button>
@@ -152,41 +155,42 @@ export function SpeakGate({
           </div>
           <span className="nw-pill">★ +{xp}</span>
         </header>
-        <p className="speak-kicker">{kicker}</p>
-        <h1 className="speak-title">{title}</h1>
-        <Character studio outfits={user?.outfits} className="speak-parrot aspect-square" talking={talking} mascot={user?.mascot || "parrot"} pose={phase === "listen" ? "listen" : phase === "miss" ? "think" : "point"} />
-        <div className="speak-ask">
+        {!minimal && <p className="speak-kicker">{kicker}</p>}
+        <h1 className="speak-title">{minimal ? "Повторите вслух" : title}</h1>
+        <Character studio={!minimal} outfits={user?.outfits} className="speak-parrot aspect-square" talking={talking} mascot={user?.mascot || "parrot"} pose={phase === "listen" ? "listen" : phase === "miss" ? "think" : "point"} />
+        {!minimal && <div className="speak-ask">
           <div>
             <button type="button" className="speak-ask-en" disabled={phase === "listen"} onClick={() => void speakAloud(phrase, lang)}>{phrase}</button>
             {translation && <p>{translation}</p>}
           </div>
           <button type="button" className="speak-ask-play" aria-label="Послушать вопрос" disabled={phase === "listen"} onClick={() => void speakAloud(phrase, lang)}>♪</button>
-        </div>
+        </div>}
         <section className="speak-task">
-          <div className="speak-task-row">
+          {!minimal && <div className="speak-task-row">
             <span>СКАЖИТЕ ВСЛУХ</span>
             {translation && <em>{translation}</em>}
-          </div>
-          <p className="speak-words">
+          </div>}
+          <p className="speak-words" lang={lang}>
             {marks.map((mark, index) => (
               <span key={`${mark.word}-${index}`} className={`is-${mark.state}`}>{mark.word}</span>
             ))}
           </p>
+          {minimal && translation && <p className="say-meaning">{translation}</p>}
           <p className="speak-heard"><i />{heard ? `Слышу: «${heard}»` : note}</p>
         </section>
-        <p className="speak-tip"><img src={`/mascots/${user?.mascot || "parrot"}-idle.webp?v=2`} alt="" /><span>{tip}</span></p>
+        {(!minimal || heard) && <p className="speak-tip"><img src={`/mascots/${user?.mascot || "parrot"}-idle.webp?v=2`} alt="" /><span>{tip}</span></p>}
         <div className="speak-wave" aria-hidden>
           {Array.from({ length: 32 }).map((_, index) => <i key={index} style={{ height: recording && level != null ? 4 + level * (43 - Math.abs(index - 15.5) * 2.4) : 4 }} />)}
         </div>
         <div className="speak-mic-row">
           <button type="button" className="speak-side" disabled={phase === "listen"} onClick={() => void speakAloud(phrase, lang)}>
-            <span>♪</span>Послушать
+            <span><SpeakerHigh size={20} /></span>Послушать
           </button>
           <button type="button" className={`speak-mic ${phase === "listen" && recording ? "is-live" : ""}`} onClick={() => void go()} disabled={phase === "listen" && !recording} aria-label={phase === "listen" && recording ? "Остановить запись" : "Говорить"}>
-            <span style={recording ? { borderRadius: 4, height: 18 } : undefined} />
+            {recording ? <span style={{ borderRadius: 4, height: 18 }} /> : <Microphone size={34} weight="fill" />}
           </button>
-          <button type="button" className="speak-side" disabled={phase === "listen"} onClick={() => void speakAloud(phrase, lang, 0.72)}>
-            <span>🐢</span>Медленно
+          <button type="button" className="speak-side" disabled={phase === "listen"} onClick={() => void speakAloud(phrase, lang, 0.75)}>
+            <span>0,75×</span>Медленно
           </button>
         </div>
         <p className="speak-foot" role="status">

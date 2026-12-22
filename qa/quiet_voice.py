@@ -65,6 +65,60 @@ def check(browser):
     assert not errors, errors
     print("PASS interrupt TTS, soft signal, pause, auto-stop, release, upload after", round(duration), "ms")
 
+    # WebViews that reject bitrate options. Continue recording with the
+    # platform defaults and detect a pause even with steady background noise.
+    p.evaluate("""() => {
+      const Native = window.MediaRecorder;
+      window.MediaRecorder = class extends Native {
+        constructor(source, options) {
+          if (options) throw new DOMException('bitrate', 'NotSupportedError');
+          super(source);
+        }
+      };
+      navigator.mediaDevices.getUserMedia = async () => {
+        const ctx = new AudioContext();
+        await ctx.resume();
+        const dest = ctx.createMediaStreamDestination();
+        const osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.connect(gain); gain.connect(dest);
+        const now = ctx.currentTime;
+        gain.gain.setValueAtTime(.017,now);
+        gain.gain.setValueAtTime(.058,now+.20);
+        gain.gain.setValueAtTime(.017,now+.85);
+        osc.start(); osc.stop(now + 4);
+        window.track = dest.stream.getAudioTracks()[0];
+        window.started = performance.now();
+        return dest.stream;
+      };
+      window.uploadAt = 0;
+    }""")
+    p.get_by_label("Сказать вслух").click()
+    p.wait_for_function("() => window.uploadAt > 0", timeout=3750)
+    expect(p.locator("[role=status]").filter(has_text="Good morning")).to_be_visible()
+    duration = p.evaluate("window.uploadAt - window.started")
+    assert 1600 < duration < 3450, duration
+    assert len(uploads) == 2 and uploads[1] > 600 and p.evaluate('track.readyState === "ended"')
+    assert not errors, errors
+    print("PASS background hum and recorder fallback, upload after", round(duration), "ms")
+
+    p.goto(BASE + "/settings")
+    p.get_by_text("Проверить микрофон", exact=True).click()
+    expect(p.get_by_label("Уровень микрофона")).to_be_visible()
+    sample = p.locator(".mic-test audio")
+    expect(sample).to_be_visible()
+    assert sample.evaluate("el => el.src.startsWith('blob:')")
+    assert p.evaluate("track.readyState==='ended'")
+    sample.evaluate("el => el.play()")
+    p.get_by_text("Удалить запись", exact=True).click()
+    expect(sample).to_have_count(0)
+    p.get_by_text("Проверить микрофон", exact=True).click()
+    expect(p.get_by_label("Уровень микрофона")).to_be_visible()
+    p.evaluate("window.dispatchEvent(new Event('pagehide'))")
+    assert p.evaluate("track.readyState==='ended'")
+    expect(sample).to_have_count(0)
+    assert len(uploads) == 2 and not errors
+    print("PASS private microphone check, local playback, discard, pagehide and zero extra uploads")
+
 
 if __name__ == "__main__":
     with sync_playwright() as pw:

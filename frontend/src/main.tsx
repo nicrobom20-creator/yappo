@@ -7,6 +7,7 @@ import "./index.css";
 import "./night.css";
 import "./journey.css";
 import "./lessons.css";
+import "./minimal.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

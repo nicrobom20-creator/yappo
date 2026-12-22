@@ -1,3 +1,4 @@
+import { useMinimal } from "./lib/presentation";
 import { AnimatePresence, motion } from "framer-motion";
 import { lazy, Suspense, useEffect, useLayoutEffect, type ReactNode } from "react";
 import { useLocation, useNavigate, useRoutes } from "react-router-dom";
@@ -46,6 +47,7 @@ const PartnersPage = lazy(() => import("./screens/PartnersPage").then((m) => ({ 
 export function App() {
   const { ready, error, user, boot, toast } = useApp();
   const location = useLocation();
+  const minimal = useMinimal();
   const { reduced } = useMotionPreference();
   const navigate = useNavigate();
   useEffect(connectMusic, []);
@@ -151,7 +153,7 @@ export function App() {
   if (guestSignIn || !user || !user.onboarded) {
     return (
       <Suspense fallback={<Splash label="Собираем карту…" />}>
-        <div className="night mx-auto min-h-dvh max-w-[480px]"><Onboarding guestSignIn={guestSignIn} />
+        <div className={`night mx-auto min-h-dvh max-w-[480px] ${minimal ? "minimal" : ""}`}><Onboarding guestSignIn={guestSignIn} />
           {toast && <div role="status" className="fixed inset-x-4 bottom-6 z-50 mx-auto max-w-sm rounded-xl bg-ink p-3 text-center text-cream">{toast}</div>}
         </div>
       </Suspense>
@@ -159,7 +161,7 @@ export function App() {
   }
 
   return (
-    <div className={`night mx-auto min-h-dvh max-w-[480px] overflow-x-hidden bg-ink ${reduced ? "less-motion" : ""} ${user.kids_mode ? "kids" : ""}`}>
+    <div className={`night mx-auto min-h-dvh max-w-[480px] overflow-x-hidden bg-ink ${minimal ? "minimal" : ""} ${reduced ? "less-motion" : ""} ${user.kids_mode ? "kids" : ""}`}>
       <AnimatePresence mode="wait">
         <motion.div
           key={location.pathname}

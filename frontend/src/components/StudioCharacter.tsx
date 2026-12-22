@@ -1,4 +1,5 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
+import { useMinimal } from "../lib/presentation";
 import { useMotionPreference } from "../lib/motion";
 import type { MascotId, Pose } from "../types";
 import { Outfit, pins } from "./Outfit";
@@ -120,7 +121,8 @@ export function StudioCharacter({ mascot, pose, talking, fallback, items, animat
     : pose === "wave" || pose === "point" || pose === "run" ? "wave"
     : pose === "listen" || pose === "think" ? "listen" : "idle";
   const src = `/mascots/${mascot === "parrot" ? "yappo" : mascot}-joints.webp`;
-  const animate = studio && !reduced && atlas !== "failed";
+  const minimal = useMinimal();
+  const animate = studio && !minimal && !reduced && atlas !== "failed";
   const still = state === "joy" || state === "wave" ? state : "idle";
   // A loading poster starts in the neutral position of the moving rig.
   const poster = animate ? "idle" : still;

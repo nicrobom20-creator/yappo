@@ -1,3 +1,4 @@
+import { englishVoice, speechPace } from "./presentation";
 import { voiceActivity } from "./voiceActivity";
 import { lessonVoice } from "./lessonVoice";
 import { ApiError, showNotice } from "../api";
@@ -24,10 +25,14 @@ function languageTag(lang: string): string {
   return VOICE_LANG[prefix] || raw;
 }
 
-function speechUrl(text: string, lang: string, attempt = 0): string {
+// Output voice is a device preference. Do not change the recognition language.
+function voiceTag(lang: string) {
+  return languageTag(lang) === "en-US" ? englishVoice.get() : languageTag(lang);
+}
+
+function speechUrl(text: string, lang: string): string {
   const base = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
-  const query = new URLSearchParams({ text, lang: languageTag(lang) });
-  if (attempt) query.set("try", String(attempt));
+  const query = new URLSearchParams({ text, lang: voiceTag(lang) });
   return `${base}/api/tts?${query.toString()}`;
 }
 
@@ -166,11 +171,16 @@ export function preloadSpeech(text: string, lang: string) {
 
 function voiceFor(lang: string, localOnly = false): SpeechSynthesisVoice | null {
   const voices = window.speechSynthesis?.getVoices?.() || [];
-  const wanted = languageTag(lang).toLowerCase();
+  const wanted = voiceTag(lang).toLowerCase();
   const prefix = wanted.slice(0, 2);
   const same = voices.filter((voice) => (!localOnly || voice.localService) && voice.lang.toLowerCase().replace("_", "-").startsWith(prefix));
   if (!same.length) return null;
-  return same.find((voice) => voice.lang.toLowerCase().replace("_", "-") === wanted) || same[0];
+  function quality(voice: SpeechSynthesisVoice) {
+    const exact = voice.lang.toLowerCase().replace("_", "-") === wanted;
+    return (exact ? 10 : 0) + (/premium|natural|enhanced|neural/i.test(voice.name) ? 5 : 0)
+      + (voice.localService ? 2 : 0) + (voice.default ? 1 : 0);
+  }
+  return same.sort((a,b) => quality(b) - quality(a))[0];
 }
 
 async function speakDevice(text: string, lang: string, rate: number, signal: AbortSignal, playing?: () => void, localOnly = false) {
@@ -211,17 +221,8 @@ async function speakDevice(text: string, lang: string, rate: number, signal: Abo
   });
 }
 
-class SpeechError extends Error {
-  status: number;
-
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
-async function playOnce(text: string, lang: string, rate: number, attempt: number, signal: AbortSignal, playing?: () => void): Promise<void> {
-  const response = await fetch(speechUrl(text, lang, attempt), { signal });
+async function playOnce(text: string, lang: string, rate: number, signal: AbortSignal, playing?: () => void): Promise<void> {
+  const response = await fetch(speechUrl(text, lang), { signal });
   if (!response.ok) {
     let message = "Озвучка недоступна";
     if (response.status === 429) {
@@ -229,7 +230,7 @@ async function playOnce(text: string, lang: string, rate: number, attempt: numbe
       message = typeof data.detail === "string" ? data.detail : "Озвучку сейчас просят слишком часто. Подожди минуту.";
       showNotice(message);
     }
-    throw new SpeechError(response.status, message);
+    throw new Error(message);
   }
   const blob = await response.blob();
   if (signal.aborted) return;
@@ -237,6 +238,7 @@ async function playOnce(text: string, lang: string, rate: number, attempt: numbe
   audio.pause();
   const objectUrl = URL.createObjectURL(blob);
   audio.src = objectUrl;
+  audio.preservesPitch = true;
   audio.playbackRate = rate;
   return new Promise((resolve, reject) => {
     let done = false;
@@ -251,23 +253,27 @@ async function playOnce(text: string, lang: string, rate: number, attempt: numbe
       else resolve();
     };
     signal.addEventListener("abort", abort);
-    audio.onplaying = () => playing?.();
+    audio.onplaying = () => {
+      // WebKit can reset playbackRate when loading the blob.
+      if (audio.playbackRate !== rate) audio.playbackRate = rate;
+      playing?.();
+    };
     audio.onended = () => finish();
     audio.onerror = () => finish(new Error("audio"));
     void audio.play().catch((error: Error) => finish(error));
   });
 }
 
-// A call gets one network attempt. Only the wait for the first sound has a
-// short deadline. Slow playback is allowed to finish, and a new turn cancels both voices.
-async function playCall(text: string, lang: string, rate: number, signal: AbortSignal, playing?: () => void) {
+// The server handles retries. Bound time to first sound, never the length of a word.
+async function playVoice(text: string, lang: string, rate: number, signal: AbortSignal, call: boolean, playing?: () => void) {
   const network = new AbortController();
   const cancel = () => network.abort();
   let started = false;
-  const timer = window.setTimeout(cancel, voiceFor(lang, true) ? 450 : 6500);
+  const local = voiceFor(lang, true);
+  const timer = window.setTimeout(cancel, local ? (call ? 450 : 1250) : 6500);
   signal.addEventListener("abort", cancel);
   try {
-    await playOnce(text, lang, rate, 0, network.signal, () => {
+    await playOnce(text, lang, rate, network.signal, () => {
       if (network.signal.aborted) return;
       clearTimeout(timer);
       started = true;
@@ -280,7 +286,7 @@ async function playCall(text: string, lang: string, rate: number, signal: AbortS
     signal.removeEventListener("abort", cancel);
   }
   if (!signal.aborted && !started) {
-    await speakDevice(text, lang, rate === 1 ? 0.9 : rate, signal, playing, true);
+    await speakDevice(text, lang, rate * .92, signal, playing, call || !!local);
   }
 }
 
@@ -292,14 +298,14 @@ export async function speakAloud(text: string, lang: string, rate = 1, playing?:
   const controller = new AbortController();
   speechSession = controller;
   const releaseMusic = holdMusic();
-  const playback = rate > 0 && rate < 1 ? rate : 1;
+  const playback = rate > 0 && rate < 1 ? rate : Number(speechPace.get());
   const timer = window.setTimeout(() => {
     controller.abort();
     window.speechSynthesis?.cancel();
   }, mode === "call" ? 30000 : 15000);
   try {
     if (mode === "call") {
-      await playCall(clean, lang, playback, controller.signal, playing);
+      await playVoice(clean, lang, playback, controller.signal, true, playing);
       return;
     }
     const onPlaying = () => {
@@ -307,16 +313,7 @@ export async function speakAloud(text: string, lang: string, rate = 1, playing?:
       lessonVoice(controller.signal);
       playing?.();
     };
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        await playOnce(clean, lang, playback, attempt, controller.signal, onPlaying);
-        return;
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        if (error instanceof SpeechError && error.status < 500) break;
-      }
-    }
-    await speakDevice(clean, lang, playback === 1 ? 0.9 : playback, controller.signal, onPlaying);
+    await playVoice(clean, lang, playback, controller.signal, false, onPlaying);
   } catch {
     // The written line remains usable in WebViews with partial Web Speech support.
   } finally {
@@ -384,7 +381,7 @@ function micError(error: unknown) {
   return "Нет доступа к микрофону. Проверь разрешения Telegram и браузера.";
 }
 
-function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal, call: boolean) {
+function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal, call: boolean, limitMs = RECORD_MS) {
   let stop = () => {};
   const blob = new Promise<Blob>((resolve, reject) => {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
@@ -445,17 +442,26 @@ function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal, c
       try {
         meter = holdMic(input);
         const audioBitsPerSecond = mime.includes("opus") ? 32000 : 64000;
-        rec = new MediaRecorder(input, { ...(mime && { mimeType: mime }), audioBitsPerSecond });
+        try {
+          rec = new MediaRecorder(input, { ...(mime && { mimeType: mime }), audioBitsPerSecond });
+        } catch {
+          // Some Telegram WebViews advertise codecs but reject the bitrate option.
+          rec = new MediaRecorder(input);
+        }
         rec.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
         rec.onerror = lost;
         rec.onstop = () => {
           if (!stopping) return lost();
-          const out = new Blob(chunks, { type: rec?.mimeType || mime || "audio/webm" });
+          const out = new Blob(chunks, { type: rec?.mimeType || chunks[0]?.type || mime || "audio/webm" });
           if (out.size < 200) finish("Запись слишком короткая. Скажи ещё раз.");
           else if (meter.trusted() && samples >= 6 && loudest < .0005) finish("Не слышу голос. Поднеси телефон ближе и скажи ещё раз.");
           else finish(out);
         };
-        rec.start(250);
+        try { rec.start(250); }
+        catch {
+          if (rec.state !== "inactive") throw new Error("recording");
+          rec.start();
+        }
       } catch {
         finish("Не удалось начать запись. Попробуй ответить текстом.");
         return;
@@ -463,7 +469,7 @@ function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal, c
       stop = () => {
         const elapsed = performance.now() - started;
         const hasTail = quietSince !== undefined && elapsed - quietSince >= STOP_TAIL_MS;
-        end(hasTail ? 0 : Math.max(0, Math.min(STOP_TAIL_MS, RECORD_MS - elapsed)));
+        end(hasTail ? 0 : Math.max(0, Math.min(STOP_TAIL_MS, limitMs - elapsed)));
       };
       onTick(0);
       tick = window.setInterval(() => {
@@ -478,10 +484,20 @@ function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal, c
         onTick(elapsed, level === undefined ? undefined : Math.min(1, Math.sqrt(level * 8)));
         if (finishedPhrase(elapsed, level)) end(0);
       }, 50);
-      timeout = window.setTimeout(() => end(0), RECORD_MS);
+      timeout = window.setTimeout(() => end(0), limitMs);
     }).catch(error => finish(micError(error)));
   });
   return { stop: () => stop(), blob };
+}
+
+// Local loopback only. No recognition engine, network request, or storage.
+export function testMicrophone(tick: Tick): Capture<Blob> {
+  stopSpeech();
+  resumeSharedAudio();
+  const controller = new AbortController();
+  const releaseMusic = holdMusic();
+  const clip = recordClip(tick, () => {}, controller.signal, false, 5000);
+  return { stop: clip.stop, cancel: () => controller.abort(), result: clip.blob.finally(releaseMusic) };
 }
 
 async function uploadClip(blob: Blob, lang: string, controller: AbortController, turn?: TurnContext): Promise<RecordingResult> {

@@ -25,9 +25,10 @@ def speed(prompt, options, answer, explain, seconds=8):
     }
 
 
-def gap(prompt, options, answer, explain):
+def gap(prompt, options, answer, explain, *, ru=""):
     return {
         "type": "gap",
+        "ru": ru,
         "prompt": prompt,
         "sub": "Вставь пропущенное слово",
         "options": list(options),

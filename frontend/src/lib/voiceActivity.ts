@@ -9,6 +9,8 @@ export function voiceActivity(pauseMs: number, fluentPauseMs = pauseMs) {
   let previous: number | undefined;
   let voicedMs = 0;
   let hesitated = false;
+  const recent: number[] = [];
+  let floor = 0;
   return (ms: number, rms: number | undefined) => {
     // Suspended audio contexts and timer throttling do not count as silence.
     if (rms === undefined || (previous !== undefined && ms - previous > 250)) {
@@ -17,6 +19,8 @@ export function voiceActivity(pauseMs: number, fluentPauseMs = pauseMs) {
       reference = priorLevel = 0;
       voicedMs = 0;
       hesitated = false;
+      recent.length = 0;
+      floor = 0;
     }
     previous = ms;
     if (rms === undefined) return false;
@@ -24,7 +28,20 @@ export function voiceActivity(pauseMs: number, fluentPauseMs = pauseMs) {
     // decay would make room noise look like a new word during the pause.
     reference = Math.max(reference * .99, Math.min(.13, priorLevel, rms));
     priorLevel = rms;
-    if (rms >= Math.max(.004, reference * .16)) {
+    // A fan or traffic can be louder than a fixed silence threshold. Only
+    // learn a stable background below an already confirmed, stronger signal.
+    recent.push(rms);
+    if (recent.length > 6) recent.shift();
+    if (recent.length === 6 && confirmed) {
+      const high = Math.max(...recent);
+      const low = Math.min(...recent);
+      if (high <= .025 && high <= low * 1.4 && high < reference * .44) {
+        floor = high * 1.35;
+        lastSound = Math.min(lastSound ?? ms, ms - 300);
+      }
+    }
+    const threshold = Math.max(.004, reference * .16, Math.min(reference * .55, floor));
+    if (rms >= threshold) {
       if (lastSound !== undefined) {
         const gap = ms - lastSound;
         if (confirmed && gap >= 350) hesitated = true;

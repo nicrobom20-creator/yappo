@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import { gapParts, writingMatch } from "./writing.ts";
+assert.ok(writingMatch("  I’d   like a tea! ", "I'd like a tea."));
+assert.ok(writingMatch("你好！", "你好"));
+assert.ok(!writingMatch("un cafe", "un café"));
+assert.ok(!writingMatch("a tea", "a tea, please"));
+assert.ok(!writingMatch("…", ""));
+assert.deepEqual(gapParts("I ____ here."), ["I ", " here."]);
+assert.equal(gapParts("_____ ___"), null);
+assert.equal(gapParts("Pick a word"), null);

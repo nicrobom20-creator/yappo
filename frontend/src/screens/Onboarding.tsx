@@ -1,3 +1,4 @@
+import { StylePicker } from "../components/Presentation";
 import { DailyGoal } from "../components/DailyGoal";
 import { motion } from "framer-motion";
 import { AccountFields } from "../components/AccountFields";
@@ -324,6 +325,7 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
         <div className={phase === "time" ? "mt-4" : "mt-4 flex-1 overflow-y-auto"}>
           {phase === "langs" && (
             <div className="grid gap-2">
+              <StylePicker compact />
               {(config?.languages || [{ code: "en", name: "Английский", native: "English", city: "Лондон", country: "", tts: "en-GB", available: true }]).map((item) => {
                 const available = item.available !== false;
                 const on = languages.includes(item.code);

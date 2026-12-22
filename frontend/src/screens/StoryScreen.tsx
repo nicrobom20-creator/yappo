@@ -1,3 +1,4 @@
+import { useMinimal } from "../lib/presentation";
 import { useLessonVoice } from "../lib/lessonVoice";
 import { StudyCheck, type Completion } from "../components/StudyCheck";
 import { motion } from "framer-motion";
@@ -22,6 +23,7 @@ export function StoryScreen() {
   const navigate = useNavigate();
   const talking = useLessonVoice();
   const { user, setUser, notify } = useApp();
+  const minimal = useMinimal();
   const stage = useRef<HTMLDivElement>(null);
   const [story, setStory] = useState<Story | null>(null);
   const [index, setIndex] = useState(0);
@@ -124,9 +126,10 @@ export function StoryScreen() {
   if (checking) return <StudyCheck id={id} kind="stories" onDone={finish} />;
 
   const foreign = line.speaker === "npc";
-  const cafe = story.id === "en-1-story";
-  const welcome = cafe && index === 0 && !foreign;
-  const localScene = !cafe && story.practice && story.city;
+  const london = story.id === "en-1-story";
+  const cafe = !minimal && london;
+  const welcome = london && index === 0 && !foreign;
+  const localScene = !minimal && !cafe && story.practice && story.city;
   const reply = foreign && story.practice?.phrase === line.text ? story.practice : null;
   const choosing = reply && !spoken;
   const positions = story.lines.flatMap((item, i) =>
@@ -140,18 +143,19 @@ export function StoryScreen() {
   return (
     <div ref={stage} className={`story-stage journey-story relative flex min-h-dvh flex-col ${welcome ? "coffee-opening" : ""} ${cafe ? "in-cafe" : localScene ? "local-scene" : ""}`}>
       {localScene && <img className="story-painting" src={`/art/${story.city}-720.webp`} alt="" />}
-      {!localScene && !cafe && <CityScene language={user.language} cityKey={story.city} lesson />}
+      {!minimal && !localScene && !cafe && <CityScene language={user.language} cityKey={story.city} lesson />}
       <header>
         <div className="journey-header">
           <button type="button" className="journey-round" aria-label="На карту" onClick={() => navigate("/")}><ArrowLeft size={20}/></button>
-          {cafe ? progress : <div><h1>{story.title}</h1><small>{story.city_name || user.city} · Уровень {user.level}</small></div>}
+          {cafe || minimal ? progress : <div><h1>{story.title}</h1><small>{story.city_name || user.city} · Уровень {user.level}</small></div>}
           <MuteButton />
         </div>
-        {!cafe && progress}
+        {!minimal && !cafe && progress}
       </header>
+      {minimal && <h1 className="focus-heading">{welcome ? "В кафе" : choosing ? "Выберите ответ" : foreign ? "Повторите фразу" : story.title}</h1>}
       <div className="story-guide" aria-hidden="true">
         {cafe && <img className="london-backdrop" alt="" src="/journey/london-window.webp" />}
-        <Character studio
+        <Character studio={!minimal}
           className="story-avatar"
           outfits={user.outfits}
           mascot={mascot}

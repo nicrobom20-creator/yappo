@@ -24,6 +24,8 @@ VOICES = {
 
 def voice_for(lang: str) -> str:
     raw = (lang or "en").strip().lower().replace("_", "-")
+    if raw == "en-gb":
+        return "en-GB-SoniaNeural"
     prefix = raw.split("-", 1)[0]
     if prefix == "cmn":
         prefix = "zh"

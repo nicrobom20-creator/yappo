@@ -1,3 +1,4 @@
+import { useMinimal } from "../lib/presentation";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLessonVoice } from "../lib/lessonVoice";
@@ -44,6 +45,7 @@ interface StageProps {
 }
 
 export function LessonStage({ title, city, cafe, index, count, pose, speech, audio, children, actions }: StageProps) {
+  const minimal = useMinimal();
   const { user } = useApp();
   const navigate = useNavigate();
   const talking = useLessonVoice();
@@ -53,7 +55,7 @@ export function LessonStage({ title, city, cafe, index, count, pose, speech, aud
   const location = city || cityOf(user?.language || "");
   const image = cafe ? "/journey/london-window.webp" : location === "london" ? "/journey/street.webp" : `/art/${location}-720.webp`;
   return <main className="learning">
-    <div className={`learn-scene ${cafe ? "learn-counter" : ""}`} style={{ backgroundImage: `url(${image})` }}>
+    <div className={`learn-scene ${cafe ? "learn-counter" : ""}`} style={minimal ? undefined : { backgroundImage: `url(${image})` }}>
       <header className="journey-header">
         <button className="journey-round" aria-label="На карту" onClick={() => navigate("/")}><ArrowLeft size={20}/></button>
         <div>
@@ -65,9 +67,9 @@ export function LessonStage({ title, city, cafe, index, count, pose, speech, aud
         </div>
         <MuteButton />
       </header>
-      {cafe && <div className="learn-bar" aria-hidden="true" />}
+      {!minimal && cafe && <div className="learn-bar" aria-hidden="true" />}
       <div className="learn-guide">
-        <Character studio className="lesson-actor" mascot={user?.mascot || "parrot"} outfits={user?.outfits}
+        <Character studio={!minimal} className="lesson-actor" mascot={user?.mascot || "parrot"} outfits={user?.outfits}
           pose={gesture} talking={talking} />
         <div key={index} className="learn-bubble">
           {speech}

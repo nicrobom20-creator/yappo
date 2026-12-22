@@ -1,6 +1,7 @@
+import { useMinimal } from "../lib/presentation";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMemo, useState } from "react";
-import { Lightbulb } from "./icons";
+import { Lightbulb, SpeakerHigh } from "./icons";
 import { GoldButton } from "./World";
 import { prefersReducedMotion } from "../lib/motion";
 import { speakAloud } from "../lib/speech";
@@ -49,7 +50,8 @@ export function SentenceGame({
   const [hintNote, setHintNote] = useState("");
   const [sheet, setSheet] = useState<{ ok: boolean; line: string } | null>(null);
   const phrase = ((step.answer as string[]) || []).join(tts.toLowerCase().startsWith("zh") ? "" : " ");
-  const motionOff = prefersReducedMotion();
+  const minimal = useMinimal();
+  const motionOff = minimal || prefersReducedMotion();
 
   function take(tile: Tile) {
     if (sheet) return;
@@ -106,18 +108,19 @@ export function SentenceGame({
   }
 
   return (
-    <div>
-      <div className="mb-2 flex items-center justify-between text-xs">
+    <div className="sentence-exercise">
+      {!minimal && <div className="mb-2 flex items-center justify-between text-xs">
         <span className="text-rose-200">{"♥".repeat(hearts)}{"♡".repeat(Math.max(0, 5 - hearts))}</span>
         <span className="text-gold2">{combo > 0 ? `${combo} верных ответов подряд` : "Собери фразу"}</span>
-      </div>
+      </div>}
       <div className="flex items-start gap-2">
-        <button type="button" className="choice-btn flex-1 px-3 py-2 text-left" onClick={() => speakAloud(phrase, tts)}>
-          <div className="text-[11px] text-gold2">▶ {step.ru}</div>
+        <button type="button" className={minimal ? "sentence-audio" : "choice-btn flex-1 px-3 py-2 text-left"} onClick={() => speakAloud(phrase, tts)}>
+          {minimal ? <span><SpeakerHigh size={19} weight="fill" /> Послушать фразу</span>
+            : <div className="text-[11px] text-gold2">▶ {step.ru}</div>}
           {sheet || hearts === 0 ? <div className="mt-1 text-sm leading-snug">{phrase}</div> : null}
         </button>
       </div>
-      <div className="mt-3 min-h-16 rounded-2xl border border-dashed border-gold/40 p-2">
+      <div aria-label="Ваш ответ" role="group" className="answer-lines mt-3 min-h-16 rounded-2xl border border-dashed border-gold/40 p-2">
         <div className="flex flex-wrap gap-2">
           {built.map((tile) => (
             <motion.button
@@ -132,7 +135,7 @@ export function SentenceGame({
           ))}
         </div>
       </div>
-      <div className="mt-3 flex min-h-12 flex-wrap gap-2">
+      <div aria-label="Слова для ответа" role="group" className="answer-bank mt-3 flex min-h-12 flex-wrap gap-2">
         <AnimatePresence>
           {bank.map((tile) => (
             <motion.button
@@ -148,7 +151,7 @@ export function SentenceGame({
         </AnimatePresence>
       </div>
       {!sheet && (
-        <div className="mt-4">
+        <div className="sentence-submit mt-4">
           <GoldButton disabled={!built.length} onClick={check}>Проверить</GoldButton>
           {onHint && hintsLeft > 0 && (
             <button type="button" className="hint-btn" onClick={() => void hint()}>

@@ -2,6 +2,7 @@
 
 from app.content import chapter_by_id, get_node
 from app.english_situations import SITUATIONS, practice_steps
+from app.first_encounters import FIRST_GAPS, first_gap
 from app.level_content import EXTRA
 from app.phrase_bank import NPC, window
 
@@ -176,6 +177,7 @@ def _steps_from(node: dict, phrases: list[dict], rank: int) -> list[dict]:
                 prompt = "____ " + gap["say"]
             steps.append({
                 "type": "gap",
+                "ru": gap["ru"],
                 "prompt": prompt,
                 "sub": "Вставь пропущенное",
                 "options": _say_options(missing, [{"say": part, "ru": ""} for part in (item["parts"][-1] for item in phrases)], count),
@@ -227,6 +229,9 @@ def steps_for(node_id: str, user) -> list[dict]:
     else:
         rank = difficulty_rank(node, user)
         steps = _steps_from(node, window(node.get("language") or "en", rank), rank)
+    if band == "beginner" and node_id in FIRST_GAPS and not any(s["type"] == "gap" for s in steps):
+        position = next((i for i, s in enumerate(steps) if s["type"] == "speed"), len(steps))
+        steps.insert(position, first_gap(node_id))
     if node_id in SITUATIONS:
         return practice_steps(node_id, resolve_band(user), steps)
     return steps

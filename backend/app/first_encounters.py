@@ -91,3 +91,27 @@ REPLIES = {
         "Tè — чай, caffè — кофе. Vorrei помогает вежливо сделать заказ.", "Я хотел бы чай.",
     ),
 }
+
+
+# Complete a line that was heard in the previous lesson. The Russian cue
+# distinguishes valid orders (coffee vs. tea) even with the choices hidden.
+FIRST_GAPS = {
+    "en-1-choice": ("A ____, please.", "Кофе, пожалуйста.", "coffee", "tea", "ticket",
+                    "Coffee — кофе. Для чая в том же заказе замените coffee на tea."),
+    "fr-1-choice": ("Un ____, s’il vous plaît.", "Кофе, пожалуйста.", "café", "thé", "billet",
+                    "Café пишется с é. Un café — одна чашка кофе."),
+    "es-1-choice": ("Un ____, por favor.", "Кофе, пожалуйста.", "café", "té", "billete",
+                    "Café — кофе. Ударение падает на последний слог."),
+    "de-1-choice": ("Einen ____, bitte.", "Кофе, пожалуйста.", "Kaffee", "Tee", "Saft",
+                    "Kaffee — кофе. В немецком существительные пишут с большой буквы."),
+    "zh-1-choice": ("请给我____。", "Дайте мне чай, пожалуйста.", "茶", "咖啡", "水",
+                    "茶 — чай. После 请给我 назовите то, что хотите получить."),
+    "it-1-choice": ("Vorrei un ____.", "Я хотел бы чай.", "tè", "caffè", "panino",
+                    "Tè — чай. Знак над è отличает это слово от te — «тебя»."),
+}
+
+
+def first_gap(node_id: str) -> dict:
+    from app.course_util import gap
+    prompt, ru, answer, other, distractor, reason = FIRST_GAPS[node_id]
+    return gap(prompt, [answer, other, distractor], 0, reason, ru=ru)

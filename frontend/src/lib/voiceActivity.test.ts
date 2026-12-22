@@ -29,3 +29,9 @@ const suspended = voiceActivity(850, 600);
 for (let ms = 0; ms < 1500; ms += 50) assert.equal(suspended(ms, .1), false);
 assert.equal(suspended(2500, 0), false);
 assert.equal(suspended(2600, 0), false);
+
+// A soft, steady fan used to keep the recorder open for the entire ten seconds.
+assert.equal(end(ms => ms <= 600 ? .04 : .013), 1550);
+assert.equal(end(ms => ms <= 600 ? .04 : ms < 1350 ? .013 : ms < 1750 ? .04 : .013), 2650);
+assert.equal(end(ms => ms <= 600 ? .04 : ms % 100 ? .018 : .009), undefined);
+assert.equal(end(ms => ms <= 600 ? .04 : ms < 800 ? undefined : .013), undefined);

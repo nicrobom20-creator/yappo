@@ -1,3 +1,4 @@
+import { StylePicker, VoicePicker } from "../components/Presentation";
 import { MusicSettings } from "../components/MusicControls";
 import { DailyGoal } from "../components/DailyGoal";
 import { useState } from "react";
@@ -70,8 +71,10 @@ export function SettingsScreen() {
     <Atmosphere language={language} padNav={false}>
       <div className="min-h-dvh px-4 pb-10 pt-[max(18px,env(safe-area-inset-top))]">
         <button className="text-sm text-cream/75" onClick={() => navigate(-1)}>← профиль</button>
-        <h1 className="mt-4 font-display text-5xl leading-none">Ритм и спутник</h1>
-        <p className="mt-2 text-sm text-cream/70">Яппо напомнит об уроке в Telegram, если сегодня ты ещё не занимался. Время указано для выбранного часового пояса.</p>
+        <h1 className="mt-4 font-display text-5xl leading-none">Настройки</h1>
+        <StylePicker />
+        <VoicePicker language={language} allowTest={!!user?.consent_voice && voice}/>
+        <p className="mt-5 text-sm text-cream/70">Яппо напомнит об уроке в Telegram, если сегодня ты ещё не занимался. Время указано для выбранного часового пояса.</p>
         <h2 className="mt-5 mb-2 font-bold">Минут в день</h2>
         <DailyGoal value={goal} onChange={setGoal} />
         <MusicSettings />
