@@ -92,7 +92,7 @@ def note_use(path: Path) -> None:
 
 
 def evict_cache(folder: Path | None = None, keep: Path | None = None) -> None:
-    """Drop the least recently used files until the cache fits. `keep` goes last."""
+    """Drop old files without evicting the one about to be served."""
     root = folder or cache_dir()
     limit = cache_max_bytes()
     files = [path for path in root.glob("*.mp3") if path.is_file()]
@@ -111,6 +111,8 @@ def evict_cache(folder: Path | None = None, keep: Path | None = None) -> None:
     for _mtime, size, path in sized:
         if total <= limit:
             break
+        if keep is not None and path == keep:
+            continue
         path.unlink(missing_ok=True)
         total -= size
 
@@ -145,6 +147,27 @@ async def _build(path: Path, text: str, voice: str) -> Path:
     raise last or RuntimeError("tts failed")
 
 
+async def _cached_build(path: Path, text: str, voice: str) -> Path:
+    try:
+        # A long network stall must not keep an entry in the shared queue forever.
+        ready = await asyncio.wait_for(_build(path, text, voice), timeout=12)
+        note_use(ready)
+        try:
+            await asyncio.to_thread(evict_cache, ready.parent, keep=ready)
+        except OSError:
+            logger.warning("tts cache maintenance unavailable")
+        return ready
+    finally:
+        path.with_suffix(".part").unlink(missing_ok=True)
+
+
+def _finished(key: str, task: asyncio.Task) -> None:
+    if _inflight.get(key) is task:
+        _inflight.pop(key)
+    if not task.cancelled():
+        task.exception()  # All waiting clients might already have disconnected.
+
+
 async def ensure_audio(text: str, lang: str) -> Path:
     clean = " ".join((text or "").split())
     if not clean:
@@ -162,16 +185,8 @@ async def ensure_audio(text: str, lang: str) -> Path:
             return path
         task = _inflight.get(key)
         if task is None:
-            task = asyncio.create_task(_build(path, clean, voice_for(lang)))
+            task = asyncio.create_task(_cached_build(path, clean, voice_for(lang)))
             _inflight[key] = task
-    try:
-        ready = await task
-        if _ready(ready):
-            note_use(ready)
-        evict_cache(ready.parent, keep=ready)
-        return ready
-    finally:
-        if task.done():
-            async with _guard:
-                if _inflight.get(key) is task:
-                    _inflight.pop(key, None)
+            task.add_done_callback(lambda finished: _finished(key, finished))
+    # A user switching scenes must not cancel another learner's audio.
+    return await asyncio.shield(task)

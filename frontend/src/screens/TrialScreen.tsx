@@ -15,7 +15,7 @@ import type { StarsPlan } from "../lib/stars";
 import { lessonLimitBlocked } from "../lib/lessonGate";
 import { markUnlock, prefersReducedMotion } from "../lib/motion";
 import { gentleLine, praiseLine } from "../lib/praise";
-import { chime, phraseHit, preloadSpeech, speakAloud } from "../lib/speech";
+import { chime, phraseHit, preloadSpeech, speakAloud, stopSpeech } from "../lib/speech";
 import { completeBubble, daysWord } from "../lib/world";
 import { useApp } from "../state";
 import type { Lesson, MascotId, Step } from "../types";
@@ -50,6 +50,9 @@ export function TrialScreen() {
   const [done, setDone] = useState<{ xp: number; extra: number; replay?: boolean; next?: { id: string; kind: string; title: string } | null } | null>(null);
   const [forceLoad, setForceLoad] = useState(0);
   const loadedFor = useRef("");
+  const speedTimer = useRef(0);
+  const nextTimer = useRef(0);
+  const hintRequest = useRef<AbortController | null>(null);
   const forceSeen = useRef(0);
 
   useEffect(() => {
@@ -66,6 +69,7 @@ export function TrialScreen() {
     }
     loadedFor.current = "";
     setLesson(null);
+    setChecking(false);
     setIndex(0);
     setDone(null);
     api<Lesson>(`/api/lessons/${id}`)
@@ -117,23 +121,26 @@ export function TrialScreen() {
       if (upcoming) preloadSpeech(upcoming.tts || upcoming.word || upcoming.phrase || "", lesson?.tts || "en-US");
     }
     if (step?.type === "speed") {
-      const total = step.seconds || 8;
-      setClock(total);
-      const timer = window.setInterval(() => {
-        setClock((value) => {
-          if (value <= 1) {
-            window.clearInterval(timer);
-            setChecked(true);
-            setCombo(0);
-            setPraise("Время вышло");
-            return 0;
-          }
-          return value - 1;
-        });
+      let remaining = step.seconds || 8;
+      setClock(remaining);
+      speedTimer.current = window.setInterval(() => {
+        setClock(--remaining);
+        if (remaining <= 0) {
+          window.clearInterval(speedTimer.current);
+          setChecked(true);
+          setCombo(0);
+          setPraise("Время вышло");
+        }
       }, 1000);
-      return () => window.clearInterval(timer);
     }
-  }, [index, lesson?.id]);
+    return () => {
+      window.clearInterval(speedTimer.current);
+      window.clearTimeout(nextTimer.current);
+      hintRequest.current?.abort();
+      hintRequest.current = null;
+      stopSpeech();
+    };
+  }, [step]);
 
   if (!user) return null;
   const learner = user;
@@ -154,8 +161,11 @@ export function TrialScreen() {
 
   function advance() {
     if (!lesson) return;
-    if (index + 1 >= lesson.steps.length) setChecking(true);
-    else setIndex((value) => value + 1);
+    if (index + 1 >= lesson.steps.length) {
+      stopSpeech();
+      hintRequest.current?.abort();
+      setChecking(true);
+    } else setIndex(value => value === index ? index + 1 : value);
   }
 
   function wrong(line = gentleLine(learner.name)) {
@@ -193,7 +203,8 @@ export function TrialScreen() {
   }
 
   function checkChoice() {
-    if (!step || picked == null) return;
+    if (!step || picked == null || checked) return;
+    window.clearInterval(speedTimer.current);
     setChecked(true);
     if (picked === step.answer) right();
     else wrong();
@@ -204,7 +215,7 @@ export function TrialScreen() {
     if (leftPick === rightIndex) {
       setMatched((value) => [...value, leftPick]);
       right();
-      if (matched.length + 1 >= step.pairs.length) window.setTimeout(advance, 450);
+      if (matched.length + 1 >= step.pairs.length) nextTimer.current = window.setTimeout(advance, 450);
     } else wrong();
     setLeftPick(null);
   }
@@ -244,12 +255,15 @@ export function TrialScreen() {
    * Returns false when there is no hint left.
    */
   async function askHint(): Promise<boolean> {
-    if (!lesson || !step) return false;
+    if (!lesson || !step || hintRequest.current) return false;
+    const controller = new AbortController();
+    hintRequest.current = controller;
     try {
       const result = await api<{ text: string; remaining: number }>("/api/hints", {
-        method: "POST",
+        method: "POST", signal: controller.signal,
         body: JSON.stringify({ lesson_id: lesson.id, step_index: index, stage: Math.min(3, hintStage + 1) }),
       });
+      if (controller.signal.aborted) return false;
       const stage = Math.min(3, hintStage + 1);
       setHintStage(stage);
       setHintsLeft(result.remaining);
@@ -262,7 +276,7 @@ export function TrialScreen() {
         const gone = pool.slice(0, Math.max(0, Math.min(count, pool.length - 1)));
         if (!gone.length) return 0;
         setHidden((items) => [...items, ...gone]);
-        if (picked != null && gone.includes(picked)) setPicked(null);
+        setPicked(current => current != null && gone.includes(current) ? null : current);
         return gone.length;
       };
       if (step.type === "listen") {
@@ -272,8 +286,9 @@ export function TrialScreen() {
         } else if (stage === 2) {
           setHintText(`Звучит так: «${step.phrase || step.tts || step.word || ""}»`);
         } else {
-          dropWrong(2);
-          setHintText("Убрал два неверных варианта. Выбери из оставшихся.");
+          const removed = dropWrong(2);
+          setHintText(removed ? "Осталось вариантов · " + (options.length - hidden.length - removed)
+            : step.explain || "Послушай фразу ещё раз.");
         }
       } else if (step.type === "choice" || step.type === "gap" || step.type === "speed") {
         const gone = dropWrong(1);
@@ -305,12 +320,15 @@ export function TrialScreen() {
       }
       return true;
     } catch (error) {
+      if (controller.signal.aborted) return false;
       if (error instanceof ApiError && error.status === 429) {
         setHintText("Подсказки на сегодня закончились.");
         setHintsLeft(0);
         notify("В Premium — 10 подсказок в день.");
       } else notify(error instanceof Error ? error.message : "Подсказка не открылась");
       return false;
+    } finally {
+      if (hintRequest.current === controller) hintRequest.current = null;
     }
   }
 
@@ -358,7 +376,7 @@ export function TrialScreen() {
         onClose={() => navigate("/")}
         onPass={() => {
           right();
-          window.setTimeout(advance, 450);
+          nextTimer.current = window.setTimeout(advance, 450);
         }}
         onDefer={() => deferPhrase(step.phrase || "phrase", step.translation || "")}
       />
@@ -539,11 +557,7 @@ export function TrialScreen() {
                 onPass={(line) => right(line)}
                 onMiss={(line) => {
                   wrong(line);
-                  setHearts((value) => {
-                    const next = value - 1;
-                    if (next <= 0) window.setTimeout(() => setChecking(true), 600);
-                    return Math.max(0, next);
-                  });
+                  setHearts(value => Math.max(0, value - 1));
                 }}
                 onNext={advance}
                 hintsLeft={hintsRemain}
@@ -596,7 +610,7 @@ export function TrialScreen() {
             lang={lesson.tts}
             onPass={() => {
               right();
-              window.setTimeout(advance, 450);
+              nextTimer.current = window.setTimeout(advance, 450);
             }}
             onDefer={() => deferPhrase(step.phrase || "phrase", step.translation || "")}
           />

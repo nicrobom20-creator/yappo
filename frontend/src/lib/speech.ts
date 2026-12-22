@@ -159,16 +159,16 @@ export function preloadSpeech(text: string, lang: string) {
   ahead.src = speechUrl(clean, lang);
 }
 
-function voiceFor(lang: string): SpeechSynthesisVoice | null {
+function voiceFor(lang: string, localOnly = false): SpeechSynthesisVoice | null {
   const voices = window.speechSynthesis?.getVoices?.() || [];
   const wanted = languageTag(lang).toLowerCase();
   const prefix = wanted.slice(0, 2);
-  const same = voices.filter((voice) => voice.lang.toLowerCase().replace("_", "-").startsWith(prefix));
+  const same = voices.filter((voice) => (!localOnly || voice.localService) && voice.lang.toLowerCase().replace("_", "-").startsWith(prefix));
   if (!same.length) return null;
   return same.find((voice) => voice.lang.toLowerCase().replace("_", "-") === wanted) || same[0];
 }
 
-async function speakDevice(text: string, lang: string, rate: number, signal: AbortSignal, playing?: () => void) {
+async function speakDevice(text: string, lang: string, rate: number, signal: AbortSignal, playing?: () => void, localOnly = false) {
   const synth = window.speechSynthesis;
   if (!synth?.getVoices || !window.SpeechSynthesisUtterance || signal.aborted) return;
   if (!synth.getVoices().length) {
@@ -184,15 +184,16 @@ async function speakDevice(text: string, lang: string, rate: number, signal: Abo
       signal.addEventListener("abort", ready);
     });
   }
-  const voice = voiceFor(lang);
+  const voice = voiceFor(lang, localOnly);
   if (!voice || signal.aborted) return;
   await new Promise<void>((resolve) => {
     const finish = () => {
+      utterance.onstart = utterance.onend = utterance.onerror = null;
       clearTimeout(timer);
       signal.removeEventListener("abort", finish);
       resolve();
     };
-    const timer = window.setTimeout(finish, Math.min(12000, 900 + text.length * 90));
+    const timer = window.setTimeout(() => { finish(); synth.cancel(); }, Math.min(20000, 2400 + text.length * 115));
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = voice.lang;
     utterance.voice = voice;
@@ -252,15 +253,49 @@ async function playOnce(text: string, lang: string, rate: number, attempt: numbe
   });
 }
 
-export async function speakAloud(text: string, lang: string, rate = 1, playing?: () => void): Promise<void> {
+// A call gets one network attempt. Only the wait for the first sound has a
+// short deadline. Slow playback is allowed to finish, and a new turn cancels both voices.
+async function playCall(text: string, lang: string, rate: number, signal: AbortSignal, playing?: () => void) {
+  const network = new AbortController();
+  const cancel = () => network.abort();
+  let started = false;
+  const timer = window.setTimeout(cancel, voiceFor(lang, true) ? 1200 : 6500);
+  signal.addEventListener("abort", cancel);
+  try {
+    await playOnce(text, lang, rate, 0, network.signal, () => {
+      if (network.signal.aborted) return;
+      clearTimeout(timer);
+      started = true;
+      playing?.();
+    });
+  } catch {
+    // A failed download can still be spoken by an installed voice.
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", cancel);
+  }
+  if (!signal.aborted && !started) {
+    await speakDevice(text, lang, rate === 1 ? 0.9 : rate, signal, playing, true);
+  }
+}
+
+export async function speakAloud(text: string, lang: string, rate = 1, playing?: () => void,
+                                mode: "lesson" | "call" = "lesson"): Promise<void> {
   const clean = (text || "").trim();
   if (!clean) return;
   stopSpeech();
   const controller = new AbortController();
   speechSession = controller;
   const playback = rate > 0 && rate < 1 ? rate : 1;
-  const timer = window.setTimeout(() => controller.abort(), 15000);
+  const timer = window.setTimeout(() => {
+    controller.abort();
+    window.speechSynthesis?.cancel();
+  }, mode === "call" ? 30000 : 15000);
   try {
+    if (mode === "call") {
+      await playCall(clean, lang, playback, controller.signal, playing);
+      return;
+    }
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         await playOnce(clean, lang, playback, attempt, controller.signal, playing);
@@ -334,7 +369,7 @@ function micError(error: unknown) {
   return "Нет доступа к микрофону. Проверь разрешения Telegram и браузера.";
 }
 
-function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal) {
+function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal, call: boolean) {
   let stop = () => {};
   const blob = new Promise<Blob>((resolve, reject) => {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
@@ -407,7 +442,7 @@ function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal) {
         finish("Не удалось начать запись. Попробуй ответить текстом.");
         return;
       }
-      stop = () => end(Math.max(0, Math.min(STOP_TAIL_MS, RECORD_MS - (Date.now() - started))));
+      stop = () => end(Math.max(0, Math.min(call ? 180 : STOP_TAIL_MS, RECORD_MS - (Date.now() - started))));
       onTick(0);
       tick = window.setInterval(() => {
         const now = Date.now();
@@ -416,7 +451,7 @@ function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal) {
         const level = meter.level();
         peak = Math.max(peak, level);
         if (level >= SPEECH_LEVEL) lastVoice = now;
-        else if (lastVoice && now - lastVoice > QUIET_AFTER_SPEECH_MS) end(0);
+        else if (lastVoice && now - lastVoice > (call ? 1200 : QUIET_AFTER_SPEECH_MS)) end(0);
       }, 100);
       timeout = window.setTimeout(() => end(0), RECORD_MS);
     }).catch(error => finish(micError(error)));
@@ -424,18 +459,19 @@ function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal) {
   return { stop: () => stop(), blob };
 }
 
-async function uploadClip(blob: Blob, lang: string, controller: AbortController): Promise<string> {
+async function uploadClip(blob: Blob, lang: string, controller: AbortController, call: boolean): Promise<string> {
   const { signal } = controller;
   if (signal.aborted) throw new Error("abort");
   const body = new FormData();
   body.append("audio", blob, "phrase." + fileExt(blob.type));
   body.append("lang", languageTag(lang));
+  if (call) body.append("mode", "call");
   const token = localStorage.getItem("yappo_token");
   const headers = new Headers();
   if (token) headers.set("Authorization", "Bearer " + token);
   const base = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
   let expired = false;
-  const timer = window.setTimeout(() => { expired = true; controller.abort(); }, 35000);
+  const timer = window.setTimeout(() => { expired = true; controller.abort(); }, call ? 12000 : 35000);
   try {
     // The backend owns provider retries. Never replay a voice upload automatically.
     const response = await fetch(base + "/api/speech", { method: "POST", headers, body, signal });
@@ -499,7 +535,7 @@ function browserRecognition(Ctor: new () => Rec, tag: string, tick: Tick, proces
 }
 
 /** A hidden Mini App must never continue capturing or start a pending upload. */
-export function startCapture(lang: string, tick: Tick = () => {}, processing: () => void = () => {}): Capture {
+export function startCapture(lang: string, tick: Tick = () => {}, processing: () => void = () => {}, mode: "lesson" | "call" = "lesson"): Capture {
   stopSpeech();
   resumeSharedAudio();
   const controller = new AbortController();
@@ -508,8 +544,8 @@ export function startCapture(lang: string, tick: Tick = () => {}, processing: ()
   const Ctor = !inTelegram() && (window.SpeechRecognition || window.webkitSpeechRecognition);
   const tag = languageTag(lang);
   const clip = Ctor ? browserRecognition(Ctor, tag, tick, processing, controller.signal)
-    : recordClip(tick, processing, controller.signal);
-  const result = "blob" in clip ? clip.blob.then(blob => uploadClip(blob, tag, controller)) : clip.result;
+    : recordClip(tick, processing, controller.signal, mode === "call");
+  const result = "blob" in clip ? clip.blob.then(blob => uploadClip(blob, tag, controller, mode === "call")) : clip.result;
   document.addEventListener("visibilitychange", visibility);
   window.addEventListener("pagehide", cancel);
   return { stop: clip.stop, cancel, result: result.finally(() => {

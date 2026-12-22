@@ -873,20 +873,24 @@ def create_app() -> FastAPI:
     async def speech(
         audio: UploadFile = File(...),
         lang: str = Form(""),
+        mode: Literal["lesson", "call"] = Form("lesson"),
         user: User = Depends(current_user),
+        session: Session = Depends(get_session),
     ):
         from app.ratelimit import limiter
         if not user.onboarded or not user.consent_voice_at:
             raise HTTPException(403, "Для записи нужно согласие на обработку голоса")
         if not limiter.allow(f"speech:{user.id}", 20, 60):
             raise HTTPException(429, "Слишком много записей. Подожди минуту.")
+        # Release the read transaction while the external recognizer runs.
+        session.rollback()
         raw = await audio.read(4_000_001)
         if len(raw) < 200 or len(raw) > 4_000_000:
             raise HTTPException(status_code=400, detail="Запись слишком короткая или длинная")
         try:
             mime = audio_mime(audio.content_type or "", audio.filename or "")
             filename = "phrase." + mime.split("/")[-1]
-            text = await asyncio.wait_for(transcribe(raw, filename, mime, lang[:16]), timeout=30)
+            text = await asyncio.wait_for(transcribe(raw, filename, mime, lang[:16]), timeout=9 if mode == "call" else 30)
         except asyncio.TimeoutError:
             raise HTTPException(504, "Распознавание заняло слишком много времени. Ответь текстом.")
         except ServiceError as error:

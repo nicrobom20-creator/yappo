@@ -32,7 +32,7 @@ from app.content import (
 from app.gamification import ACHIEVEMENTS, apply_streak, level_progress
 from app.llm import chat_reply, demo_reply
 from app.models import Achievement, Payment, Progress, ReferralReward, TrialGrant, UsageDay, User, XpEvent
-from app.ids import new_email_telegram_id, new_public_id
+from app.ids import DEMO_ID_BASE, new_email_telegram_id, new_public_id
 from app.payments import create_local_payment, create_rollypay_payment, reconcile_payment
 from app.premium_text import premium_snapshot
 from app.practice import shuffle_steps
@@ -46,7 +46,6 @@ _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _LEVELS = {"start", "words", "base", "talk", "confident"}
 _STUDY_GOALS = {"people", "fun", "growth", "travel", "family", "career", "other"}
 _MINUTES = {5, 10, 15, 20, 30, 45, 60}
-DEMO_ID_BASE = 9_000_000_000_000
 
 
 class ServiceError(Exception):
@@ -189,16 +188,13 @@ def usage_view(session: Session, user: User, now: datetime | None = None) -> dic
 
 
 def spend_hint(session: Session, user: User, lesson_id: str, step_index: int, stage: int, now: datetime | None = None) -> dict:
-    node = get_node(lesson_id)
-    if node is None or node["kind"] != "lesson":
-        raise ServiceError(404, "Урок не найден")
+    user = locked_row(session, User, User.id == user.id)
+    node = _available_lesson(user, lesson_id, _done(session, user.id), now)
     steps = steps_for(node["id"], user)
-    chapter = chapter_by_id(node["chapter_id"])
     if is_city_boss(node):
         steps = steps + boss_steps(node, user)
     if not 0 <= int(step_index) < len(steps):
         raise ServiceError(400, "Нет такого шага")
-    user = locked_row(session, User, User.id == user.id)
     today = _today(user, now)
     row = _usage(session, user, today)
     limit = 10 if is_premium(user, now) else 5
@@ -351,7 +347,7 @@ def get_or_create_user(
     if created and user is not None:
         from app.analytics import CAMPAIGNS
 
-        if telegram_id > 0 and start_param in CAMPAIGNS:
+        if is_real_telegram(user) and start_param in CAMPAIGNS:
             user.acquisition_source = start_param
         referrer = find_referrer(session, parse_ref(start_param))
         if referrer and referrer.id != user.id:
@@ -655,9 +651,9 @@ def path_payload(session: Session, user: User) -> dict:
     return {"language": meta, "mascot_line": mascot["map_line"], "chapters": chapters}
 
 
-def _city_locked(user: User, node: dict) -> bool:
+def _city_locked(user: User, node: dict, now: datetime | None = None) -> bool:
     chapter = chapter_by_id(node["chapter_id"])
-    return bool(chapter and chapter.get("premium") and not is_premium(user))
+    return bool(chapter and chapter.get("premium") and not is_premium(user, now))
 
 
 def _node_place(chapter: dict | None) -> dict:
@@ -667,15 +663,20 @@ def _node_place(chapter: dict | None) -> dict:
     return {"city": chapter.get("city") or key, "city_name": chapter.get("city_name") or label}
 
 
-def lesson_payload(session: Session, user: User, lesson_id: str) -> dict:
+def _available_lesson(user: User, lesson_id: str, done: set[str], now: datetime | None = None) -> dict:
     node = get_node(lesson_id)
     if node is None or node["kind"] != "lesson" or node["language"] != user.language:
         raise ServiceError(404, "Урок не найден")
-    done = _done(session, user.id)
+    if _city_locked(user, node, now):
+        raise ServiceError(403, "Этот город открыт с Premium")
     if not is_playable(lesson_id, done):
         raise ServiceError(403, "Этот урок ещё закрыт")
-    if _city_locked(user, node):
-        raise ServiceError(403, "Этот город открыт с Premium")
+    return node
+
+
+def lesson_payload(session: Session, user: User, lesson_id: str) -> dict:
+    done = _done(session, user.id)
+    node = _available_lesson(user, lesson_id, done)
     meta = language_meta(user.language)
     chapter = chapter_by_id(node["chapter_id"])
     band = effective_band(user, chapter["index"] if chapter else 1)
@@ -718,7 +719,7 @@ def story_payload(session: Session, user: User, story_id: str) -> dict:
     }
 
 
-def _next_node(user: User, node_id: str, done: set[str]) -> dict | None:
+def _next_node(user: User, node_id: str, done: set[str], now: datetime | None = None) -> dict | None:
     nodes = ordered_nodes(user.language)
     for index, node in enumerate(nodes):
         if node["id"] != node_id or index + 1 >= len(nodes):
@@ -733,7 +734,7 @@ def _next_node(user: User, node_id: str, done: set[str]) -> dict | None:
         if target >= len(nodes):
             return None
         nxt = nodes[target]
-        if node_status(nodes, target, done) == "current" and not _city_locked(user, nxt):
+        if node_status(nodes, target, done) == "current" and not _city_locked(user, nxt, now):
             return {"id": nxt["id"], "kind": nxt["kind"], "title": nxt["title"]}
     return None
 
@@ -759,15 +760,13 @@ def _finish_chapter_rewards(session: Session, user: User, node: dict, done: set[
         item = _unlock(session, user, "chapter_1", now)
         if item:
             unlocked.append(item)
-    chapters = chapters_for(user.language)
-    opened = None
-    for item in chapters:
-        if not item.get("optional") and item["index"] == chapter["index"] + 1:
-            opened = item["id"]
+    # Chapter numbers are stable IDs, not the current order on the route.
+    following = _next_node(user, node["id"], done, now)
+    opened = get_node(following["id"])["chapter_id"] if following else None
     return gained, opened, unlocked
 
 
-def _claim_daily(session: Session, user: User, today, now: datetime) -> list[dict]:
+def _claim_daily(session: Session, user: User, today, now: datetime, *, speaking_lesson: bool = False) -> list[dict]:
     """Grant one-time daily quest XP when the condition is already true."""
     row = _usage(session, user, today, read_only=True)
     start = _day_start_utc(user, today)
@@ -776,24 +775,10 @@ def _claim_daily(session: Session, user: User, today, now: datetime) -> list[dic
             XpEvent.user_id == user.id, XpEvent.created_at >= start
         )
     ) or 0
-    speak_ids = [
-        node["id"]
-        for node in ordered_nodes(user.language)
-        if node["kind"] == "lesson" and any(step["type"] == "speak" for step in node["steps"])
-    ]
-    spoke = False
-    if speak_ids:
-        spoke = session.scalar(
-            select(Progress.id).where(
-                Progress.user_id == user.id,
-                Progress.node_id.in_(speak_ids),
-                Progress.completed_at >= start,
-            )
-        ) is not None
     checks = {
         "lesson": (row.lessons >= 1, 10),
         "xp": (xp_today >= 20, 10),
-        "talk": (row.chats >= 1 or spoke, 10),
+        "talk": (row.chats >= 1 or speaking_lesson, 10),
     }
     notes = []
     for code, (ok, amount) in checks.items():
@@ -834,14 +819,8 @@ def complete_lesson(session: Session, user: User, lesson_id: str, mistakes: int,
     user = locked_row(session, User, User.id == user.id)
     if not user.onboarded:
         raise ServiceError(400, "Сначала пройди знакомство")
-    node = get_node(lesson_id)
-    if node is None or node["kind"] != "lesson" or node["language"] != user.language:
-        raise ServiceError(404, "Урок не найден")
-    if _city_locked(user, node):
-        raise ServiceError(403, "Этот город открыт с Premium")
     done = _done(session, user.id)
-    if not is_playable(lesson_id, done):
-        raise ServiceError(403, "Этот урок ещё закрыт")
+    node = _available_lesson(user, lesson_id, done, now)
     now_n = naive_utc(now)
     today = _today(user, now or datetime.now(timezone.utc))
     if lesson_id in done:
@@ -849,7 +828,7 @@ def complete_lesson(session: Session, user: User, lesson_id: str, mistakes: int,
         return {
             "xp_gained": 0, "chapter_xp": 0, "perfect": False, "replay": True,
             "user": serialize_user(session, user, now_n), "unlocked_achievements": [],
-            "quests": [], "chapter_unlocked": None, "next": _next_node(user, lesson_id, done),
+            "quests": [], "chapter_unlocked": None, "next": _next_node(user, lesson_id, done, now_n),
         }
     row = _usage(session, user, today)
     cap = limits_for(user, now_n)["lessons"]
@@ -888,7 +867,8 @@ def complete_lesson(session: Session, user: User, lesson_id: str, mistakes: int,
         if item:
             badges.append(item)
     badges.extend(chapter_badges)
-    quests = _claim_daily(session, user, today, now_n)
+    speaking_lesson = any(step["type"] == "speak" for step in steps_for(lesson_id, user))
+    quests = _claim_daily(session, user, today, now_n, speaking_lesson=speaking_lesson)
     badges.extend(_sync_achievements(session, user, now_n))
     session.commit()
     fresh = _done(session, user.id)
@@ -901,7 +881,7 @@ def complete_lesson(session: Session, user: User, lesson_id: str, mistakes: int,
         "unlocked_achievements": badges,
         "quests": quests,
         "chapter_unlocked": opened,
-        "next": _next_node(user, lesson_id, fresh),
+        "next": _next_node(user, lesson_id, fresh, now_n),
     }
 
 
@@ -995,23 +975,10 @@ def quests_payload(session: Session, user: User, now: datetime | None = None) ->
         {"id": "talk", "title": "Живое слово", "text": "Напиши собеседнику или пройди испытание с речью", "reward": 10,
          "progress": 1 if row.chats else 0, "target": 1, "done": row.chats >= 1},
     ]
-    # Talk quest also completes via a speaking lesson; reflect that.
-    speak_ids = [
-        node["id"]
-        for node in ordered_nodes(user.language)
-        if node["kind"] == "lesson" and any(step["type"] == "speak" for step in node["steps"])
-    ]
-    if speak_ids and not daily[2]["done"]:
-        spoke = session.scalar(
-            select(Progress.id).where(
-                Progress.user_id == user.id,
-                Progress.node_id.in_(speak_ids),
-                Progress.completed_at >= start,
-            )
-        ) is not None
-        if spoke:
-            daily[2]["done"] = True
-            daily[2]["progress"] = 1
+    # An earned daily reward stays completed across changes of course or difficulty.
+    if not daily[2]["done"] and session.scalar(select(XpEvent.id).where(
+            XpEvent.user_id == user.id, XpEvent.reason == f"quest:talk:{today.isoformat()}")) is not None:
+        daily[2].update(done=True, progress=1)
     done = _done(session, user.id)
     story = []
     for chapter in chapters_for(user.language):

@@ -5,6 +5,7 @@ from decimal import Decimal
 from sqlalchemy import case, func, select
 
 from app.content import LANGUAGES, ordered_nodes
+from app.ids import DEMO_ID_BASE
 from app.models import Payment, Progress, User
 
 
@@ -24,7 +25,7 @@ def campaign_funnel(session, lessons):
         select(User.acquisition_source, func.count(User.id),
                func.count(case((User.onboarded.is_(True), 1))), func.count(learners.c.user_id))
         .outerjoin(learners, learners.c.user_id == User.id)
-        .where(User.acquisition_source.in_(CAMPAIGNS), User.telegram_id > 0)
+        .where(User.acquisition_source.in_(CAMPAIGNS), User.telegram_id > 0, User.telegram_id < DEMO_ID_BASE)
         .group_by(User.acquisition_source).order_by(User.acquisition_source)
     )
     return [dict(source=source, label=CAMPAIGNS[source], registered=count, onboarded=ready, learned=learned)

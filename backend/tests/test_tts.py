@@ -100,3 +100,35 @@ def test_cache_dir_skips_an_unwritable_data_folder(tmp_path, monkeypatch):
     blocked.write_text("file")
     assert _writable(blocked / "tts") is False
     assert _writable(tmp_path / "ok") is True
+
+
+def test_interrupted_listener_does_not_cancel_another(tmp_path, monkeypatch):
+    from app import tts
+
+    monkeypatch.setenv("TTS_DIR", str(tmp_path))
+    monkeypatch.setenv("TTS_CACHE_MAX_BYTES", "10")
+    started, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def delayed(text, voice, dest):
+        calls.append(text)
+        started.set()
+        await release.wait()
+        dest.write_bytes(b"ID3" + b"x" * 300)
+
+    monkeypatch.setattr(tts, "synthesize", delayed)
+
+    async def exercise():
+        first = asyncio.create_task(ensure_audio("Same scene", "en"))
+        await started.wait()
+        second = asyncio.create_task(ensure_audio("Same scene", "en"))
+        await asyncio.sleep(0)
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+        release.set()
+        assert (await second).is_file()
+        assert not tts._inflight
+
+    asyncio.run(exercise())
+    assert calls == ["Same scene"]
+    assert not list(tmp_path.glob("*.part"))

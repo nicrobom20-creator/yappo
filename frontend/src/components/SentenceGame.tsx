@@ -52,7 +52,7 @@ export function SentenceGame({
   const [glow, setGlow] = useState<string | null>(null);
   const [hintNote, setHintNote] = useState("");
   const [sheet, setSheet] = useState<{ ok: boolean; line: string } | null>(null);
-  const phrase = ((step.answer as string[]) || []).join(" ");
+  const phrase = ((step.answer as string[]) || []).join(tts.toLowerCase().startsWith("zh") ? "" : " ");
   const motionOff = prefersReducedMotion();
 
   function take(tile: Tile) {
@@ -99,6 +99,8 @@ export function SentenceGame({
 
   function retry() {
     setSheet(null);
+    setGlow(null);
+    setHintNote("");
     setBuilt([]);
     setBank(deal(step));
   }
@@ -115,7 +117,7 @@ export function SentenceGame({
         </div>
         <button type="button" className="choice-btn flex-1 px-3 py-2 text-left" onClick={() => speakAloud(phrase, tts)}>
           <div className="text-[11px] text-gold2">▶ {step.ru}</div>
-          <div className="mt-1 text-sm leading-snug">{phrase}</div>
+          {sheet || hearts === 0 ? <div className="mt-1 text-sm leading-snug">{phrase}</div> : null}
         </button>
       </div>
       <div className="mt-3 min-h-16 rounded-2xl border border-dashed border-gold/40 p-2">

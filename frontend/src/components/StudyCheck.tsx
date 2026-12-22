@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, ApiError, haptic } from "../api";
 import type { User } from "../types";
@@ -27,29 +27,39 @@ export function StudyCheck({ id, kind, onDone, onLimit }: {
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const [busy, setBusy] = useState(false);
+  const submission = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     setError("");
+    setCheck(undefined);
+    setBusy(false);
     setAnswers({});
     setFeedback([]);
     api<Check>(`/api/study/${id}/check`, { method: "POST", signal: controller.signal })
       .then(data => { if (!controller.signal.aborted) setCheck(data); })
       .catch(() => { if (!controller.signal.aborted) setError("Проверка не загрузилась"); });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      submission.current?.abort();
+      submission.current = null;
+    };
   }, [id, retry]);
 
   async function submit() {
-    if (!check || busy) return;
+    if (!check || busy || submission.current) return;
+    const controller = new AbortController();
+    submission.current = controller;
     setBusy(true);
     setError("");
     try {
       const result = await api<Completion>(`/api/${kind}/${id}/complete`, {
-        method: "POST",
+        method: "POST", signal: controller.signal,
         body: JSON.stringify({ token: check.token, answers: check.questions.map((_, i) => answers[i]) }),
       });
-      onDone(result);
+      if (!controller.signal.aborted) onDone(result);
     } catch (reason) {
+      if (controller.signal.aborted) return;
       if (reason instanceof ApiError) {
         const errors = (reason.detail as { errors?: Feedback[] })?.errors;
         if (reason.status === 429 && onLimit && (reason.detail as {code?: string})?.code === "limit") return onLimit();
@@ -65,7 +75,10 @@ export function StudyCheck({ id, kind, onDone, onLimit }: {
       }
       setError(reason instanceof ApiError ? reason.message : "Нет связи. Ответы сохранены на экране.");
     } finally {
-      setBusy(false);
+      if (submission.current === controller) {
+        submission.current = null;
+        setBusy(false);
+      }
     }
   }
 

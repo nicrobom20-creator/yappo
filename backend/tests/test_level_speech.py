@@ -52,6 +52,7 @@ def test_hints_stop_at_five_for_a_free_learner(session):
     user.mascot = "parrot"
     user.onboarded = True
     user.english_level = "start"
+    session.add(Progress(user_id=user.id, node_id="en-1-story", xp=10, mistakes=0))
     session.commit()
     for _ in range(5):
         result = spend_hint(session, user, "en-1-vocab", 0, 1)

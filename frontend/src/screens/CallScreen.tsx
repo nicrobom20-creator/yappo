@@ -42,14 +42,15 @@ export function CallScreen() {
     silence();
     const id = playback.current;
     let sounded = false;
+    setNote("Загружаю озвучку…");
     await speakAloud(text, language, rate, () => {
       if (id !== playback.current) return;
       sounded = true;
       setTalking(true);
-    });
+    }, "call");
     if (id !== playback.current) return;
     setTalking(false);
-    if (!sounded) setNote("Звук недоступен. Нажми на реплику для повтора или продолжи текстом.");
+    setNote(sounded ? "" : "Звук недоступен. Нажми на реплику для повтора или продолжи текстом.");
   }
 
   function choose(item: Scene) {
@@ -63,11 +64,23 @@ export function CallScreen() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const hide = () => { if (document.hidden) silence(); };
+    const leave = () => {
+      silence();
+      if (request.current) {
+        request.current.abort();
+        request.current = null;
+        setPhase("idle");
+        setNote("Звонок прерван. Фраза сохранена в поле ввода.");
+      } else if (!liveCapture.current) setNote("");
+    };
+    const hide = () => { if (document.hidden) leave(); };
+    window.addEventListener("pagehide", leave);
     document.addEventListener("visibilitychange", hide);
     setScene(undefined);
     setScenes([]);
     setPhase("idle");
+    setExhausted(false);
+    setTalking(false);
     setNote("Загружаю ситуации…");
     api<{ scenes: Scene[] }>("/api/scenes", { signal: controller.signal }).then(({ scenes }) => {
       if (controller.signal.aborted) return;
@@ -81,6 +94,7 @@ export function CallScreen() {
     return () => {
       controller.abort();
       document.removeEventListener("visibilitychange", hide);
+      window.removeEventListener("pagehide", leave);
       request.current?.abort();
       request.current = null;
       liveCapture.current?.cancel();
@@ -116,7 +130,7 @@ export function CallScreen() {
     silence();
     const controller = new AbortController();
     request.current = controller;
-    const timeout = window.setTimeout(() => controller.abort(), 15000);
+    const timeout = window.setTimeout(() => controller.abort(), 9000);
     setPhase("reply");
     setNote("Готовлю ответ…");
     setDraft(heard);
@@ -158,7 +172,7 @@ export function CallScreen() {
     }, () => {
       setPhase("processing");
       setNote("Распознаю речь…");
-    });
+    }, "call");
     liveCapture.current = capture;
     try {
       const text = await capture.result;
@@ -214,6 +228,13 @@ export function CallScreen() {
         <p role="status" className="mt-2 text-center text-sm text-cream/80">
           {talking ? "Спутник говорит…" : note || (disabled ? "Тренировка завершена" : user.consent_voice ? "Скажи фразу на языке урока" : "Можно продолжить текстом")}
         </p>
+        {phase === "reply" && <button type="button" className="mt-2 text-sm text-gold2 underline"
+          onClick={() => {
+            request.current?.abort();
+            request.current = null;
+            setPhase("idle");
+            setNote("Ожидание остановлено. Фраза осталась в поле ввода.");
+          }}>Остановить ожидание</button>}
         {capturing && <button className="mt-2 text-sm text-gold2 underline" onClick={() => liveCapture.current?.cancel()}>Отменить запись</button>}
       </div>
       <form className="mt-4 grid gap-2" onSubmit={event => { event.preventDefault(); void replyTo(draft); }}>
