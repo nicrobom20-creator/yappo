@@ -105,6 +105,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   }
 
   useEffect(() => {
+    // The standalone partner portal has its own authentication and never needs a learner session.
+    if (/^\/partners(\/|$)/.test(window.location.pathname)) return;
     void boot();
   }, []);
 

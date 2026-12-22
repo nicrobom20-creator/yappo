@@ -39,7 +39,6 @@ const MistakesScreen = lazy(() => import("./screens/FeatureScreens").then((m) =>
 const PostcardScreen = lazy(() => import("./screens/FeatureScreens").then((m) => ({ default: m.PostcardScreen })));
 const GiftScreen = lazy(() => import("./screens/FeatureScreens").then((m) => ({ default: m.GiftScreen })));
 const SubscriptionScreen = lazy(() => import("./screens/FeatureScreens").then((m) => ({ default: m.SubscriptionScreen })));
-const PartnerAccount = lazy(() => import("./screens/PartnerAccount").then(m => ({ default: m.PartnerAccount })));
 const CertVerify = lazy(() => import("./screens/CertVerifyScreen").then(m => ({ default: m.CertVerifyScreen })));
 const PartnersPage = lazy(() => import("./screens/PartnersPage").then((m) => ({ default: m.PartnersPage })));
 
@@ -95,12 +94,9 @@ export function App() {
     return <Suspense fallback={<Splash label="Проверяем грамоту…" />}><CertVerify /></Suspense>;
   }
   if (location.pathname === "/partners" || location.pathname.startsWith("/partners/")) {
-    const accountRoute = /^\/partners\/(login|register|forgot|promo)(\/|$)/.test(location.pathname);
-    const cookieLogin = document.cookie.split("; ").some(item => item.startsWith("yappo_partner_csrf="));
-    const useAccount = accountRoute || (cookieLogin && !localStorage.getItem("yappo_partner_token") && location.pathname !== "/partners/enter");
     return (
       <Suspense fallback={<Splash label="Открываем кабинет…" />}>
-        {useAccount ? <PartnerAccount /> : <PartnersPage />}
+        <PartnersPage />
       </Suspense>
     );
   }

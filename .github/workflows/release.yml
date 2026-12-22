@@ -57,6 +57,13 @@ jobs:
               asset = re.search(rb'src="(/assets/index-[\w-]+\.js)"', read("/"))
               if not asset or len(read(asset[1].decode())) <= 1024:
                   return "Mini App JavaScript failed to load"
+              if asset[1] not in read("/partners"):
+                  return "Partner site did not serve the new Mini App client"
+              for image in ("core", "phase-0", "phase-1", "phase-2", "orbit-mark"):
+                  art = read("/partners-art/" + image + ".webp")
+                  if art[:4] != b"RIFF" or art[8:12] != b"WEBP":
+                      return "Partner WebP missing: " + image
+              print("::notice::Verified partner site and 3D assets")
               offer = json.loads(read("/api/partners/offer"))
               if not isinstance(offer, dict) or not offer.get("bot_username"):
                   return "Partner portal API is not ready"
