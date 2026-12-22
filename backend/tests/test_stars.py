@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from app.models import Payment, User
 from app.security import sign_session
 from app.stars import SUBSCRIPTION_PERIOD, apply_stars_success, validate_stars_pre_checkout
@@ -154,13 +156,17 @@ def test_year_is_a_one_time_extension(session):
     assert user.premium_until == NOW + timedelta(days=365)
 
 
-def test_invoice_link_does_not_grant_premium_and_prices_match(client, monkeypatch):
+@pytest.mark.parametrize("override,monthly,yearly", [(False, 199, 1999), (True, 180, 1600)])
+def test_invoice_link_does_not_grant_premium_and_prices_match(client, monkeypatch, override, monthly, yearly):
     from app.config import get_settings
     from app.db import SessionLocal
 
     monkeypatch.setenv("BOT_TOKEN", "test-token")
-    monkeypatch.setenv("STARS_PRICE_MONTH", "180")
-    monkeypatch.setenv("STARS_PRICE_YEAR", "1600")
+    for key, amount in [("STARS_PRICE_MONTH", monthly), ("STARS_PRICE_YEAR", yearly)]:
+        if override:
+            monkeypatch.setenv(key, str(amount))
+        else:
+            monkeypatch.delenv(key, raising=False)
     get_settings.cache_clear()
     seen = {}
 
@@ -188,7 +194,7 @@ def test_invoice_link_does_not_grant_premium_and_prices_match(client, monkeypatc
     headers = {"Authorization": f"Bearer {token}"}
     prices = client.get("/api/payments/stars/prices")
     assert prices.status_code == 200
-    assert prices.json() == {"month": 180, "year": 1600}
+    assert prices.json() == {"month": monthly, "year": yearly}
     before = client.get("/api/me", headers=headers)
     assert before.json()["premium"] is False
     month = client.post("/api/payments/stars/invoice", headers=headers, json={"plan": "month"})
@@ -198,14 +204,14 @@ def test_invoice_link_does_not_grant_premium_and_prices_match(client, monkeypatc
     assert seen["token"] == "test-token"
     assert seen["payload"]["currency"] == "XTR"
     assert seen["payload"]["provider_token"] == ""
-    assert seen["payload"]["prices"] == [{"label": "Yappo Premium · месяц", "amount": 180}]
+    assert seen["payload"]["prices"] == [{"label": "Yappo Premium · месяц", "amount": monthly}]
     assert seen["payload"]["subscription_period"] == SUBSCRIPTION_PERIOD
     still = client.get("/api/me", headers=headers)
     assert still.json()["premium"] is False
     year = client.post("/api/payments/stars/invoice", headers=headers, json={"plan": "year"})
     assert year.status_code == 200
     assert "subscription_period" not in seen["payload"]
-    assert seen["payload"]["prices"][0]["amount"] == 1600
+    assert seen["payload"]["prices"][0]["amount"] == yearly
     guest = User(telegram_id=9_000_000_000_123, referral_code="stg", first_name="Гость")
     db = SessionLocal()
     db.add(guest)
@@ -222,7 +228,7 @@ def test_invoice_link_does_not_grant_premium_and_prices_match(client, monkeypatc
     get_settings.cache_clear()
 
 
-def test_telegram_digital_goods_use_only_stars():
+def test_stars_only_without_live_rollypay():
     from app.bot import offer_keyboard, pricing_text
 
     assert "Stars" in pricing_text()
@@ -230,6 +236,34 @@ def test_telegram_digital_goods_use_only_stars():
     buttons = [button for row in offer_keyboard().inline_keyboard for button in row]
     assert [button.callback_data for button in buttons] == ["stars:month", "stars:year"]
     assert all("Stars" in button.text for button in buttons)
+
+
+def test_bot_ruble_checkout_requires_live_provider_and_keeps_stars(monkeypatch, client):
+    from app.bot import offer_keyboard, pricing_text
+    from app.config import get_settings
+
+    monkeypatch.setenv("WEBAPP_URL", "https://school.example/")
+    monkeypatch.setenv("ROLLYPAY_API_KEY", "fake-test-key")
+    for sandbox, secret, enabled in [("true", "fake-webhook", False), ("false", "", False),
+                                     ("false", "fake-webhook", True)]:
+        monkeypatch.setenv("ROLLYPAY_TEST", sandbox)
+        monkeypatch.setenv("ROLLYPAY_SIGNING_SECRET", secret)
+        get_settings.cache_clear()
+        public = client.get("/api/public").json()
+        assert public["rollypay_enabled"] is enabled
+        assert public["prices"] == {"month": "199.00", "year": "1999.00"}
+        assert public["stars"] == {"month": 199, "year": 1999}
+        assert client.get("/api/payments/stars/prices").json() == public["stars"]
+        rows = [row[0] for row in offer_keyboard().inline_keyboard]
+        assert [b.callback_data for b in rows if b.callback_data] == ["stars:month", "stars:year"]
+        assert ("СБП" in pricing_text()) is enabled
+        if enabled:
+            assert rows[0].web_app.url == "https://school.example/premium"
+            assert "СБП" in rows[0].text
+            assert "Месяц — 199 ₽, год — 1999 ₽" in pricing_text()
+        else:
+            assert len(rows) == 2
+    get_settings.cache_clear()
 
 
 def test_replayed_charge_after_refund_does_not_restore_access(session):

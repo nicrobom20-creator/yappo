@@ -23,6 +23,7 @@ export interface PublicLanguage {
 export interface PublicConfig {
   bot_username: string;
   prices: { month: string; year: string };
+  rollypay_enabled?: boolean;
   stars?: { month: number; year: number };
   limits: { lessons: number; chat: number };
   demo: boolean;

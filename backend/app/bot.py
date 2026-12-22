@@ -78,9 +78,34 @@ def _public_base() -> str:
     return (settings.public_base_url or settings.webapp_url or "").strip().rstrip("/")
 
 
-def _stars_rows() -> list[list[InlineKeyboardButton]]:
-    stars = stars_prices(get_settings())
-    return [
+def _rollypay_premium_url() -> str:
+    settings = get_settings()
+    url = settings.webapp_url.strip().rstrip("/")
+    if settings.rollypay_enabled and url.startswith("https://"):
+        return f"{url}/premium"
+    return ""
+
+
+def _rollypay_terms() -> str:
+    if not _rollypay_premium_url():
+        return ""
+    settings = get_settings()
+    month = settings.premium_month_rub.removesuffix(".00")
+    year = settings.premium_year_rub.removesuffix(".00")
+    return (
+        "СБП или карта через RollyPay\n"
+        f"Месяц — {month} ₽, год — {year} ₽. Разовый платёж без автопродления.\n\n"
+    )
+
+
+def _payment_rows() -> list[list[InlineKeyboardButton]]:
+    settings = get_settings()
+    stars = stars_prices(settings)
+    rows = []
+    url = _rollypay_premium_url()
+    if url:
+        rows.append([InlineKeyboardButton(text="СБП или карта · RollyPay", web_app=WebAppInfo(url=url))])
+    return rows + [
         [InlineKeyboardButton(text=f"Оплатить месяц · {stars['month']} Stars", callback_data="stars:month")],
         [InlineKeyboardButton(text=f"Оплатить год · {stars['year']} Stars", callback_data="stars:year")],
     ]
@@ -139,7 +164,7 @@ def info_keyboard() -> InlineKeyboardMarkup:
         rows.append([InlineKeyboardButton(text="Открыть Yappo", web_app=WebAppInfo(url=url))])
     elif url.startswith("http://"):
         rows.append([InlineKeyboardButton(text="Открыть Yappo", url=url)])
-    rows.extend(_stars_rows())
+    rows.extend(_payment_rows())
     if base.startswith("http"):
         rows.append([InlineKeyboardButton(text="Тарифы", url=f"{base}/pricing")])
         rows.append([InlineKeyboardButton(text="Политика конфиденциальности", url=f"{base}/privacy")])
@@ -285,7 +310,7 @@ async def cmd_start(message: Message, command: CommandObject) -> None:
             f"{greeting} Я Yappo.\n\n"
             "Открой приложение, выбери язык и начни с короткого диалога. "
             "Для знакомства с возможностями нажми «Как всё устроено».\n\n"
-            "Тарифы и оплата звёздами Telegram доступны в /premium."
+            "Тарифы и способы оплаты — в /premium."
         )
         if joined:
             text += "\n\nПриглашение принято. Бонусный опыт уже начислен."
@@ -318,7 +343,7 @@ async def cmd_help(message: Message) -> None:
         "Yappo учит язык маленькими шагами.\n"
         "/start — открыть приложение\n"
         "/promo КОД — применить промокод\n"
-        "/premium — оплатить Premium звёздами.\n"
+        "/premium — способы оплаты Premium\n"
         "/pricing — тарифы\n"
         "/reminders on или off — напоминания\n"
         "/subscription — статус подписки и отмена\n"
@@ -350,7 +375,7 @@ def pricing_text() -> str:
         f"Бесплатно — 0 ₽: {settings.free_lessons_per_day} урока в день, "
         f"{settings.free_chat_messages_per_day} сообщений AI-собеседнику в день, "
         "все 6 языков, карта и персонажи.\n\n"
-        "Premium — звёздами Telegram.\n"
+        f"{_rollypay_terms()}Telegram Stars\n"
         f"Месяц — {stars['month']} Stars за {settings.premium_month_days} дней. "
         "Подписка, сама продлевается каждые 30 дней.\n"
         f"Год — {stars['year']} Stars за {settings.premium_year_days} дней. "
@@ -361,8 +386,7 @@ def pricing_text() -> str:
 
 
 def offer_keyboard() -> InlineKeyboardMarkup:
-    rows = _stars_rows()
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    return InlineKeyboardMarkup(inline_keyboard=_payment_rows())
 
 
 @router.message(Command("pricing"))
@@ -409,8 +433,8 @@ def terms_text() -> str:
     stars = stars_prices(settings)
     return (
         "Пользовательское соглашение Yappo.\n\n"
-        "Yappo Premium — цифровой доступ в приложении: уроки и собеседник без дневного лимита. "
-        "В Telegram оплата проходит в Stars.\n"
+        "Yappo Premium — цифровой доступ в приложении: уроки и собеседник без дневного лимита."
+        f"\n\n{_rollypay_terms()}Telegram Stars\n"
         f"Месяц — {stars['month']} Stars за {settings.premium_month_days} дней. "
         "Это подписка Telegram Stars: она продлевается сама каждые 30 дней, "
         "пока ты не отменишь её в Telegram (Settings → My Stars / subscriptions). "

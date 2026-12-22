@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, syncBilling, telegramCheckout } from "../api";
 import { premiumStatusLine } from "../lib/premium";
-import { GuestCheckout, rubPrice, useStarsCheckout } from "../components/StarsCheckout";
+import { GuestCheckout, RollyPayOption, rubPrice, useStarsCheckout } from "../components/StarsCheckout";
 import { usePaymentReturn } from "../components/PaymentReturn";
 import { CARD_SBP_HINT, starsSavingPercent, type StarsPlan } from "../lib/stars";
 import { useApp } from "../state";
@@ -59,7 +59,7 @@ export function PremiumScreen() {
           <div>Месяц</div>
           <b>{price("month")}</b>
           <div className="fine">30 дней</div>
-          <div className="fine">{telegram ? "Автопродление" : "Разовый платёж"}</div>
+          <div className="fine">{telegram ? "Автопродление в Stars" : "Разовый платёж"}</div>
         </button>
         <button type="button" className={`plan-card ${plan === "year" ? "is-on" : ""}`} onClick={() => setPlan("year")}>
           {pct > 0 && <span className="badge">−{pct}%</span>}
@@ -69,6 +69,7 @@ export function PremiumScreen() {
           <div className="fine">Разовый платёж</div>
         </button>
       </div>
+      {!locked && <RollyPayOption plan={plan} busy={busy} onPay={() => void pay()} />}
       {!telegram && user?.is_guest ? <GuestCheckout /> : !locked && (
         <button type="button" className="nw-gold" disabled={busy || !(Number(prices?.[plan]) > 0)} onClick={() => void (telegram ? payStars() : pay())}>
           {checking ? "Проверяем оплату…" : busy ? "Открываем счёт…" : telegram ? "Оплатить · " + price(plan) : "Оплатить по СБП · " + price(plan)}

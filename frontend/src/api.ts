@@ -79,7 +79,7 @@ export async function followCheckout(
   plan: "month" | "year" | "gift",
   navigate: (path: string) => void,
 ): Promise<string | null> {
-  if (telegramCheckout()) return "В Telegram оплата проходит в Stars.";
+  const telegram = telegramCheckout();
   const result = await api<{
     pay_url?: string;
     order_id?: string;
@@ -88,7 +88,7 @@ export async function followCheckout(
     message?: string;
   }>("/api/billing/checkout", {
     method: "POST",
-    body: JSON.stringify({ plan, return_to: "web" }),
+    body: JSON.stringify({ plan, return_to: telegram ? "bot" : "web" }),
   });
   if (result.available === false || !result.pay_url || !result.order_id) {
     return result.message || "Оплата пока недоступна";
@@ -99,7 +99,11 @@ export async function followCheckout(
   }
   const url = new URL(result.pay_url);
   if (url.protocol !== "https:" || url.username || url.password) return "Не удалось открыть кассу";
-  window.location.assign(url.href);
+  if (telegram && window.Telegram?.WebApp?.openLink) {
+    window.Telegram.WebApp.openLink(url.href);
+  } else {
+    window.location.assign(url.href);
+  }
   return null;
 }
 

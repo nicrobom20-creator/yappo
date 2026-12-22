@@ -34,6 +34,7 @@ def check(browser):
         window.Telegram = {WebApp: {
           platform: launch.get("tgWebAppPlatform") || "unknown",
           initData: launch.get("tgWebAppData") || "", ready(){}, expand(){},
+          openLink(url) { window.externalCheckout = url; },
           openInvoice(url, callback) {
             window.invoiceUrl = url;
             callback("cancelled");
@@ -99,6 +100,39 @@ def check(browser):
     assert invoices == [{"plan": "month"}]
     assert "СБП" not in p.locator("body").inner_text()
     assert len(requests) == 3 and not errors, (requests, errors)
+    # With a live store configured, Telegram opens the external checkout without leaving the Mini App.
+    public = p.request.get(BASE + "/api/public").json()
+    assert public["prices"] == {"month": "199.00", "year": "1999.00"}
+    assert public["stars"] == {"month": 199, "year": 1999}
+    p.route("**/api/public", lambda route: route.fulfill(json={**public, "rollypay_enabled": True}))
+    p.goto(BASE + "/premium?checkout=both#tgWebAppPlatform=ios&tgWebAppData=loopback")
+    rubles = p.get_by_role("button", name="СБП или карта")
+    for plan, amount in (("year", 1999), ("month", 199)):
+        if plan == "month":
+            p.set_viewport_size({"width": 320, "height": 740})
+            month.click()
+        expect(rubles).to_be_visible()
+        expect(gold).to_have_text(f"Оплатить · {amount} Stars")
+        assert "".join(rubles.inner_text().split()).endswith(f"{amount}₽")
+        expect(p.get_by_text("В кассе RollyPay", exact=False)).to_be_visible()
+        p.evaluate("() => document.fonts.ready")
+        assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        if plan == "year" and os.getenv("TG_CHECKOUT_SCREENSHOT"):
+            p.wait_for_timeout(600)
+            p.screenshot(path=os.environ["TG_CHECKOUT_SCREENSHOT"], full_page=True)
+        p.evaluate("window.externalCheckout = null")
+        rubles.click()
+        p.wait_for_function("() => window.externalCheckout === 'https://checkout.example/pay'")
+        assert requests[-1] == {"plan": plan, "return_to": "bot"}
+        assert p.url.startswith(BASE + "/premium")
+    assert len(requests) == 5 and not errors, (requests, errors)
+    assert invoices == [{"plan": "month"}]
+    expect(gold).to_be_enabled()
+    gold.click()
+    p.wait_for_function("() => window.invoiceUrl === 'https://t.me/$test'")
+    assert invoices == [{"plan": "month"}, {"plan": "month"}]
+    print("OK: Telegram RollyPay month/year, Stars and return to bot")
+    p.set_viewport_size({"width": 375, "height": 812})
     # Even in React StrictMode the one-time partner login link must be consumed just once.
     exchanges = []
     p.route("**/api/partners/offer", lambda r: r.fulfill(json={

@@ -51,6 +51,7 @@ export function useStarsCheckout(plan: StarsPlan, onPremium?: () => void) {
   const { notify, setUser } = useApp();
   const [busy, setBusy] = useState(false);
   const [starsNote, setStarsNote] = useState("");
+  const creatingBill = useRef(false);
   const onPremiumRef = useRef(onPremium);
   onPremiumRef.current = onPremium;
 
@@ -59,6 +60,8 @@ export function useStarsCheckout(plan: StarsPlan, onPremium?: () => void) {
   }
 
   async function pay() {
+    if (busy || creatingBill.current) return;
+    creatingBill.current = true;
     setBusy(true);
     try {
       const message = await followCheckout(plan, navigate);
@@ -66,6 +69,7 @@ export function useStarsCheckout(plan: StarsPlan, onPremium?: () => void) {
     } catch (reason) {
       notify(reason instanceof Error ? reason.message : "Платёж не создан");
     } finally {
+      creatingBill.current = false;
       setBusy(false);
     }
   }
@@ -189,7 +193,7 @@ export function StarsPlanTiles({
         active={plan === "month"}
         title="Месяц"
         price={telegram ? <StarsAmount state={starsPricesState} value={starsPrices?.month} /> : rubPrice(config?.prices.month) + " ₽"}
-        note={telegram ? "автопродление, отмена в любой момент" : "разовая оплата, без автопродления"}
+        note={telegram ? "автопродление в Stars, отмена в любой момент" : "разовая оплата, без автопродления"}
         sub={telegram ? "подписка · Stars" : "30 дней"}
         onClick={() => onPlan("month")}
       />
@@ -210,6 +214,18 @@ export function rubPrice(value?: string) {
   if (!value) return "—";
   const number = Number(value);
   return Number.isFinite(number) && number > 0 ? number.toLocaleString("ru-RU", { maximumFractionDigits: 2 }) : "—";
+}
+
+export function RollyPayOption({ plan, busy, onPay }: { plan: StarsPlan; busy: boolean; onPay: () => void }) {
+  const { config, user } = useApp();
+  if (!telegramCheckout() || !config?.rollypay_enabled || !user || user.is_guest) return null;
+  const price = rubPrice(config.prices[plan]);
+  return <>
+    <button type="button" className="nw-ghost" disabled={busy || price === "—"} onClick={onPay}>
+      СБП или карта · {price} ₽
+    </button>
+    <p className="fine">{CARD_SBP_HINT}</p>
+  </>;
 }
 
 
@@ -244,6 +260,7 @@ export function StarsPayActions({
   const amount = rubPrice(config?.prices[plan]);
   return (
     <>
+      <RollyPayOption plan={plan} busy={busy} onPay={onCard} />
       <div className="mt-3">
         <GoldButton onClick={telegram ? onStars : onCard} disabled={busy || (!telegram && amount === "—")}>
           {telegram ? (checking ? "Проверяем оплату…" : <><Star size={18} weight="fill" /> Оплатить звёздами</>)

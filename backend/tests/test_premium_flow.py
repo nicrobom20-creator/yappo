@@ -241,6 +241,18 @@ def test_web_checkout_plan_amount_and_return(client, monkeypatch):
                        json={"plan": "year", "return_to": "https://other.example"}).status_code == 422
     assert client.get("/api/me", headers=headers).json()["premium"] is False
     assert len(posted) == 3
+    for plan, amount in [("month", "199.00"), ("year", "1999.00")]:
+        result = client.post("/api/billing/checkout", headers=headers,
+                             json={"plan": plan, "return_to": "bot", "amount": "0.01"})
+        assert result.status_code == 200, result.text
+        body = posted[-1]
+        assert body["amount"] == amount and body["payment_currency"] == "RUB"
+        assert body["order_id"] == result.json()["order_id"]
+        assert body["success_redirect_url"] == telegram_return_url(get_settings(), "paid")
+        assert body["fail_redirect_url"] == telegram_return_url(get_settings(), "fail")
+        assert body["callback_url"].endswith("/webhooks/rollypay")
+    assert len(posted) == 5
+    assert client.get("/api/me", headers=headers).json()["premium"] is False
     get_settings.cache_clear()
 
 

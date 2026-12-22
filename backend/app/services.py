@@ -585,6 +585,7 @@ def public_payload() -> dict:
     return {
         "bot_username": settings.bot_username.lstrip("@"),
         "prices": {"month": settings.premium_month_rub, "year": settings.premium_year_rub},
+        "rollypay_enabled": settings.rollypay_enabled,
         "stars": {"month": int(settings.stars_price_month), "year": int(settings.stars_price_year)},
         "limits": {
             "lessons": settings.free_lessons_per_day,

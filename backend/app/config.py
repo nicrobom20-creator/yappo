@@ -51,8 +51,8 @@ class Settings(BaseSettings):
     premium_year_rub: str = "1999.00"
     premium_month_days: int = 30
     premium_year_days: int = 365
-    stars_price_month: int = 150
-    stars_price_year: int = 1500
+    stars_price_month: int = 199
+    stars_price_year: int = 1999
 
     referral_join_xp: int = 50
     referral_premium_days: int = 7
@@ -76,6 +76,15 @@ class Settings(BaseSettings):
     reminder_poll_seconds: int = 30
     webhook_max_age_seconds: int = 300
     static_dir: str = ""
+
+    @property
+    def rollypay_enabled(self) -> bool:
+        """Only offer real external invoices when the webhook can verify payments."""
+        return bool(
+            self.rollypay_api_key.strip()
+            and self.rollypay_signing_secret.strip()
+            and not self.rollypay_test
+        )
 
 
 @lru_cache

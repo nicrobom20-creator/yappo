@@ -139,6 +139,22 @@ jobs:
                   return f"Render serves {revision}, expected {expected}"
               if not state.get("webhook_verified"):
                   return f"Render serves {revision}, Telegram webhook is not confirmed"
+              public = json.loads(read("/api/public"))
+              stars = json.loads(read("/api/payments/stars/prices"))
+              if not isinstance(stars, dict) or public.get("stars") != stars:
+                  return "Premium and invoice prices disagree"
+              rub = public.get("prices", {})
+              for plan in ("month", "year"):
+                  if type(stars.get(plan)) is not int or stars[plan] <= 0:
+                      return "Invalid Stars amount for " + plan
+                  if not re.fullmatch(r"[0-9]+(?:[.][0-9]{1,2})?", str(rub.get(plan))) or float(rub[plan]) <= 0:
+                      return "Invalid RUB amount for " + plan
+              if not isinstance(public.get("rollypay_enabled"), bool):
+                  return "Missing RollyPay checkout availability"
+              print(f"::notice::Premium month/year {stars['month']}/{stars['year']} Stars, "
+                    f"{rub['month']}/{rub['year']} RUB, RollyPay enabled={public['rollypay_enabled']}")
+              if not public["rollypay_enabled"]:
+                  print("::warning::Live RollyPay checkout is not enabled for Telegram")
               asset = re.search(rb'src="(/assets/index-[\w-]+\.js)"', read("/"))
               if not asset or len(read(asset[1].decode())) <= 1024:
                   return "Mini App JavaScript failed to load"

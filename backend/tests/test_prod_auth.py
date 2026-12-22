@@ -249,8 +249,8 @@ def test_menu_button_and_start_keyboard_require_https(monkeypatch):
     from app.bot import pricing_text
 
     text = pricing_text()
-    assert "150 Stars за 30 дней" in text
-    assert "1500 Stars за 365 дней" in text
+    assert "199 Stars за 30 дней" in text
+    assert "1999 Stars за 365 дней" in text
     assert "3 урока в день" in text
     assert "5 сообщений" in text
     assert "/pricing" in text
