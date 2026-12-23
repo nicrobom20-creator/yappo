@@ -34,7 +34,7 @@ Tables: users, trial_grants, duels, word_cards, owned_items, progress, usage_day
 
 ## Payments
 - **RollyPay** (card/СБП): Premium 199 ₽/month, 1999 ₽/year. Premium only activates after a verified `payment.paid` webhook; refunds/chargebacks handled.
-- **Telegram Stars**: 150 / 1500 stars, subscriptions cancellable (/subscription).
+- **Telegram Stars**: 150 / 1500 stars. `/subscription` shows Premium status.
 
 ## Environment variables (names only — values live ONLY in Render, never commit them)
 - `BOT_TOKEN`

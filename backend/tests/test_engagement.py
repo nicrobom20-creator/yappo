@@ -6,7 +6,6 @@ import pytest
 from app.bot import dispatch_care
 from app.engagement import (
     buy_shield,
-    cancel_autorenew,
     claim_gift,
     feed_pet,
     in_rescue_window,
@@ -84,42 +83,40 @@ def test_rescue_window_is_the_last_hours(session):
     assert in_rescue_window(user, early) is False
 
 
-def test_cancel_stops_future_stars_charges_and_keeps_access(session, monkeypatch):
-    user = _user(session, 9104, premium_until=datetime(2027, 1, 14, 12, 0), autorenew=True)
-    session.add(Payment(
-        user_id=user.id,
-        order_id="yp_gift_no",
-        plan="month",
-        amount="150",
-        currency="XTR",
-        status="paid",
-        method="stars",
-        charge_id="chg_1",
-        days=30,
-        premium_applied=True,
-        recurring=True,
-    ))
-    session.commit()
-    called = {}
+def test_subscription_status_stays_available_without_user_cancel(client):
+    from app import engagement
 
-    async def fake_api(token, method, payload):
-        called["method"] = method
-        called["payload"] = payload
-        return {"ok": True, "result": True}
+    assert not hasattr(engagement, "cancel_autorenew")
+    auth = client.post("/api/auth/demo", json={"device_id": "sub-status"})
+    assert auth.status_code == 200
+    headers = {"Authorization": "Bearer " + auth.json()["token"]}
+    status = client.get("/api/subscription", headers=headers)
+    assert status.status_code == 200
+    body = status.json()
+    assert body["month_rub"] == 199
+    assert body["year_rub"] == 1999
+    assert "active" in body
+    assert "until_label" in body
+    cancel = client.post("/api/subscription/cancel", headers=headers)
+    assert cancel.status_code in {404, 405}
 
-    monkeypatch.setattr("app.stars.telegram_api", fake_api)
-    monkeypatch.setenv("BOT_TOKEN", "test-token")
-    from app.config import get_settings
 
-    get_settings.cache_clear()
-    view = asyncio.run(cancel_autorenew(session, user))
-    assert called["method"] == "editUserStarSubscription"
-    assert called["payload"]["is_canceled"] is True
-    assert user.autorenew is False
-    assert user.premium_until == datetime(2027, 1, 14, 12, 0)
-    assert view["active"] is True
-    assert view["autorenew"] is False
-    get_settings.cache_clear()
+def test_user_facing_copy_does_not_offer_subscription_cancel():
+    import inspect
+
+    from app.bot import PAYSUPPORT_TEXT, cmd_help, cmd_subscription, terms_text
+
+    banned = ("отмен", "остановить", "My Stars", "Мои Stars")
+    texts = [
+        terms_text(),
+        PAYSUPPORT_TEXT,
+        inspect.getsource(cmd_help),
+        inspect.getsource(cmd_subscription),
+    ]
+    for text in texts:
+        lowered = text.lower()
+        for phrase in banned:
+            assert phrase.lower() not in lowered, phrase
 
 
 def test_gift_does_not_grant_the_buyer_until_a_friend_claims(session):

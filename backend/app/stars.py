@@ -118,7 +118,7 @@ async def create_stars_invoice(session: Session, user: User, plan: str) -> tuple
         description = "Месяц Premium для друга. После оплаты придёт ссылка."
     else:
         title = "Yappo Premium · месяц"
-        description = "Месяц Premium. Подписка сама продлевается каждые 30 дней, пока её не отменишь."
+        description = "Месяц Premium. Подписка сама продлевается каждые 30 дней."
     body = {
         "title": title[:32],
         "description": description[:255],

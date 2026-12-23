@@ -371,41 +371,6 @@ def new_gift_code() -> str:
     return secrets.token_hex(4)
 
 
-async def cancel_autorenew(session: Session, user: User) -> dict:
-    """Stop future Stars charges. Access stays until premium_until."""
-    ServiceError = _service_error()
-    from app.services import is_real_telegram
-    from app.stars import telegram_api
-
-    payment = session.scalar(
-        select(Payment)
-        .where(
-            Payment.user_id == user.id,
-            Payment.status == "paid",
-            Payment.method == "stars",
-            Payment.plan == "month",
-            Payment.charge_id.is_not(None),
-        )
-        .order_by(Payment.id.desc())
-    )
-    settings = get_settings()
-    if payment is not None and payment.charge_id and is_real_telegram(user) and (settings.bot_token or "").strip():
-        await telegram_api(
-            settings.bot_token,
-            "editUserStarSubscription",
-            {
-                "user_id": int(user.telegram_id),
-                "telegram_payment_charge_id": payment.charge_id,
-                "is_canceled": True,
-            },
-        )
-    elif payment is not None and payment.charge_id and is_real_telegram(user) and not (settings.bot_token or "").strip():
-        raise ServiceError(503, "Отмена в Telegram сейчас недоступна. Напиши в поддержку.")
-    user.autorenew = False
-    session.commit()
-    return subscription_view(session, user)
-
-
 def claim_gift(session: Session, user: User, code: str, now: datetime | None = None) -> dict:
     from app.gamification import extend_premium
     from app.services import serialize_user
