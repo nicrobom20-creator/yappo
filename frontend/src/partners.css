@@ -72,7 +72,7 @@ html:has(.partners),body:has(.partners) {background:#080710}
 .p-film {position:relative;isolation:isolate}
 .p-stage,.p-emblem {pointer-events:none}
 .p-stage {
-  --center:68%; --violet:0; --wine:0;
+  --violet:0; --wine:0;
   position:sticky;top:0;overflow:hidden;
   height:var(--p-height);
   background:
@@ -80,11 +80,11 @@ html:has(.partners),body:has(.partners) {background:#080710}
     radial-gradient(ellipse 40% 49% at 97% 61%,#621939a8,transparent 92%),
     linear-gradient(147deg,#130e2f 0%,#080613 68%,#130814);
 }
-.p-stage:before,.p-stage:after {content:"";position:absolute;inset:0}
+.p-stage:before,.p-stage:after {content:"";position:absolute;inset:0;will-change:opacity}
 .p-stage:before {background:radial-gradient(ellipse at 32% 56%,#423080 0,#1d1036 39%,#08080e 78%);opacity:var(--violet)}
 .p-stage:after {background:radial-gradient(ellipse at 60% 65%,#a20246,#450c27 44%,#0d0710 82%);opacity:var(--wine)}
 .p-orb {
-  position:absolute;z-index:1;top:calc(48% - var(--wine,0) * 5%);left:var(--center);width:min(68vw,110svh,1180px);aspect-ratio:720/596;
+  position:absolute;z-index:1;top:48%;left:68%;width:min(68vw,110svh,1180px);aspect-ratio:720/596;
   transform:translate(-50%,-50%);pointer-events:auto;
 }
 .p-orb:before {
@@ -165,10 +165,53 @@ html:has(.partners),body:has(.partners) {background:#080710}
 .p-auth,.p-card fieldset,.p-message {display:grid;gap:14px;min-width:0}
 .p-auth p {margin:0;font-size:14px}
 .p-auth .p-btn {margin-top:8px}
-.p-meter {display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
-.p-meter span {height:4px;background:var(--p-line)}
+/* Partner application and account access */
+.p-access .p-auth {width:100%;border-radius:24px}
+.p-application header em,.p-submitted svg {color:#dac6ff}
+.p-application header h1 {font-size:clamp(34px,4.1vw,52px);letter-spacing:-.06em}
+.p-application header p {max-width:23em;line-height:1.45}
+.p-application fieldset {margin:5px 0 0;padding:0;border:0;border-top:1px solid var(--p-line)}
+.p-application legend {
+  margin-bottom:13px;padding:0 12px 0 0;color:#d0b8ff;
+  font:570 11px/1.5 Onest,sans-serif;letter-spacing:.13em;text-transform:uppercase;
+}
+.p-control {display:grid;min-width:0;gap:6px;color:#f5f1ff;font:510 14px/1.4 Onest,sans-serif}
+.p-control>span,.p-secret-hint {display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap}
+.p-control small {font-size:12px}
+.p-control .p-field {font:400 16px/1.4 Onest,sans-serif;background:#a487ff0d;scroll-margin-block:85px}
+.p-control textarea {resize:vertical;min-height:74px}
+.p-control .p-field:focus {border-color:#d8bfff;outline:2px solid #d3b6ff22;outline-offset:1px}
+.p-control .p-field:user-invalid {border-color:#ff9e97}
+.p-secret {position:relative}
+.p-secret .p-field {padding-right:52px}
+.p-secret button {position:absolute;inset:0 1px 0 auto;display:grid;place-items:center;width:48px;color:#d6cae9}
+.p-meter {display:grid;grid-template-columns:repeat(4,1fr);gap:3px;width:62px}
+.p-meter span {height:4px;border-radius:4px;background:var(--p-line)}
 .p-meter .on {background:#bc9aff}
-.p-meter em {grid-column:1/-1;color:var(--p-muted);font-style:normal;font-size:13px}
+.p-channel-pair {display:grid;grid-template-columns:minmax(0,1.9fr) minmax(115px,1fr);gap:12px}
+.p-application .p-btn {gap:16px}
+.p-application>.p-muted {text-align:center}
+.p-verify {
+  max-width:475px;margin:clamp(12px,6svh,64px) auto;text-align:center;padding:clamp(16px,5vw,36px);
+  border-radius:24px;background:radial-gradient(ellipse at 50% 0,#45288060,transparent 58%),#120f20;
+}
+.p-verify .p-mail-art {margin:auto;color:#debaff}
+.p-main .p-verify h2 {font:400 clamp(31px,7vw,42px)/1.07 var(--p-serif);letter-spacing:-.05em}
+.p-verify em {color:#dcc4ff}
+.p-verify bdi {color:white}
+.p-verify [role=status] {font-size:13px}
+.p-verify .p-mail-delay {color:#ffdcbb;text-align:left;background:#ffb8850e;border-radius:12px;padding:12px}
+.p-verify button {font-variant-numeric:tabular-nums}
+.p-verify button:disabled {opacity:.78}
+.p-otp {position:relative;display:grid;grid-template-columns:repeat(6,1fr);gap:clamp(4px,1.4vw,9px);margin-top:8px}
+.p-otp span {
+  display:grid;place-items:center;min-height:clamp(46px,14vw,65px);border:1px solid #fff3;border-radius:12px;
+  background:#ffffff0b;font:540 clamp(21px,6vw,29px)/1 Onest,sans-serif;font-variant-numeric:tabular-nums;
+}
+.p-otp input {position:absolute;inset:0;width:100%;height:100%;font-size:18px;opacity:0;caret-color:transparent}
+.p-otp:focus-within .next {border-color:#d0adff;box-shadow:0 0 0 3px #be86ff26;background:#844cca2b}
+.p-otp input[aria-invalid=true]~span {border-color:#f8ad99}
+.p-submitted h1 {margin:0;font-size:clamp(37px,4.5vw,51px)}
 .p-message {padding-block:160px;justify-items:center}
 .p-field,.p-chart select {
   display:block;width:100%;min-width:0;border:1px solid #ffffff38;color:var(--p-ink);background:#ffffff06;
@@ -278,7 +321,7 @@ html:has(.partners),body:has(.partners) {background:#080710}
   .p-logo img {width:31px}
   .p-nav {display:none}
   .p-stage {height:var(--p-height);top:0;background:radial-gradient(ellipse at 29% 27%,#231392,transparent 58%),radial-gradient(ellipse at 106% 37%,#7d214c,transparent 45%),#090714}
-  .p-stage .p-orb {left:50%;top:calc(54px + var(--p-top) + var(--p-art) * .5 + var(--drop,0%));width:min(114vw, var(--p-art) * 1.37)}
+  .p-stage .p-orb {left:50%;top:calc(54px + var(--p-top) + var(--p-art) * .5);width:min(114vw, var(--p-art) * 1.37)}
   .p-frame {align-items:stretch;display:block;padding:calc(58px + var(--p-top) + var(--p-art)) var(--p-side) 70px}
   .p-script {width:100%;margin:auto;max-width:490px;padding:0!important}
   .p-script:before {content:"";position:absolute;inset:-22px calc(-1 * var(--p-side)) -30px;z-index:-1;background:linear-gradient(to bottom,transparent,#090714dd 19%,#090714ed 85%,transparent);opacity:var(--shade,0);pointer-events:none}
@@ -303,6 +346,12 @@ html:has(.partners),body:has(.partners) {background:#080710}
   .p-access .p-card {width:100%;padding:0 0 12px;border:0;background:none}
   .p-access .p-emblem {display:none}
   .p-auth h1 {font-size:43px}
+  .p-application header h1 {font-size:clamp(34px,10.5vw,49px)}
+  .p-access .p-auth {max-width:490px}
+  .p-application .p-btn {margin-top:0}
+  .p-application {gap:16px}
+  .p-channel-pair {gap:8px}
+  .p-channel-pair .p-field {padding-inline:10px}
   .partners summary {font-size:16px;padding:18px 0}
   .p-main {padding:30px 0 calc(90px + env(safe-area-inset-bottom))}
   .p-main .p-access {min-height:auto;padding:16px 0}

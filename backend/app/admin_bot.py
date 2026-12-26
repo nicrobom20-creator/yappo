@@ -1,12 +1,15 @@
 """Private admin bot. Strangers get one refusal and no data."""
 
 import logging
+import re
 
-from aiogram import Bot, Dispatcher, Router
+from aiogram import Bot, Dispatcher, F, Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import BotCommand, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
 from aiogram.dispatcher.middlewares.base import BaseMiddleware
 
+from app import admin_views as views
 from app.admin_service import (
     Access,
     add_admin,
@@ -19,10 +22,11 @@ from app.admin_service import (
     resolve_admin,
     search_users,
     set_can_invite,
-    stats,
+    signup_counts,
     user_card,
 )
 from app import db as database
+from app.clock import naive_utc
 from app.config import get_settings
 from app.services import ServiceError
 
@@ -35,6 +39,10 @@ _dp: Dispatcher | None = None
 
 ADMIN_COMMANDS = [
     BotCommand(command="start", description="Что умеет бот"),
+    BotCommand(command="users", description="Все регистрации"),
+    BotCommand(command="today", description="Новые за сегодня"),
+    BotCommand(command="applications", description="Заявки партнёров"),
+    BotCommand(command="audit", description="Журнал операций"),
     BotCommand(command="stats", description="Сводка"),
     BotCommand(command="find", description="Найти пользователя"),
     BotCommand(command="premium", description="Выдать Premium"),
@@ -49,15 +57,6 @@ def panel_url() -> str:
     if not base.startswith("https://"):
         return ""
     return f"{base}/admin"
-
-
-def panel_keyboard() -> InlineKeyboardMarkup | None:
-    url = panel_url()
-    if not url:
-        return None
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="Открыть панель", web_app=WebAppInfo(url=url)),
-    ]])
 
 
 def menu_button():
@@ -93,6 +92,14 @@ class PrivateMiddleware(BaseMiddleware):
         user = getattr(event, "from_user", None)
         if user is None or database.SessionLocal is None:
             return None
+        # No directory, replies or administrative actions in groups or inline mode.
+        message = event.message if isinstance(event, CallbackQuery) else event
+        if isinstance(event, (Message, CallbackQuery)) and (
+            not isinstance(message, Message) or message.chat.type != "private" or message.chat.id != user.id
+        ):
+            if isinstance(event, CallbackQuery):
+                await event.answer("Открой личный чат с ботом")
+            return None
         session = database.SessionLocal()
         try:
             access = resolve_admin(session, user.id)
@@ -113,73 +120,104 @@ router.callback_query.middleware(PrivateMiddleware())
 
 
 def _help(access: Access) -> str:
-    lines = [
-        "Yappo admin",
-        "/stats — сводка",
-        "/find <id, почта, @username или YP-номер>",
-        "/premium <id> <дни> — выдать или продлить Premium",
-        "/refund <charge_id> — вернуть Stars",
-        "/subs — подписки",
-        "/payments — платежи",
-        "/admins — кто имеет доступ",
-    ]
-    if access.is_owner or access.can_invite:
-        lines.append("/addadmin <telegram id> — добавить администратора")
+    lines = ["<b>Yappo admin</b>   ·   " + ("Владелец" if access.is_owner else "Администратор"),
+             "", "Пришли @ник, Telegram ID или код YP-, чтобы открыть карточку.",
+             "/find — поиск по почте или ID"]
     if access.is_owner:
-        lines.append("/invite <telegram id> — дать право приглашать")
-        lines.append("/deladmin <telegram id> — убрать администратора")
-        lines.append("/deleteuser <id> — удалить аккаунт")
+        lines.extend(["/users — все регистрации", "/today — новые сегодня",
+                      "/applications — заявки партнёров", "/audit — журнал"])
+    lines += ["", "/stats — сводка", "/subs — подписки", "/payments — заказы", "/admins — доступ"]
+    if access.is_owner or access.can_invite:
+        lines.append("/addadmin — добавить администратора")
+    if access.is_owner:
+        lines.extend(["", "/premium — выдать Premium", "/refund — вернуть Stars", "/invite — право приглашать",
+                      "/deladmin — отозвать доступ", "/deleteuser — удалить аккаунт"])
     return "\n".join(lines)
 
 
-def _find_or_tell(session, message_text: str):
-    found = search_users(session, message_text)
-    return found
+async def _show(message: Message, view):
+    text, markup = view
+    await message.answer(text, reply_markup=markup, parse_mode="HTML", protect_content=True,
+                         disable_web_page_preview=True)
+
+
+def _start(session, access):
+    s = signup_counts(session, naive_utc())
+    text = [
+        "<b>Yappo admin</b>   ·   " + ("Владелец" if access.is_owner else "Администратор"), "",
+        f"Регистрации   <b>{s['users']}</b>     Сегодня   <b>+{s['new_today']}</b>",
+        f"С @ником   <b>{s['with_username']}</b>     Premium   <b>{s['premium']}</b>", "",
+        "Пришли @ник, Telegram ID или код YP-, чтобы открыть карточку.",
+        "/help — список команд",
+    ]
+    if access.can_invite and not access.is_owner:
+        text.append("/addadmin — добавить администратора")
+    return "\n".join(text), views.home(access, panel_url())
 
 
 @router.message(CommandStart())
+async def cmd_start(message: Message, session, access: Access) -> None:
+    await _show(message, _start(session, access))
+
+
 @router.message(Command("help"))
 async def cmd_help(message: Message, access: Access) -> None:
-    await message.answer(_help(access), reply_markup=panel_keyboard())
+    await _show(message, (_help(access), views.home(access, panel_url())))
 
 
-@router.message(Command("stats"))
-async def cmd_stats(message: Message, session) -> None:
-    data = stats(session)
-    await message.answer(
-        "Сводка\n"
-        f"Пользователи: {data['users']}\n"
-        f"Новые сегодня: {data['new_today']}\n"
-        f"Новые за 7 дней: {data['new_7d']}\n"
-        f"Активны за сутки: {data['dau']}\n"
-        f"Premium: {data['premium']}\n"
-        f"Выручка: {data['revenue_rub']} ₽"
-    )
+@router.message(Command("stats", "users", "today", "audit", "applications"))
+async def cmd_overview(message: Message, command: CommandObject, session, access: Access) -> None:
+    target = {"users": "list:all:0", "today": "list:today:0"}.get(command.command, command.command)
+    try:
+        await _show(message, views.screen(session, access, target))
+    except ServiceError as error:
+        await message.answer(str(error.detail))
+
+
+@router.callback_query(F.data.startswith("ad:"))
+async def admin_buttons(query: CallbackQuery, session, access: Access) -> None:
+    action = (query.data or "")[3:]
+    try:
+        text, markup = (_start(session, access) if action == "home"
+                        else views.screen(session, access, action))
+    except ServiceError as error:
+        await query.answer(str(error.detail)[:180], show_alert=True)
+        return
+    await query.answer()
+    try:
+        await query.message.edit_text(text, reply_markup=markup, parse_mode="HTML", disable_web_page_preview=True)
+    except TelegramBadRequest as error:
+        if "message is not modified" not in error.message:
+            raise
+
+
+async def _lookup(message, query, session, access):
+    if not query:
+        await _show(message, views.screen(session, access, "find"))
+        return
+    found = search_users(session, query)
+    if not found:
+        await message.answer("Точного совпадения нет. Проверь ID или код YP-.")
+    elif len(found) == 1:
+        await _show(message, views.profile(session, access, found[0]))
+    else:
+        await message.answer("Несколько совпадений. Пришли код YP- нужного аккаунта.\n" +
+                             "\n".join(f"№ {u.id} · {u.public_id or '—'}" for u in found),
+                             protect_content=True)
 
 
 @router.message(Command("find"))
-async def cmd_find(message: Message, command: CommandObject, session) -> None:
-    query = (command.args or "").strip()
-    if not query:
-        await message.answer("Формат: /find <id, почта, @username или YP-номер>")
-        return
-    found = _find_or_tell(session, query)
-    if not found:
-        await message.answer("Никого не нашёл.")
-        return
-    if len(found) == 1:
-        await message.answer(_card_text(user_card(session, found[0])))
-        return
-    lines = ["Нашёл несколько:"]
-    for user in found:
-        lines.append(f"{user.id} · {user.public_id or '—'} · {user.email or user.username or user.first_name}")
-    await message.answer("\n".join(lines))
+async def cmd_find(message: Message, command: CommandObject, session, access: Access) -> None:
+    await _lookup(message, (command.args or "").strip(), session, access)
 
 
 @router.message(Command("premium"))
 async def cmd_premium(message: Message, command: CommandObject, session, access: Access) -> None:
+    if not access.is_owner:
+        await message.answer("Только для владельца")
+        return
     parts = (command.args or "").split()
-    if len(parts) != 2 or not parts[1].isdigit():
+    if len(parts) != 2 or not re.fullmatch(r"[0-9]{1,4}", parts[1]):
         await message.answer("Формат: /premium <id> <дни>")
         return
     found = search_users(session, parts[0])
@@ -192,12 +230,15 @@ async def cmd_premium(message: Message, command: CommandObject, session, access:
     except ServiceError as error:
         await message.answer(str(error.detail))
         return
-    card = user_card(session, found[0])
-    await message.answer(f"Premium до {card['premium_until']}.\n" + _card_text(card))
+    card = user_card(session, found[0], detailed=True)
+    await _show(message, (views.profile_text(card), views.keyboard([views.back()])))
 
 
 @router.message(Command("refund"))
-async def cmd_refund(message: Message, command: CommandObject, session) -> None:
+async def cmd_refund(message: Message, command: CommandObject, session, access: Access) -> None:
+    if not access.is_owner:
+        await message.answer("Только для владельца")
+        return
     charge = (command.args or "").strip()
     if not charge:
         await message.answer("Формат: /refund <telegram_payment_charge_id>")
@@ -226,9 +267,9 @@ async def cmd_subs(message: Message, session) -> None:
     lines = ["Подписки"]
     for row in rows[:25]:
         state = "активна" if row["premium"] else "истекла"
-        who = row["email"] or row["username"] or row["public_id"] or row["name"]
-        lines.append(f"{row['id']} · {who} · {state} · {row['premium_until']}")
-    await message.answer("\n".join(lines))
+        who = views.clean(("@" + row["username"]) if row["username"] else row["public_id"] or row["name"])
+        lines.append(f"{row['id']} · {who} · {state} · {views.date(row['premium_until'])} UTC")
+    await message.answer("\n".join(lines), protect_content=True)
 
 
 @router.message(Command("payments"))
@@ -239,10 +280,13 @@ async def cmd_payments(message: Message, session) -> None:
         return
     lines = ["Платежи"]
     for row in rows[:25]:
-        who = row["email"] or row["username"] or row["public_id"]
-        price = f"{row['amount']} ⭐" if row.get("currency") == "XTR" else f"{row['amount']} ₽"
-        lines.append(f"{price} · {row['plan']} · {row['status']} · {who}")
-    await message.answer("\n".join(lines))
+        who = views.clean(("@" + row["username"]) if row["username"] else row["public_id"] or row["user_id"])
+        unit = {"XTR": "Stars", "RUB": "₽"}.get(row["currency"], row["currency"])
+        status = views.status_label(row["status"])
+        plan = {"month": "месяц", "year": "год", "gift": "подарок"}.get(row["plan"], "заказ")
+        test = " · тест" if row["test"] else ""
+        lines.append(f"{row['amount']} {unit} · {plan} · {status} · {who}{test}")
+    await message.answer("\n".join(lines), protect_content=True)
 
 
 @router.message(Command("admins"))
@@ -256,13 +300,13 @@ async def cmd_admins(message: Message, session) -> None:
         extra = ", может приглашать" if row["can_invite"] and row["role"] != "owner" else ""
         name = f" @{row['username']}" if row["username"] else ""
         lines.append(f"{row['role']} · {row['telegram_id']}{name}{extra}")
-    await message.answer("\n".join(lines))
+    await message.answer("\n".join(lines), protect_content=True)
 
 
 @router.message(Command("addadmin"))
 async def cmd_add(message: Message, command: CommandObject, access: Access, session) -> None:
     token = (command.args or "").strip().lstrip("@")
-    if not token.isdigit():
+    if not re.fullmatch(r"[1-9][0-9]{0,15}", token):
         await message.answer("Формат: /addadmin <telegram id>")
         return
     try:
@@ -277,7 +321,7 @@ async def cmd_add(message: Message, command: CommandObject, access: Access, sess
 @router.message(Command("invite"))
 async def cmd_invite(message: Message, command: CommandObject, access: Access, session) -> None:
     token = (command.args or "").strip()
-    if not token.isdigit():
+    if not re.fullmatch(r"[1-9][0-9]{0,15}", token):
         await message.answer("Формат: /invite <telegram id>")
         return
     try:
@@ -292,7 +336,7 @@ async def cmd_invite(message: Message, command: CommandObject, access: Access, s
 @router.message(Command("deladmin"))
 async def cmd_deladmin(message: Message, command: CommandObject, access: Access, session) -> None:
     token = (command.args or "").strip()
-    if not token.isdigit():
+    if not re.fullmatch(r"[1-9][0-9]{0,15}", token):
         await message.answer("Формат: /deladmin <telegram id>")
         return
     try:
@@ -306,9 +350,22 @@ async def cmd_deladmin(message: Message, command: CommandObject, access: Access,
 
 @router.message(Command("deleteuser"))
 async def cmd_delete(message: Message, command: CommandObject, access: Access, session) -> None:
-    token = (command.args or "").strip()
-    if not token.isdigit():
-        await message.answer("Формат: /deleteuser <id>")
+    if not access.is_owner:
+        await message.answer("Только для владельца")
+        return
+    parts = (command.args or "").split()
+    if not parts or not re.fullmatch(r"[1-9][0-9]{0,9}", parts[0]) or int(parts[0]) > 2147483647:
+        await message.answer("Формат: /deleteuser <внутренний ID>")
+        return
+    token = parts[0]
+    from app.models import User
+    user = session.get(User, int(token))
+    if not user or not user.public_id:
+        await message.answer("Аккаунт с кодом YP- не найден.")
+        return
+    if parts[1:] != [user.public_id]:
+        await message.answer(f"Удаление необратимо. Сверь аккаунт {user.public_id}. Для подтверждения "
+                             f"пришли /deleteuser {token} {user.public_id}", protect_content=True)
         return
     try:
         delete_user(session, access, int(token))
@@ -328,11 +385,14 @@ async def partner_buttons(query: CallbackQuery, session, access: Access) -> None
     from app.services import ServiceError
 
     parts = (query.data or "").split(":")
-    if len(parts) != 3 or parts[0] not in {"pa", "pp"}:
+    if not ((len(parts) in (3, 4) and parts[0] == "pa") or (len(parts) == 3 and parts[0] == "pp")):
         await query.answer()
         return
-    kind, action, raw = parts
+    kind, action, raw = parts[:3]
     try:
+        version = int(parts[3]) if len(parts) == 4 else 0
+        if not 0 <= version <= 2147483647:
+            raise ValueError
         item_id = int(raw)
         if not 0 < item_id <= 2147483647:
             raise ValueError
@@ -340,12 +400,29 @@ async def partner_buttons(query: CallbackQuery, session, access: Access) -> None
         await query.answer("Не разобрал кнопку")
         return
     try:
-        if kind == "pa" and action == "ok":
-            review_partner(session, item_id, approve=True, actor=access.telegram_id)
-            note = "Заявку одобрили"
-        elif kind == "pa" and action == "no":
-            review_partner(session, item_id, approve=False, actor=access.telegram_id)
-            note = "Заявку отклонили"
+        if kind == "pa" and action in {"ok", "no", "view"}:
+            from app.models import Partner, User
+            from app.partner_review import render_application
+            if action == "view":
+                partner = session.get(Partner, item_id)
+                if not partner or (partner.application_number or 1) != (version or 1):
+                    raise ServiceError(409, "Открой последнюю версию заявки")
+                note = "Проверено"
+            else:
+                partner = review_partner(session, item_id, approve=action == "ok", actor=access.telegram_id,
+                                         expected_version=version)
+                note = "Заявку одобрили" if action == "ok" else "Заявку отклонили"
+            await query.answer(note)
+            if isinstance(query.message, Message):
+                text, rows = render_application(partner, session.get(User, partner.user_id))
+                rows.append([views.button("‹ Заявки партнёров", "applications")])
+                try:
+                    await query.message.edit_text(text, parse_mode="HTML", disable_web_page_preview=True,
+                                                  reply_markup=views.keyboard(rows))
+                except TelegramBadRequest as error:
+                    if "message is not modified" not in error.message:
+                        raise
+            return
         elif kind == "pp" and action == "ok":
             set_payout_status(session, item_id, "approved", actor=access.telegram_id)
             note = "Выплату одобрили"
@@ -373,24 +450,9 @@ async def partner_buttons(query: CallbackQuery, session, access: Access) -> None
 
 
 @router.message()
-async def fallback(message: Message, access: Access) -> None:
-    await message.answer(_help(access))
-
-
-def _card_text(card: dict) -> str:
-    telegram = f"@{card['username']}" if card["username"] else "—"
-    if card["telegram_id"]:
-        telegram = f"{telegram} · {card['telegram_id']}"
-    premium = card["premium_until"] if card["premium"] else "нет"
-    lines = [
-        f"{card['name'] or 'Без имени'}",
-        f"ID {card['id']} · {card['public_id'] or '—'}",
-        f"Почта: {card['email'] or '—'}",
-        f"Telegram: {telegram}",
-        f"Уровень {card['level']} · серия {card['streak']}",
-        f"Premium: {premium}",
-    ]
-    if card["payments"]:
-        last = card["payments"][0]
-        lines.append(f"Последний платёж: {last['amount']} ₽ · {last['status']}")
-    return "\n".join(lines)
+async def fallback(message: Message, access: Access, session) -> None:
+    raw = (message.text or "").strip()
+    if re.fullmatch(r"@[A-Za-z0-9_]{1,64}|[0-9]{1,19}|[Yy][Pp]-[A-Za-z0-9]{1,13}", raw):
+        await _lookup(message, raw, session, access)
+    else:
+        await cmd_help(message, access)

@@ -29,9 +29,17 @@ export type Offer = {
 };
 
 export type LinkRow = { id: number; code: string; title: string; url: string; clicks: number; signups: number; purchases: number; earned: string };
-export type Profile = {
+export type MailDelivery = {
+  need?: string;
+  email_verification_required?: boolean;
+  resend_after?: number;
+};
+export type Profile = MailDelivery & {
   status: string;
   channel?: string;
+  channel_url?: string;
+  promotion?: string;
+  has_credentials?: boolean;
   email?: string;
   phone?: string;
   email_verified?: boolean;
@@ -84,7 +92,7 @@ export async function partnerApi<T>(path: string, init: RequestInit = {}): Promi
   const headers = new Headers(init.headers);
   if (init.body) headers.set("Content-Type", "application/json");
   const token = partnerToken();
-  const shared = /^\/api\/partners\/(me|apply|links|payouts|requisites)(\?|$)/.test(path);
+  const shared = /^\/api\/partners\/(me|apply|links|payouts|requisites|verify-email|resend)(\?|$)/.test(path);
   if (token && shared) headers.set("Authorization", "Bearer " + token);
   const form = /^\/api\/partners\/(login|register|password\/)/.test(path);
   const csrf = cookie(form ? "yappo_form" : "yappo_partner_csrf");

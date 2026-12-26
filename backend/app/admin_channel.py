@@ -60,11 +60,13 @@ async def deliver_post(
     photo_bytes = photo or b""
     if photo_bytes and len(photo_bytes) > 5_000_000:
         raise ServiceError(400, "Фото больше 5 МБ")
+    if photo_bytes and len(body) > 1000:
+        raise ServiceError(400, "Сократи подпись к фото до 1000 знаков или убери фото")
     if photo_bytes:
         await telegram_method(
             token,
             "sendPhoto",
-            {"chat_id": chat, "caption": body[:1000]},
+            {"chat_id": chat, "caption": body},
             files={"photo": (filename or "post.jpg", photo_bytes, "application/octet-stream")},
         )
     else:

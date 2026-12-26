@@ -8,7 +8,7 @@ import { WalletIcon } from "@phosphor-icons/react/dist/csr/Wallet";
 import { ImagesIcon } from "@phosphor-icons/react/dist/csr/Images";
 import { SignOutIcon } from "@phosphor-icons/react/dist/csr/SignOut";
 import { ApiError } from "../api";
-import { cookie, Dash, Offer, Profile, partnerApi, miniInit, partnerToken, setPartnerToken, message } from "../partners/api";
+import { cookie, Dash, MailDelivery, Offer, Profile, partnerApi, miniInit, partnerToken, setPartnerToken, message } from "../partners/api";
 import { Landing } from "../partners/Landing";
 import { Orbit } from "../partners/Orbit";
 import { Dashboard, Links } from "../partners/Dashboard";
@@ -39,6 +39,8 @@ export function PartnersPage() {
     setProfile(current => current ? { ...current, ...data } : null);
   }, []);
   const [verifyLink, setVerifyLink] = useState("");
+  const [signup, setSignup] = useState<MailDelivery>();
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -132,7 +134,8 @@ export function PartnersPage() {
         const data = await partnerApi<Dash>("/api/partners/me", {signal: controller.signal});
         if (controller.signal.aborted) return;
         setProfile(data);
-        if (!telegram && needsVerify(data)) poll = window.setTimeout(refresh, 4000);
+        if (checking && data.status === "pending") setNote("Заявка всё ещё на проверке.");
+        if (!telegram && data.phone && !data.phone_verified) poll = window.setTimeout(refresh, 4000);
       } catch (reason) {
         if (controller.signal.aborted) return;
         if (reason instanceof ApiError && reason.status === 401) {
@@ -143,6 +146,8 @@ export function PartnersPage() {
             setError("Сессия истекла. Войдите в кабинет заново.");
           } else window.location.replace("/partners/login");
         } else setError(message(reason));
+      } finally {
+        if (!controller.signal.aborted) setChecking(false);
       }
     }
     void refresh();
@@ -159,12 +164,16 @@ export function PartnersPage() {
       if ((!miniInit || !telegram) && cookie("yappo_partner_csrf")) await partnerApi("/api/partners/logout", {method:"POST"});
       setPartnerToken();
       setUseBrowserLogin(!miniInit);
+      setSignup(undefined);
       setProfile(null);
       navigate("/partners", {replace:true});
     } catch (reason) { setError(message(reason)); }
   }
   const retry = () => setAttempt(n => n + 1);
-  const verify = !telegram && needsVerify(profile);
+  const contact = profile && { ...signup, ...profile };
+  const verify = needsVerify(contact, telegram);
+  const verification = contact && <VerifyBox key={contact.email || contact.phone} profile={contact} link={verifyLink}
+    onVerified={() => { setSignup(undefined); retry(); }} onLink={setVerifyLink} />;
   const active = profile?.status === "active";
   const menu = <nav className="p-tabs" aria-label="Разделы кабинета">
     {tabs.map(([path, title, Icon]) => (telegram && path === "promo" ? null :
@@ -195,17 +204,18 @@ export function PartnersPage() {
       {error && <Link className="p-ghost" to="/partners/login">Войти по почте или телефону</Link>}</main>
     : authPage ? <main className="p-wrap p-access"><Orbit phase={1} />
       <AuthPanel key={page} mode={page} offer={offer} note={error || note} onNote={setNote}
-        onDone={data => {
+        onDone={delivery => {
+          setSignup(delivery);
           setPartnerToken();
           setUseBrowserLogin(true);
           setProfile(null);
-          setVerifyLink(data.link || "");
+          setVerifyLink("");
           navigate("/partners/dashboard");
         }} />
       {error && <button className="p-text" onClick={retry}>Повторить загрузку</button>}
     </main>
     : !cabinet ? <Landing offer={offer} authed={loggedIn} botHref={botHref} error={error} onRetry={retry} />
-    : <main className="p-main" key={page}>
+    : <main className="p-main" key={verify ? "verification" : page}>
       {error && <p className="p-warning" role="alert">{error} <button onClick={retry}>Повторить</button></p>}
       {note && <p className="p-notice" role="status">{note}</p>}
       {!loggedIn ? <div className="p-message"><h1>Партнёрский кабинет</h1>
@@ -213,13 +223,18 @@ export function PartnersPage() {
             : <a className="p-btn" href={botHref}>Войти через Telegram</a>}
           <Link className="p-ghost" to="/partners/login">Войти по почте или телефону</Link></div>
         : !profile ? !error && <p className="p-message" role="status">Загружаем кабинет…</p>
-        : verify ? <VerifyBox profile={profile} link={verifyLink} onVerified={retry} onLink={setVerifyLink} onNote={setNote} />
+        : verify ? verification
         : page === "materials" ? <Materials links={profile.links || []} codesEnabled={active && !telegram} pending={!active} />
-        : !active ? <ApplyForm profile={profile} onDone={setProfile} />
+        : !active ? <ApplyForm profile={profile} checking={checking} onCheck={() => {
+          setChecking(true);
+          retry();
+        }} onDone={setProfile} />
         : page === "links" ? <Links profile={profile} update={setProfile} />
         : page === "payouts" ? <Payouts profile={profile} update={mergePayout} onFlash={flash} />
         : page === "promo" ? telegram ? <p>Промокоды доступны при входе по почте или телефону.</p> : <PromoCodes onFlash={flash} />
         : <Dashboard dash={profile} update={setProfile} telegram={telegram} onFlash={flash} />}
+      {!verify && telegram && active && profile.email && !profile.email_verified && profile.smtp && page === "dashboard" &&
+        <details><summary>Подтвердить почту для восстановления доступа</summary>{verification}</details>}
       <footer><span>Yappo · Партнёрам</span><a href="https://t.me/vraelstudio">Поддержка <ArrowUpRightIcon /></a></footer>
     </main>}
     {toast && <div className="p-toast" role="status">{toast}</div>}

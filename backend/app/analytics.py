@@ -18,6 +18,19 @@ CAMPAIGNS = {
 }
 
 
+def telegram_account():
+    return (User.telegram_id > 0) & (User.telegram_id < DEMO_ID_BASE)
+
+
+def registered():
+    """Includes linked email profiles, excludes anonymous device sessions."""
+    return telegram_account() | (User.email.is_not(None) & (User.email != ""))
+
+
+def lesson_ids():
+    return [node["id"] for code in LANGUAGES for node in ordered_nodes(code) if node["kind"] == "lesson"]
+
+
 def campaign_funnel(session, lessons):
     """First Telegram start only. Multiple lessons by one user still count once."""
     learners = select(Progress.user_id).where(Progress.node_id.in_(lessons)).distinct().subquery()
@@ -53,7 +66,7 @@ def revenue(session):
 
 def pilot_metrics(session):
     # No names or identifiers. Exclude synthetic device accounts from pilot counts.
-    real = ((User.telegram_id > 0) & (User.telegram_id < DEMO_ID_BASE)) | ((User.telegram_id < 0) & User.email.is_not(None))
+    real = registered()
     series = []
     for model, condition in (
         (CityTrip, CityTrip.city == "london"),
@@ -72,11 +85,12 @@ def learning_metrics(session, now):
     active = session.execute(select(*[
         func.count(case((User.last_study_at >= now - timedelta(days=span), 1)))
         for span in (1, 7, 30)
-    ]).where(User.last_study_at <= now)).one()
-    lessons = [node["id"] for code in LANGUAGES for node in ordered_nodes(code) if node["kind"] == "lesson"]
+    ]).where(registered(), User.last_study_at <= now)).one()
+    lessons = lesson_ids()
     completed, learners = session.execute(select(func.count(), func.count(func.distinct(Progress.user_id)))
-                                         .where(Progress.node_id.in_(lessons))).one()
-    total = session.scalar(select(func.count(User.id)))
+                                         .join(User, User.id == Progress.user_id)
+                                         .where(registered(), Progress.node_id.in_(lessons))).one()
+    total = session.scalar(select(func.count(User.id)).where(registered()))
     # Exact-day cohort: yesterday's lesson returners among those who registered N days earlier.
     end = now.replace(hour=0, minute=0, second=0, microsecond=0)
     yesterday = end - timedelta(days=1)
@@ -87,9 +101,9 @@ def learning_metrics(session, now):
         start = yesterday - timedelta(days=days)
         cohort, retained = session.execute(select(func.count(User.id), func.count(returned.c.user_id))
                                            .outerjoin(returned, returned.c.user_id == User.id)
-                                           .where(User.created_at >= start, User.created_at < start + timedelta(days=1))).one()
+                                           .where(registered(), User.created_at >= start, User.created_at < start + timedelta(days=1))).one()
         retention[f"d{days}"] = {"cohort": cohort, "returned": retained,
                                  "percent": round(100 * retained / cohort, 1) if cohort else None}
-    return dict(pilot=pilot_metrics(session), dau=active[0], wau=active[1], mau=active[2], completed_lessons=completed,
+    return dict(first_lesson_users=learners, pilot=pilot_metrics(session), dau=active[0], wau=active[1], mau=active[2], completed_lessons=completed,
                 first_lesson_percent=round(100 * learners / total, 1) if total else None,
                 campaigns=campaign_funnel(session, lessons), retention=retention)

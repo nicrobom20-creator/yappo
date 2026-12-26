@@ -106,7 +106,10 @@ def test_private_partner_login_and_scoped_session(client, monkeypatch):
     assert client.get("/api/admin/partners", headers=auth).status_code == 401
     msg["text"] = "/partner English Daily"
     assert client.post(path, headers=headers, json={"update_id": 3, "message": msg}).is_success
-    assert client.get("/api/partners/me", headers=auth).json()["status"] == "pending"
+    # A public chat command alone must not create an account without credentials.
+    assert "пароль" in sent[-1].text
+    assert sent[-1].reply_markup.inline_keyboard[0][0].web_app.url == site + "/telegram"
+    assert client.get("/api/partners/me", headers=auth).json()["status"] == ""
     get_settings.cache_clear()
 
 

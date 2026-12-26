@@ -24,8 +24,8 @@ def run(browser):
     email = uuid4().hex + "@example.com"
     password = uuid4().hex
     p.get_by_placeholder("Название канала").fill("Test club")
-    p.get_by_placeholder("Почта или телефон").fill(email)
-    p.get_by_placeholder("Пароль", exact=True).fill(password)
+    p.get_by_label("Электронная почта").fill(email)
+    p.get_by_label("Придумайте пароль").fill(password)
     check_layout()
     with p.expect_response(BASE + "/api/partners/register") as created:
         p.locator('form button[type="submit"]').click()

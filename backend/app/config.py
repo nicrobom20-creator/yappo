@@ -69,9 +69,13 @@ class Settings(BaseSettings):
 
     smtp_host: str = ""
     smtp_port: int = 587
-    smtp_user: str = ""
+    smtp_user: str = Field(default="", repr=False)
     smtp_password: str = Field(default="", repr=False)
-    smtp_from: str = ""
+    smtp_from: str = Field(default="", repr=False)
+    gmail_client_id: str = Field(default="", repr=False)
+    gmail_client_secret: str = Field(default="", repr=False)
+    gmail_refresh_token: str = Field(default="", repr=False)
+    gmail_from: str = Field(default="", repr=False)
 
     reminder_poll_seconds: int = 30
     webhook_max_age_seconds: int = 300

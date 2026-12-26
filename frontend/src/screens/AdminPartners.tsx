@@ -1,10 +1,13 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { stamp, useRead } from "./admin/shared";
 import { api } from "../api";
 
 type Snapshot = {
   summary: { active: number; pending: number; revenue: string; owed: string; held: string; payout_requests: number };
   rules: { share: string; hold_days: number; min_payout: string; stars_fee_rate: string; rollypay_fee_rate: string };
   partners: {
+    email: string; email_verified: boolean; email_verification_required?: boolean; channel_url: string; application_number: number; promotion: string;
+    applicant: string; contact_telegram_id?: number | null; public_id: string; telegram_id: number | null; submitted_at: string;
     id: number; channel: string; username: string; audience: number; audience_tier?: string; tier?: string; status: string; frozen: boolean;
     fraud_note: string; signups: number; purchases: number; revenue: string; owed: string; held: string; method: string; mask: string;
   }[];
@@ -21,106 +24,172 @@ function rub(value: string) {
   return `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(Number(value || 0))} ₽`;
 }
 
+type PayoutAction = "approve" | "reject" | "paid";
+const tierNames: Record<string, string> = {
+  micro: "До 10 тыс.", medium: "10–50 тыс.", large: "50–200 тыс.", top: "От 200 тыс.",
+};
+const confirmText = { approve: "Одобрить заявку", reject: "Отклонить заявку", paid: "Подтвердить выплату" };
+const payoutLabels: Record<string, string> = {
+  requested: "На рассмотрении", approved: "Одобрена", paid: "Выплачено", rejected: "Отклонена",
+};
+
 export function AdminPartners({ notify }: { notify: (message: string) => void }) {
-  const [data, setData] = useState<Snapshot | null>(null);
-  const [codes, setCodes] = useState<PromoRow[]>([]);
+  const snapshot = useRead<Snapshot>("/api/admin/partners");
+  const promo = useRead<{ items: PromoRow[] }>("/api/admin/promo-codes");
+  const [updated, setData] = useState<Snapshot>();
+  const [saved, setCodes] = useState<PromoRow[]>();
   const [query, setQuery] = useState("");
   const [onlyPending, setOnlyPending] = useState(false);
+  const [pending, confirm] = useState<{ id: number; action: PayoutAction }>();
+  const [busy, lock] = useState(false);
+  const data = updated ?? snapshot.data;
+  const codes = saved ?? promo.data?.items;
 
-  function load() {
-    api<Snapshot>("/api/admin/partners").then(setData).catch((error: Error) => notify(error.message));
-    api<{ items: PromoRow[] }>("/api/admin/promo-codes").then((payload) => setCodes(payload.items)).catch(() => undefined);
+  async function act(path: string, tier?: string) {
+    if (busy) return;
+    lock(true);
+    try {
+      const next = await api<Snapshot>(path, tier
+        ? { method: "PATCH", body: JSON.stringify({ tier }) }
+        : { method: "POST" });
+      setData(next);
+      if (pending) notify("Статус заявки №" + pending.id + " обновлён");
+    } catch (error) {
+      notify((error as Error).message);
+      // A reply may be lost after a successful operation. Refresh before retry.
+      setData(undefined);
+      snapshot.refresh();
+    } finally {
+      lock(false);
+      confirm(undefined);
+    }
   }
 
-  useEffect(() => { load(); }, []);
-
-  async function act(path: string) {
-    const next = await api<Snapshot>(path, { method: "POST" });
-    setData(next);
-  }
-
-  if (!data) return <p>Собираем партнёров…</p>;
+  if (!data) return snapshot.state;
   const rows = data.partners.filter((row) => {
-    const hay = `${row.channel} ${row.username}`.toLowerCase();
+    const hay = `${row.channel} @${row.username} ${row.email} ${row.public_id} ${row.channel_url}`.toLowerCase();
     if (query && !hay.includes(query.toLowerCase())) return false;
     if (onlyPending && row.status !== "pending") return false;
     return true;
   });
-  const requests = data.payouts.filter((row) => row.status === "requested");
+  const requests = data.payouts.filter(row => row.status === "requested" || row.status === "approved");
+  const history = data.payouts.filter(row => row.status === "paid" || row.status === "rejected");
   return (
     <div className="mt-4 text-sm">
       <div className="grid grid-cols-2 gap-2">
-        <Card label="Активных партнёров" value={String(data.summary.active)} hint={`${data.summary.pending} заявок на проверке`} />
+        <Card label="Активных партнёров" value={String(data.summary.active)} hint={`На проверке · ${data.summary.pending}`} />
         <Card label="Выручка по партнёрам" value={rub(data.summary.revenue)} />
-        <Card label="К выплате сейчас" value={rub(data.summary.owed)} hint={`${data.summary.payout_requests} заявок`} />
+        <Card label="К выплате сейчас" value={rub(data.summary.owed)} hint={`В работе · ${data.summary.payout_requests}`} />
         <Card label="На удержании" value={rub(data.summary.held)} />
       </div>
       <p className="mt-3 text-xs text-[#f3f6ee]/70">
         Доля {Math.round(Number(data.rules.share) * 100)}%. Удержание {data.rules.hold_days} дней. Минимум {rub(data.rules.min_payout)}.
         Комиссия Stars {Math.round(Number(data.rules.stars_fee_rate) * 100)}%, запасная комиссия RollyPay {Math.round(Number(data.rules.rollypay_fee_rate) * 100)}%, если в платеже нет своей.
       </p>
+      <h2 className="mt-5">Заявки на выплату</h2>
+      <div className="grid gap-2">
+        {requests.map(row => (
+          <article key={row.id} className="admin-card p-3">
+            <div className="adm-spread">
+              <strong><bdi>{row.channel || "Без названия"}</bdi></strong>
+              <b className="whitespace-nowrap">{rub(row.amount)}</b>
+            </div>
+            <small>№{row.id} · {payoutLabels[row.status]} · {stamp(row.created_at)} UTC</small>
+            <p className="mt-2">{row.mask || "Реквизиты не указаны"}</p>
+            {pending?.id === row.id ? (
+              <div role="group" aria-label="Подтверждение заявки" className="mt-3 border-t border-white/10 pt-3">
+                <strong>{confirmText[pending.action]} на {rub(row.amount)}?</strong>
+                <p className="adm-muted">{pending.action === "paid"
+                  ? "Проверьте реквизиты. Ставьте отметку только после фактического перевода. Кнопка меняет статус в журнале."
+                  : "Проверьте получателя и сумму перед подтверждением."}</p>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="admin-choice" disabled={busy} onClick={() => confirm(undefined)}>Отмена</button>
+                  <button type="button" className="admin-btn flex-1 p-2" disabled={busy}
+                    onClick={() => void act(`/api/admin/partner-payouts/${row.id}/${pending.action}`)}>
+                    {busy ? "Сохраняем…" : confirmText[pending.action]}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <fieldset disabled={busy || !!pending} className="mt-2 flex flex-wrap gap-2 disabled:opacity-50">
+                {row.status === "requested" && <button type="button" className="admin-btn flex-1 p-2"
+                  onClick={() => confirm({id: row.id, action: "approve"})}>Одобрить</button>}
+                <button type="button" className="admin-choice flex-1"
+                  onClick={() => confirm({id: row.id, action: "reject"})}>Отклонить</button>
+                <button type="button" className="adm-link w-full" disabled={!row.mask}
+                  onClick={() => confirm({id: row.id, action: "paid"})}>Отметить как выплаченную</button>
+              </fieldset>
+            )}
+          </article>
+        ))}
+        {!requests.length && <p className="adm-muted">Открытых заявок нет.</p>}
+      </div>
+      {history.length > 0 && <details className="mt-3">
+        <summary>Последние закрытые заявки · {history.length}</summary>
+        <div className="adm-list mt-2">
+          {history.map(row => <article key={row.id} className="adm-entry">
+            <div className="adm-spread"><bdi>{row.channel}</bdi><b>{rub(row.amount)}</b></div>
+            <small>№{row.id} · {payoutLabels[row.status]}{row.paid_at && " · " + row.paid_at.split("-").reverse().join(".")}</small>
+          </article>)}
+        </div>
+      </details>}
+      <h2 className="mt-5">Каналы</h2>
       <div className="mt-3 flex gap-2">
-        <input className="admin-field flex-1" placeholder="Поиск по названию" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <input className="admin-field flex-1" aria-label="Канал или @ник" placeholder="Канал, @ник или почта" value={query} onChange={(event) => setQuery(event.target.value)} />
         <button type="button" className="admin-btn h-12 px-3" onClick={() => setOnlyPending((value) => !value)}>{onlyPending ? "Все" : "Заявки"}</button>
       </div>
       <div className="mt-3 grid gap-2">
+        {!rows.length && <p className="adm-muted">Нет подходящих каналов.</p>}
         {rows.map((row) => (
           <article key={row.id} className="admin-card p-3">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <b>{row.channel}</b>
-                <div className="text-xs text-[#f3f6ee]/70">@{row.username || "без username"} · {row.audience.toLocaleString("ru-RU")} подп.</div>
+                <b><bdi>{row.channel}</bdi></b>
+                <div className="text-xs text-[#f3f6ee]/70">{row.username ? "@" + row.username : "Без @ника"} · {row.audience.toLocaleString("ru-RU")} подп.</div>
               </div>
-              <span>{statusLabel(row)}</span>
+              <span className="shrink-0">{statusLabel(row)}</span>
             </div>
+            <details className="adm-application" open={row.status === "pending"}>
+              <summary>Заявка №{row.id}{row.application_number > 1 ? " · повторная" : ""}</summary>
+              <p>{stamp(row.submitted_at)} UTC</p>
+              {row.channel_url && /^https:\/\/t\.me\/[a-z0-9_]+$/i.test(row.channel_url) &&
+                <a className="adm-link" href={row.channel_url} target="_blank" rel="noopener noreferrer">{row.channel_url}</a>}
+              <strong>Заявитель</strong>
+              <p>{row.telegram_id ? <><bdi>{row.applicant}</bdi> · ID {row.telegram_id}</> : "Через сайт"}</p>
+              {row.contact_telegram_id && <p>Телефон подтверждён · Telegram ID контакта {row.contact_telegram_id}</p>}
+              <p>{row.public_id}</p>
+              {row.email && <><p><bdi>{row.email}</bdi></p><p>{row.email_verified ? "Почта подтверждена" : row.email_verification_required ? "Ждём код из письма. После проверки можно одобрить заявку." : "Почта не подтверждена"}</p></>}
+              <strong>Как планирует продвигать Yappo</strong>
+              <p><bdi>{row.promotion || "Не указано"}</bdi></p>
+            </details>
             <p className="mt-1 text-xs">Регистрации {row.signups} · покупки {row.purchases} · выручка {rub(row.revenue)} · к выплате {rub(row.owed)}</p>
             {row.fraud_note && <p className="text-xs text-amber-200">{row.fraud_note}</p>}
             <label className="mt-2 block text-xs text-[#f3f6ee]/70">Уровень охвата
               <select
                 className="admin-field mt-1 w-full"
-                value={row.audience_tier || row.tier || "micro"}
-                onChange={(event) => {
-                  void api<Snapshot>(`/api/admin/partners/${row.id}/tier`, { method: "PATCH", body: JSON.stringify({ tier: event.target.value }) })
-                    .then(setData)
-                    .catch((error: Error) => notify(error.message));
-                }}
+                value={row.tier || row.audience_tier || "micro"}
+                disabled={busy || !!pending}
+                onChange={event => void act(`/api/admin/partners/${row.id}/tier`, event.target.value)}
               >
-                <option value="micro">micro · до 10 тыс.</option>
-                <option value="medium">medium · 10–50 тыс.</option>
-                <option value="large">large · 50–200 тыс.</option>
-                <option value="top">top · 200 тыс.+</option>
+                {Object.entries(tierNames).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
               </select>
             </label>
             {row.status === "pending" && (
               <div className="mt-2 flex gap-2">
-                <button type="button" className="admin-btn h-10 flex-1" onClick={() => void act(`/api/admin/partners/${row.id}/approve`).catch((error: Error) => notify(error.message))}>Одобрить</button>
-                <button type="button" className="admin-choice h-10 flex-1" onClick={() => void act(`/api/admin/partners/${row.id}/reject`).catch((error: Error) => notify(error.message))}>Отклонить</button>
+                <button type="button" className="admin-btn h-10 flex-1" disabled={busy || !!pending || row.email_verification_required} onClick={() => void act(`/api/admin/partners/${row.id}/approve?version=${row.application_number || 0}`)}>Одобрить</button>
+                <button type="button" className="admin-choice h-10 flex-1" disabled={busy || !!pending} onClick={() => void act(`/api/admin/partners/${row.id}/reject?version=${row.application_number || 0}`)}>Отклонить</button>
               </div>
             )}
           </article>
         ))}
       </div>
-      <h2 className="mt-5 font-display text-2xl">Заявки на выплату</h2>
-      <div className="mt-2 grid gap-2">
-        {requests.map((row) => (
-          <article key={row.id} className="admin-card p-3">
-            <b>{row.channel}</b>
-            <p>{rub(row.amount)} · {row.mask || row.method}</p>
-            <div className="mt-2 flex gap-2">
-              <button type="button" className="admin-btn h-10 flex-1" onClick={() => void act(`/api/admin/partner-payouts/${row.id}/approve`).catch((error: Error) => notify(error.message))}>Одобрить</button>
-              <button type="button" className="admin-btn h-10 flex-1" onClick={() => void act(`/api/admin/partner-payouts/${row.id}/paid`).catch((error: Error) => notify(error.message))}>Выплачено</button>
-              <button type="button" className="admin-choice h-10 flex-1" onClick={() => void act(`/api/admin/partner-payouts/${row.id}/reject`).catch((error: Error) => notify(error.message))}>Отклонить</button>
-            </div>
-          </article>
-        ))}
-        {!requests.length && <p className="text-xs text-[#f3f6ee]/60">Открытых заявок нет.</p>}
-      </div>
       <h2 className="mt-5 font-display text-2xl">Промокоды партнёров</h2>
       <div className="mt-2 grid gap-2">
-        {codes.map((row) => (
+        {promo.state}
+        {codes?.map((row) => (
           <PromoAdmin key={row.id} row={row} notify={notify} onSaved={(items) => setCodes(items)} />
         ))}
-        {!codes.length && <p className="text-xs text-[#f3f6ee]/60">Кодов пока нет.</p>}
+        {codes?.length === 0 && <p className="text-xs text-[#f3f6ee]/60">Кодов пока нет.</p>}
       </div>
     </div>
   );
@@ -136,7 +205,7 @@ function PromoAdmin({ row, notify, onSaved }: { row: PromoRow; notify: (message:
   return (
     <article className="admin-card p-3">
       <b>{row.code}</b>
-      <p className="text-xs text-[#f3f6ee]/70">{row.channel} · {row.tier} · активаций {row.uses}</p>
+      <p className="text-xs text-[#f3f6ee]/70">{row.channel} · {tierNames[row.tier] || "Охват не указан"} · {row.active ? "Активен" : "Выключен"} · активаций {row.uses}</p>
       <div className="mt-2 grid grid-cols-2 gap-2">
         <input className="admin-field" value={coins} onChange={(event) => setCoins(event.target.value)} placeholder="Монеты" />
         <input className="admin-field" value={item} onChange={(event) => setItem(event.target.value)} placeholder="Вещь гардероба" />
@@ -186,5 +255,5 @@ function statusLabel(row: { status: string; frozen: boolean }) {
   if (row.status === "active") return "Активен";
   if (row.status === "pending") return "Заявка";
   if (row.status === "rejected") return "Отклонена";
-  return row.status;
+  return "Статус не определён";
 }

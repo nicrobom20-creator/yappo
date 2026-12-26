@@ -1,14 +1,20 @@
 from datetime import datetime, timedelta
 
-from app.models import Partner
+import pytest
+
+from app.models import Partner, User
 from app.partner_auth import (
+    begin_bot_contact,
     confirm_contact,
     confirm_email,
     hash_password,
     login_partner,
     password_error,
     password_matches,
+    phone_link,
     register_partner,
+    request_password_reset,
+    reset_with_code,
 )
 from app.services import ServiceError
 
@@ -50,12 +56,27 @@ def test_register_email_and_confirm_code(session, monkeypatch):
     assert logged.id == partner.id
 
 
-def test_phone_register_matches_shared_contact(session):
-    result = register_partner(session, channel="Phone Channel", password=PASSWORD, phone="8 999 123-45-67")
-    assert result["need"] == "phone"
-    assert "pverify_" in result["link"]
-    partner = session.get(Partner, result["partner_id"])
-    from app.partner_auth import begin_bot_contact
+@pytest.fixture
+def legacy_phone(session):
+    user = User(telegram_id=-501, referral_code="phone501")
+    session.add(user)
+    session.flush()
+    partner = Partner(user_id=user.id, channel="Phone Channel", phone="+79991234567",
+                      password_hash=hash_password(PASSWORD))
+    session.add(partner)
+    session.commit()
+    return partner
+
+
+def test_new_phone_accounts_are_closed(session):
+    with pytest.raises(ServiceError) as error:
+        register_partner(session, channel="Phone Channel", password=PASSWORD, phone="8 999 123-45-67")
+    assert error.value.status == 400
+
+
+def test_legacy_phone_account_still_verifies_logs_in_and_resets(session, legacy_phone):
+    partner = legacy_phone
+    assert "pverify_" in phone_link(session, partner, "verify")
 
     token = partner.contact_token
     begin_bot_contact(session, token, 555, "verify")
@@ -64,6 +85,13 @@ def test_phone_register_matches_shared_contact(session):
     session.refresh(partner)
     assert partner.phone_verified is True
     assert partner.verified_telegram_id == 777
+    assert login_partner(session, "89991234567", PASSWORD).id == partner.id
+    link = request_password_reset(session, "89991234567")
+    assert link["need"] == "phone" and "preset_" in link["link"]
+    begin_bot_contact(session, partner.contact_token, 555, "reset")
+    text = confirm_contact(session, 555, partner.phone, 777)
+    reset_with_code(session, partner.phone, text.split(": ")[1][:6], PASSWORD + "-new")
+    assert login_partner(session, partner.phone, PASSWORD + "-new").id == partner.id
 
 
 def test_lockout_after_five_failures(session, monkeypatch):

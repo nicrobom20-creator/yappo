@@ -15,7 +15,7 @@ export function Landing({ offer, authed, botHref, error, onRetry }: {
   const hold = offer?.hold_days ?? 14;
   const questions = [
     ["С каких покупок начисляется доля?", "С первой покупки Premium и всех продлений учеников, которые впервые открыли Yappo по вашей ссылке. Из оплаты сначала вычитается комиссия платёжной системы, затем начисляется ваша доля " + share + "."],
-    ["Как подать заявку?", "Войдите через Telegram или создайте кабинет по почте или телефону. Укажите свой канал и размер аудитории. Статус проверки появится в кабинете."],
+    ["Как подать заявку?", "В Telegram или на сайте укажите почту, придумайте пароль и расскажите о своём канале. Статус проверки появится в кабинете."],
     ["Можно ли сделать несколько ссылок?", "Да. Заведите отдельную ссылку для каждой публикации или площадки. Каждый ученик закрепляется за первым партнёром. Покупки по своей ссылке не учитываются."],
     ["Когда можно вывести деньги?", "Начисление доступно через " + hold + " дн. Если за это время оформлен возврат, начисление отменяется. Заявки от " + minimum + " обрабатываются 1-го и 15-го числа. Способы выплаты — карта, СБП и USDT в сети TON."],
     ["Как работают промокоды?", "В кабинете с входом по почте или телефону можно создать промокод. Ученик вводит его в приложении или через /promo в боте. В зависимости от охвата канала он получит монеты, вещи для персонажа или дни Premium."],
@@ -32,7 +32,7 @@ export function Landing({ offer, authed, botHref, error, onRetry }: {
           {authed ? <Link className="p-btn" to="/partners/dashboard">Открыть кабинет <ArrowUpRightIcon /></Link>
             : miniInit ? <Link className="p-btn p-tg" to="/partners/telegram">Стать партнёром <ArrowUpRightIcon /></Link>
             : <a className="p-btn p-tg" href={botHref}>Стать партнёром <ArrowUpRightIcon /></a>}
-          {!authed && <div className="p-register"><a href="/partners/register">Создать кабинет</a> по почте или телефону</div>}
+          {!authed && !miniInit && <div className="p-register"><a href="/partners/register">Создать кабинет</a> по почте</div>}
           {error && <p role="alert">{error} <button className="p-text" onClick={onRetry}>Повторить</button></p>}
         </div>
         <div className="p-track"><a href="#how"><ArrowDownIcon /> Листайте</a><Signal /><span>01 / 03</span></div>

@@ -8,8 +8,9 @@ import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
+from fastapi import Path as PathParam
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, FileResponse, JSONResponse, RedirectResponse
@@ -18,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import course_pace, english_placement, partners_bot
+from app.admin_directory import DirectoryIn, directory
 from app.admin_service import (
     Access,
     add_admin,
@@ -245,6 +247,9 @@ class DailyIn(BaseModel):
     answers: dict[str, str] = Field(default_factory=dict)
 
 
+AdminUserID = Annotated[int, PathParam(ge=1, le=2147483647)]
+
+
 class PremiumGrantIn(BaseModel):
     days: int
 
@@ -397,39 +402,61 @@ async def _configure_admin_bot() -> None:
     settings = get_settings()
     if not settings.admin_bot_token or __import__("os").environ.get("YAPPO_TESTING"):
         return
-    if settings.admin_bot_token.strip().split(":")[0] == settings.bot_token.strip().split(":")[0]:
-        logger.error("admin bot setup skipped because it would replace the learner webhook")
+    if settings.admin_bot_token.strip().split(":")[0] in {
+        token.strip().split(":")[0] for token in (settings.bot_token, settings.partners_bot_token)
+    }:
+        logger.error("admin bot requires a separate Telegram identity")
         return
+    from app.admin_bot import ADMIN_COMMANDS, get_admin_bot, get_admin_dispatcher, menu_button
+
     try:
-        from app.admin_bot import ADMIN_COMMANDS, get_admin_bot, get_admin_dispatcher
-
         bot = get_admin_bot()
-        await bot.set_my_commands(ADMIN_COMMANDS)
-        from app.admin_bot import menu_button
-
-        button = menu_button()
-        if button is not None:
-            await bot.set_chat_menu_button(menu_button=button)
+        required = get_admin_dispatcher().resolve_used_update_types()
         public = settings.public_base_url.strip().rstrip("/")
         if settings.bot_mode == "webhook" and public.startswith("https://"):
             token = telegram_webhook_token(settings.app_secret, "admin")
             if not token:
                 logger.error("admin webhook left unset: APP_SECRET is missing")
                 return
-            await bot.set_webhook(f"{public}/admin-bot/webhook", secret_token=token)
-            logger.info("admin webhook set")
-            return
-        await bot.delete_webhook(drop_pending_updates=False)
+            url = f"{public}/admin-bot/webhook"
+            for delay in (0, 3, 10, 30):
+                await asyncio.sleep(delay)
+                try:
+                    await bot.set_webhook(url, secret_token=token, allowed_updates=required, drop_pending_updates=False)
+                    info = await bot.get_webhook_info()
+                    if info.url == url and (not info.allowed_updates or set(required) <= set(info.allowed_updates)):
+                        logger.info("admin webhook and update types verified")
+                        break
+                    logger.warning("admin webhook URL or subscription did not match")
+                except Exception as exc:
+                    logger.warning("admin webhook setup failed (%s)", type(exc).__name__)
+            else:
+                logger.error("admin webhook could not be verified")
+        else:
+            await bot.delete_webhook(drop_pending_updates=False)
 
-        async def _poll() -> None:
-            try:
-                await get_admin_dispatcher().start_polling(bot, handle_signals=False)
-            except Exception:
-                logger.exception("admin polling")
+            async def _poll() -> None:
+                try:
+                    await get_admin_dispatcher().start_polling(bot, handle_signals=False)
+                except Exception as exc:
+                    logger.error("admin polling failed (%s)", type(exc).__name__)
 
-        _admin_poll = asyncio.create_task(_poll())
-    except Exception:
-        logger.exception("admin bot setup")
+            _admin_poll = asyncio.create_task(_poll())
+    except Exception as exc:
+        logger.error("admin bot setup failed (%s)", type(exc).__name__)
+        return
+
+    # A rejected UI change must never prevent message and callback delivery.
+    try:
+        await bot.set_my_commands(ADMIN_COMMANDS)
+    except Exception as exc:
+        logger.warning("admin commands setup failed (%s)", type(exc).__name__)
+    try:
+        button = menu_button()
+        if button is not None:
+            await bot.set_chat_menu_button(menu_button=button)
+    except Exception as exc:
+        logger.warning("admin menu setup failed (%s)", type(exc).__name__)
 
 
 async def _reminder_loop(stop: asyncio.Event) -> None:
@@ -1648,20 +1675,27 @@ def create_app() -> FastAPI:
         except ServiceError as error:
             _raise(error)
 
+    @app.post("/api/admin/directory")
+    def admin_directory(body: DirectoryIn, access: Access = Depends(staff_user), session: Session = Depends(get_session)):
+        try:
+            return directory(session, access, body)
+        except ServiceError as error:
+            _raise(error)
+
     @app.get("/api/admin/users")
     def admin_users(q: str = "", access: Access = Depends(staff_user), session: Session = Depends(get_session)):
         return {"users": [user_card(session, user) for user in search_users(session, q)]}
 
     @app.get("/api/admin/users/{user_id}")
-    def admin_user(user_id: int, access: Access = Depends(staff_user), session: Session = Depends(get_session)):
+    def admin_user(user_id: AdminUserID, access: Access = Depends(staff_user), session: Session = Depends(get_session)):
         user = session.get(User, user_id)
         if user is None:
             raise HTTPException(status_code=404, detail="Пользователь не найден")
-        return user_card(session, user)
+        return user_card(session, user, detailed=access.is_owner)
 
     @app.post("/api/admin/users/{user_id}/premium")
     def admin_premium(
-        user_id: int,
+        user_id: AdminUserID,
         body: PremiumGrantIn,
         access: Access = Depends(staff_user),
         session: Session = Depends(get_session),
@@ -1674,10 +1708,10 @@ def create_app() -> FastAPI:
             session.commit()
         except ServiceError as error:
             _raise(error)
-        return user_card(session, user)
+        return user_card(session, user, detailed=access.is_owner)
 
     @app.delete("/api/admin/users/{user_id}")
-    def admin_delete_user(user_id: int, access: Access = Depends(staff_user), session: Session = Depends(get_session)):
+    def admin_delete_user(user_id: AdminUserID, access: Access = Depends(staff_user), session: Session = Depends(get_session)):
         try:
             delete_user(session, access, user_id)
             session.commit()
@@ -1747,9 +1781,35 @@ def create_app() -> FastAPI:
         await get_admin_dispatcher().feed_update(bot, update)
         return {"ok": True}
 
+    # FastAPI's default 422 response echoes invalid input (sometimes the
+    # entire form, including credentials). Never echo partner form contents.
+    from fastapi.exception_handlers import request_validation_exception_handler
+    from fastapi.exceptions import RequestValidationError
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_errors(request: Request, error: RequestValidationError):
+        if request.url.path.startswith("/api/partners/"):
+            return JSONResponse(status_code=422, content={"detail": "Проверьте поля формы"})
+        return await request_validation_exception_handler(request, error)
+
     class PartnerApplyIn(BaseModel):
-        channel: str
-        audience: int = 0
+        channel: str = Field(max_length=128)
+        channel_url: str = Field("", max_length=160)
+        promotion: str = Field("", max_length=300)
+        audience: StrictInt = Field(0, ge=0, le=1_000_000_000)
+        # A reapplication can reuse existing credentials. New applications
+        # require both fields in the shared service regardless of auth path.
+        email: str = Field("", max_length=255)
+        password: str = Field("", max_length=128, repr=False)
+        phone: str = Field("", max_length=32)
+
+    def verification_partner(user: User = Depends(portal_user), session: Session = Depends(get_session)):
+        from app.models import Partner
+
+        partner = session.scalar(select(Partner).where(Partner.user_id == user.id))
+        if partner is None:
+            raise HTTPException(403, "Кабинет не найден")
+        return partner
 
     class PartnerLinkIn(BaseModel):
         title: str = ""
@@ -1768,6 +1828,7 @@ def create_app() -> FastAPI:
     def partners_offer(response: Response):
         import secrets
 
+        from app.partner_auth import smtp_configured
         from app.partners import public_offer
 
         token = secrets.token_urlsafe(24)
@@ -1785,27 +1846,20 @@ def create_app() -> FastAPI:
             payload["partners_bot_username"] = app.state.partners_username
             payload["partners_menu_verified"] = app.state.partners_menu_verified
         payload["csrf"] = token
-        payload["smtp"] = bool((get_settings().smtp_host or "").strip())
+        payload["smtp"] = smtp_configured()
         return payload
 
-    class PartnerRegisterIn(BaseModel):
-        channel: str
-        password: str = Field(max_length=128)
-        email: str = ""
-        phone: str = ""
-        audience: int = 0
-
     class PartnerLoginIn(BaseModel):
-        login: str
-        password: str = Field(max_length=128)
+        login: str = Field(max_length=255)
+        password: str = Field(max_length=128, repr=False)
 
     class PartnerCodeIn(BaseModel):
-        code: str = ""
-        login: str = ""
-        password: str = ""
+        code: str = Field("", max_length=32, repr=False)
+        login: str = Field("", max_length=255)
+        password: str = Field("", max_length=128, repr=False)
 
     @app.post("/api/partners/register")
-    def partners_register(body: PartnerRegisterIn, request: Request, response: Response, session: Session = Depends(get_session)):
+    def partners_register(body: PartnerApplyIn, request: Request, response: Response, session: Session = Depends(get_session)):
         from app.models import Partner
         from app.partner_auth import open_session, register_partner
         from app.ratelimit import client_ip, limiter
@@ -1814,14 +1868,7 @@ def create_app() -> FastAPI:
         if not limiter.allow(f"partner-reg:{client_ip(request)}", 8, 3600):
             raise HTTPException(status_code=429, detail="Слишком много регистраций. Попробуйте позже")
         try:
-            result = register_partner(
-                session,
-                channel=body.channel,
-                password=body.password,
-                email=body.email,
-                phone=body.phone,
-                audience=body.audience,
-            )
+            result = register_partner(session, **body.model_dump())
             partner = session.get(Partner, result["partner_id"])
             raw, csrf = open_session(session, partner)
         except ServiceError as error:
@@ -1839,7 +1886,9 @@ def create_app() -> FastAPI:
         if not limiter.allow(f"partner-login:{client_ip(request)}", 10, 60):
             raise HTTPException(status_code=429, detail="Слишком много попыток входа. Подождите минуту")
         try:
-            partner = login_partner(session, body.login, body.password)
+            # Keep the account locked until the session is issued, so a
+            # concurrent password reset revokes this session as well.
+            partner = login_partner(session, body.login, body.password, commit=False)
             raw, csrf = open_session(session, partner)
         except ServiceError as error:
             _raise(error)
@@ -1863,7 +1912,7 @@ def create_app() -> FastAPI:
         return {"ok": True}
 
     @app.post("/api/partners/verify-email")
-    def partners_verify_email(body: PartnerCodeIn, partner=Depends(current_partner), session: Session = Depends(get_session)):
+    def partners_verify_email(body: PartnerCodeIn, partner=Depends(verification_partner), session: Session = Depends(get_session)):
         from app.partner_auth import confirm_email
 
         try:
@@ -1873,46 +1922,35 @@ def create_app() -> FastAPI:
         return {"ok": True}
 
     @app.post("/api/partners/resend")
-    def partners_resend(partner=Depends(current_partner), session: Session = Depends(get_session)):
-        from app.partner_auth import phone_link, request_email_code
+    def partners_resend(partner=Depends(verification_partner), session: Session = Depends(get_session)):
+        from app.partner_auth import resend_verification
+        from app.ratelimit import limiter
 
-        if partner.email and not partner.email_verified:
-            request_email_code(session, partner.email, "verify")
-            return {"ok": True, "need": "email"}
-        if partner.phone and not partner.phone_verified:
-            return {"ok": True, "need": "phone", "link": phone_link(session, partner, "verify")}
-        return {"ok": True}
+        if not limiter.allow(f"partner-resend:{partner.id}", 5, 3600):
+            raise HTTPException(429, "Слишком много запросов. Попробуйте позже")
+        try:
+            return {"ok": True, **resend_verification(session, partner)}
+        except ServiceError as error:
+            _raise(error)
 
     @app.post("/api/partners/password/forgot")
     def partners_forgot(body: PartnerCodeIn, request: Request, session: Session = Depends(get_session)):
-        from app.models import Partner
-        from app.partner_auth import normalize_phone, phone_link, request_email_code
+        from app.partner_auth import request_password_reset
         from app.ratelimit import client_ip, limiter
 
         _check_form_csrf(request)
         if not limiter.allow(f"partner-reset:{client_ip(request)}", 5, 3600):
             raise HTTPException(status_code=429, detail="Слишком много запросов. Попробуйте позже")
-        login = (body.login or "").strip()
-        if "@" in login:
-            try:
-                request_email_code(session, login, "reset")
-            except ServiceError:
-                return {"need": "email"}
-            return {"need": "email"}
-        try:
-            phone = normalize_phone(login)
-        except ServiceError:
-            return {"need": "phone"}
-        found = session.scalar(select(Partner).where(Partner.phone == phone))
-        if found is None:
-            return {"need": "phone"}
-        return {"need": "phone", "link": phone_link(session, found, "reset")}
+        return request_password_reset(session, body.login)
 
     @app.post("/api/partners/password/reset")
     def partners_reset(body: PartnerCodeIn, request: Request, session: Session = Depends(get_session)):
         from app.partner_auth import reset_with_code
+        from app.ratelimit import client_ip, limiter
 
         _check_form_csrf(request)
+        if not limiter.allow(f"partner-reset-attempt:{client_ip(request)}", 10, 60):
+            raise HTTPException(429, "Слишком много попыток. Попробуйте позже")
         try:
             reset_with_code(session, body.login, body.code, body.password)
         except ServiceError as error:
@@ -2005,12 +2043,16 @@ def create_app() -> FastAPI:
     @app.post("/api/partners/apply")
     def partners_apply(body: PartnerApplyIn, user: User = Depends(portal_user), session: Session = Depends(get_session)):
         from app.partners import apply_for_program, partner_view
+        from app.ratelimit import limiter
 
+        if not limiter.allow(f"partner-apply:{user.id}", 8, 3600):
+            raise HTTPException(429, "Слишком много попыток. Попробуйте позже")
+        delivery = {}
         try:
-            apply_for_program(session, user, body.channel, body.audience)
+            apply_for_program(session, user, **body.model_dump(), delivery=delivery)
         except ServiceError as error:
             _raise(error)
-        return partner_view(session, user)
+        return {**partner_view(session, user), **delivery}
 
     @app.post("/api/partners/links")
     def partners_add_link(body: PartnerLinkIn, user: User = Depends(portal_user), session: Session = Depends(get_session)):
@@ -2053,6 +2095,29 @@ def create_app() -> FastAPI:
             raise HTTPException(403, "Только для владельца")
         return access
 
+    @app.get("/api/admin/mail")
+    def admin_mail(_owner: Access = Depends(owner_only)):
+        from app.partner_mail import mail_status
+        return mail_status()
+
+    @app.post("/api/admin/mail/test")
+    def admin_mail_test(owner: Access = Depends(owner_only), session: Session = Depends(get_session)):
+        from app.models import AuditEntry
+        from app.partner_mail import mail_status, send_test
+        from app.ratelimit import limiter
+
+        if not mail_status()["configured"]:
+            raise HTTPException(503, "Добавьте настройки почты в секреты сервера.")
+        if not limiter.allow(f"admin-mail:{owner.telegram_id}", 3, 600):
+            raise HTTPException(429, "Лимит тестовых писем исчерпан. Повторите через 10 минут.")
+        sent = send_test()
+        session.add(AuditEntry(actor=owner.telegram_id, action="mail.test", target=owner.telegram_id,
+                               detail="Провайдер принял письмо" if sent else "Ошибка отправки"))
+        session.commit()
+        if not sent:
+            raise HTTPException(502, "Не удалось отправить письмо. Проверьте доступ отправителя.")
+        return {"accepted": True}
+
     @app.get("/api/admin/audit")
     def audit_log(_owner: Access = Depends(owner_only), session: Session = Depends(get_session)):
         from app.models import AuditEntry
@@ -2067,21 +2132,23 @@ def create_app() -> FastAPI:
         return admin_snapshot(session)
 
     @app.post("/api/admin/partners/{partner_id}/approve")
-    def admin_partner_approve(partner_id: int, _staff: Access = Depends(owner_only), session: Session = Depends(get_session)):
+    def admin_partner_approve(partner_id: int, version: int = 0, _staff: Access = Depends(owner_only),
+                             session: Session = Depends(get_session)):
         from app.partners import admin_snapshot, review_partner
 
         try:
-            review_partner(session, partner_id, approve=True, actor=_staff.telegram_id)
+            review_partner(session, partner_id, approve=True, actor=_staff.telegram_id, expected_version=version)
         except ServiceError as error:
             _raise(error)
         return admin_snapshot(session)
 
     @app.post("/api/admin/partners/{partner_id}/reject")
-    def admin_partner_reject(partner_id: int, _staff: Access = Depends(owner_only), session: Session = Depends(get_session)):
+    def admin_partner_reject(partner_id: int, version: int = 0, _staff: Access = Depends(owner_only),
+                             session: Session = Depends(get_session)):
         from app.partners import admin_snapshot, review_partner
 
         try:
-            review_partner(session, partner_id, approve=False, actor=_staff.telegram_id)
+            review_partner(session, partner_id, approve=False, actor=_staff.telegram_id, expected_version=version)
         except ServiceError as error:
             _raise(error)
         return admin_snapshot(session)

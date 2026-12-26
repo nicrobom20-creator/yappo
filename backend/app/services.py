@@ -87,9 +87,12 @@ def is_premium(user: User, now: datetime | None = None) -> bool:
     return bool(user.premium_until and user.premium_until > current)
 
 
+def _is_telegram_id(telegram_id: int | None) -> bool:
+    return 0 < int(telegram_id or 0) < DEMO_ID_BASE
+
+
 def is_real_telegram(user: User) -> bool:
-    telegram_id = int(user.telegram_id or 0)
-    return 0 < telegram_id < DEMO_ID_BASE
+    return _is_telegram_id(user.telegram_id)
 
 
 def is_demo_guest(user: User) -> bool:
@@ -324,11 +327,15 @@ def _access_view(session: Session, user: User) -> dict | None:
 def get_or_create_user(
     session: Session,
     telegram_id: int,
-    username: str = "",
+    username: str | None = None,
     first_name: str = "",
     start_param: str = "",
     ip: str = "",
 ) -> tuple[User, bool]:
+    # Telegram entry points pass "" if the handle was removed. An ID-only
+    # lookup has no fresh profile information and leaves the handle unchanged.
+    if not _is_telegram_id(telegram_id):
+        username = ""
     user = session.scalar(select(User).where(User.telegram_id == telegram_id))
     granted = False
     created = False
@@ -367,7 +374,7 @@ def get_or_create_user(
             else:
                 user.referred_by_id = None
     elif user is not None:
-        if username:
+        if username is not None:
             user.username = username[:64]
         if first_name:
             user.first_name = first_name[:128]

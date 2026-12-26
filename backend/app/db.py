@@ -155,6 +155,11 @@ def _migrate_partners(engine, inspector=None, tables: set[str] | None = None) ->
     flag = "BOOLEAN NOT NULL DEFAULT FALSE" if dialect == "postgresql" else "INTEGER NOT NULL DEFAULT 0"
     when = "TIMESTAMP" if dialect == "postgresql" else "DATETIME"
     columns = {
+        "channel_url": "VARCHAR(160) NOT NULL DEFAULT ''",
+        "promotion": "VARCHAR(300) NOT NULL DEFAULT ''",
+        "submitted_at": when,
+        "require_verified_email": flag,
+        "application_number": "INTEGER NOT NULL DEFAULT 0",
         "email": "VARCHAR(255) DEFAULT ''",
         "phone": "VARCHAR(20) DEFAULT ''",
         "password_hash": "VARCHAR(255) DEFAULT ''",

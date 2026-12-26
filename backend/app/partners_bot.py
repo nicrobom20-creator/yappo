@@ -43,16 +43,14 @@ def create_dispatcher(base: str | None = None) -> Dispatcher:
     async def open_portal(message: Message, command: CommandObject):
         if message.chat.type != "private" or not message.from_user or message.chat.id != message.from_user.id:
             return
-        if command.command == "partner" and (command.args or "").strip():
-            return await cmd_partner(message, command)
         if command.command == "link" or not site.startswith("https://"):
             return await cmd_partner(message, CommandObject(command="cabinet"))
         await message.answer(
             "Партнёрская программа Yappo\n\n"
             "На сайте можно изучить условия и рассчитать доход. В кабинете — подать заявку, "
-            "создать ссылку и проверить начисления.\n\n"
+            "создать ссылку и проверить начисления. Почту и пароль вводите только в форме кабинета.\n\n"
             "Если кнопки не открываются, отправьте /link для входа в браузере.",
-            reply_markup=buttons(command.command == "cabinet" or command.args == "partner"),
+            reply_markup=buttons(command.command == "cabinet" or command.args == "partner" or bool(command.command == "partner" and command.args)),
         )
 
     @dispatcher.message()

@@ -593,7 +593,7 @@ async def cmd_promo(message: Message, command: CommandObject) -> None:
 async def cmd_partner(message: Message, command: CommandObject) -> None:
     if message.chat.type != "private" or message.from_user is None or message.chat.id != message.from_user.id:
         return
-    from app.partners import apply_for_program, cabinet_url, issue_login
+    from app.partners import cabinet_url, issue_login
     session = _session()
     try:
         user, _joined = get_or_create_user(
@@ -609,34 +609,16 @@ async def cmd_partner(message: Message, command: CommandObject) -> None:
         from app.models import Partner
 
         partner = session.scalar(select(Partner).where(Partner.user_id == user.id))
-        channel = (command.args or "").strip() if command.command == "partner" else ""
-        if command.command in {"start", "cabinet"} and (partner is None or partner.status in {"pending", "rejected"}):
+        if partner is None or partner.status in {"pending", "rejected"}:
             token = issue_login(session, user)
+            intro = ("Заявка на проверке. Статус можно посмотреть в кабинете."
+                     if partner and partner.status == "pending" else
+                     "Для заявки откройте кабинет. Укажите канал, почту и придумайте пароль. "
+                     "Не отправляйте пароль в чат.")
             await message.answer(
-                "Партнёрская программа Yappo. Заявка и её статус доступны в кабинете. "
-                "Ссылка для входа действует 20 минут. Не пересылай её.\n" + cabinet_url(token),
-                disable_web_page_preview=True,
+                intro + "\n\nСсылка для входа действует 20 минут. Не пересылайте её.\n" + cabinet_url(token),
+                disable_web_page_preview=True, protect_content=True,
             )
-            return
-        if partner is None or partner.status == "rejected":
-            if len(channel) < 2:
-                await message.answer(
-                    "Партнёрская программа Yappo: 50% чистой выручки с покупок по твоей ссылке.\n"
-                    "Чтобы оставить заявку, напиши название канала:\n"
-                    "/partner English Daily"
-                )
-                return
-            try:
-                apply_for_program(session, user, channel)
-            except ServiceError as error:
-                await message.answer(str(error.detail))
-                return
-            await message.answer(
-                "Заявку получили. Проверить статус — /partner."
-            )
-            return
-        if partner.status == "pending":
-            await message.answer("Заявка ещё на проверке. Проверить статус — /partner.")
             return
         if partner.status != "active":
             await message.answer("Кабинет сейчас закрыт. Если это ошибка, напиши в @vraelstudio.")
@@ -644,7 +626,7 @@ async def cmd_partner(message: Message, command: CommandObject) -> None:
         token = issue_login(session, user)
         await message.answer(
             "Кабинет партнёра. Ссылка одноразовая и живёт 20 минут.\n"
-            f"{cabinet_url(token)}", disable_web_page_preview=True
+            f"{cabinet_url(token)}", disable_web_page_preview=True, protect_content=True
         )
     finally:
         session.close()

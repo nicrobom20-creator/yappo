@@ -1,4 +1,4 @@
-"""Partner cabinet accounts: email or phone, bcrypt, lockout, cookie sessions.
+"""Partner accounts: email registration, legacy phone login, bcrypt and cookie sessions.
 
 Passwords are at least 12 characters and must not sit in the bundled top-10k list.
 Have I Been Pwned is checked by k-anonymity when the network answers; if it does
@@ -9,19 +9,21 @@ import hashlib
 import logging
 import re
 import secrets
-import smtplib
+import math
 from datetime import datetime, timedelta
-from email.message import EmailMessage
 from pathlib import Path
 
 import bcrypt
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.clock import naive_utc
 from app.config import get_settings
+from app.locking import locked_row
 from app.models import Partner, PartnerSession, User
+from app.partner_mail import send_email, smtp_configured
 from app.ratelimit import LOGIN_FAILS_BEFORE_LOCK
 
 log = logging.getLogger("yappo.partners.auth")
@@ -29,6 +31,7 @@ log = logging.getLogger("yappo.partners.auth")
 MIN_PASSWORD = 12
 LOCK_MINUTES = 15
 CODE_MINUTES = 15
+RESEND_SECONDS = 60
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _COMMON: set[str] | None = None
 
@@ -90,7 +93,7 @@ def hibp_pwned(password: str) -> bool | None:
 def password_error(password: str) -> str:
     if len((password or "").encode()) > 72:
         return "Пароль слишком длинный для текущего способа входа"
-    if len(password or "") < MIN_PASSWORD:
+    if len(password or "") < MIN_PASSWORD or not password.strip():
         return "Пароль должен быть не короче 12 символов"
     if password.lower() in _passwords() or password.strip().lower() in _passwords():
         return "Этот пароль слишком известный. Придумайте другой"
@@ -115,7 +118,8 @@ def password_matches(password: str, stored: str) -> bool:
 
 def normalize_email(value: str) -> str:
     email = (value or "").strip().lower()
-    if not _EMAIL.match(email) or len(email) > 255:
+    if (not _EMAIL.fullmatch(email) or len(email) > 255 or
+            any(not char.isprintable() or char in ',;<>[]():"\\' for char in email)):
         _fail(400, "Проверьте адрес почты")
     return email
 
@@ -155,7 +159,7 @@ def ton_ok(value: str) -> bool:
     return bool(re.fullmatch(r"-?[0-9]:[0-9a-fA-F]{64}", text))
 
 
-def _fail(status: int, detail: str):
+def _fail(status: int, detail: str | dict):
     from app.services import ServiceError
 
     raise ServiceError(status, detail)
@@ -170,31 +174,16 @@ def _new_code() -> str:
     return f"{secrets.randbelow(1_000_000):06d}"
 
 
-def smtp_configured() -> bool:
-    settings = get_settings()
-    return bool((settings.smtp_host or "").strip() and (settings.smtp_from or settings.smtp_user))
+def resend_after(partner: Partner) -> int:
+    if partner.email_verified or not partner.code_expires or partner.contact_purpose != "verify":
+        return 0
+    sent = partner.code_expires - timedelta(minutes=CODE_MINUTES)
+    return max(0, min(RESEND_SECONDS, math.ceil((sent - naive_utc()).total_seconds() + RESEND_SECONDS)))
 
 
-def send_email(to: str, subject: str, body: str) -> bool:
-    settings = get_settings()
-    if not smtp_configured():
-        log.warning("Partner mail disabled because SMTP is not configured")
-        return False
-    message = EmailMessage()
-    message["Subject"] = subject
-    message["From"] = settings.smtp_from or settings.smtp_user
-    message["To"] = to
-    message.set_content(body)
-    try:
-        with smtplib.SMTP(settings.smtp_host, int(settings.smtp_port or 587), timeout=10) as client:
-            client.starttls()
-            if settings.smtp_user:
-                client.login(settings.smtp_user, settings.smtp_password or "")
-            client.send_message(message)
-    except (OSError, smtplib.SMTPException):
-        log.warning("Partner mail could not be delivered")
-        return False
-    return True
+def verification_state(partner: Partner) -> dict:
+    return {"email_verification_required": bool(partner.require_verified_email and not partner.email_verified),
+            "resend_after": resend_after(partner)}
 
 
 def _shadow_user(session: Session, name: str) -> User:
@@ -221,71 +210,164 @@ def _shadow_user(session: Session, name: str) -> User:
     raise AssertionError
 
 
-def register_partner(session: Session, *, channel: str, password: str, email: str = "", phone: str = "", audience: int = 0) -> dict:
-    title = " ".join((channel or "").split())[:128]
-    if len(title) < 2:
-        _fail(400, "Напишите, как называется канал")
-    problem = password_error(password)
-    if problem:
-        _fail(400, problem)
-    email_n = normalize_email(email) if (email or "").strip() else ""
-    phone_n = normalize_phone(phone) if (phone or "").strip() else ""
-    if bool(email_n) == bool(phone_n):
-        _fail(400, "Укажите почту или телефон — что-то одно")
-    if email_n and session.scalar(select(Partner.id).where(Partner.email == email_n)):
-        _fail(409, "Такая почта уже зарегистрирована")
-    if phone_n and session.scalar(select(Partner.id).where(Partner.phone == phone_n)):
-        _fail(409, "Такой номер уже зарегистрирован")
-    user = _shadow_user(session, title)
-    partner = Partner(
-        user_id=user.id,
-        status="pending",
-        channel=title,
-        audience=max(0, int(audience or 0)),
-        email=email_n,
-        phone=phone_n,
-        password_hash=hash_password(password),
-    )
-    session.add(partner)
-    session.flush()
-    result = {"partner_id": partner.id, "channel": title}
-    if email_n:
-        code = _new_code()
-        partner.code_hash = _code_hash(code)
-        partner.code_expires = naive_utc() + timedelta(minutes=CODE_MINUTES)
-        partner.code_tries = 0
-        sent = send_email(email_n, "Код для Yappo", f"Код подтверждения: {code}\nОн действует 15 минут.")
-        result["need"] = "email" if sent or smtp_configured() else "owner"
-        if not sent:
-            result["hint"] = "Почта сейчас не отправляется. Заявку всё равно можно оставить — её одобрит владелец."
-    else:
-        token = secrets.token_urlsafe(18)
-        partner.contact_token = token
-        partner.contact_purpose = "verify"
-        partner.code_expires = naive_utc() + timedelta(minutes=CODE_MINUTES)
-        username = get_settings().bot_username.lstrip("@")
-        result["need"] = "phone"
-        result["link"] = f"https://t.me/{username}?start=pverify_{token}"
-    session.commit()
-    from app.partners import notify_owner, review_buttons
+def _channel_url(raw: str) -> str:
+    value = raw.strip()
+    if not value:
+        return ""
+    handle = r"([a-z][a-z0-9_]{3,31})"
+    pattern = "@" + handle if value.startswith("@") else r"(?:https://)?t\.me/" + handle + "/?"
+    found = re.fullmatch(pattern, value, re.ASCII | re.IGNORECASE)
+    if not found or len(raw) > 160:
+        _fail(400, "Укажите публичный канал в формате @name или https://t.me/name")
+    return "https://t.me/" + found[1]
 
-    notify_owner(f"Партнёрская заявка · {title}", review_buttons("pa", partner.id))
-    result["partner_id"] = partner.id
-    return result
+
+def has_credentials(partner: Partner) -> bool:
+    return bool(partner.password_hash and (partner.email or partner.phone))
+
+
+def _reserve_email(session: Session, email: str, existing: Partner | None) -> None:
+    # The legacy table permits multiple empty addresses. Serialize a normalized
+    # non-empty address across both signup paths, even when it has no row yet.
+    if session.get_bind().dialect.name == "postgresql":
+        digest = hashlib.sha256(("partner-email:" + email).encode()).digest()
+        session.execute(select(func.pg_advisory_xact_lock(int.from_bytes(digest[:8], "big", signed=True))))
+    condition = func.lower(Partner.email) == email
+    if existing is not None:
+        condition = condition & (Partner.id != existing.id)
+    if session.get_bind().dialect.name == "sqlite":
+        conflict = locked_row(session, Partner, condition)
+    else:
+        conflict = session.scalar(select(Partner.id).where(condition).limit(1))
+    if conflict is not None:
+        _fail(409, "Эта почта уже используется в другом кабинете. Войдите по паролю")
+
+
+def _arm_email_code(partner: Partner, purpose: str) -> str:
+    code = _new_code()
+    partner.code_hash = _code_hash(code)
+    partner.code_expires = naive_utc() + timedelta(minutes=CODE_MINUTES)
+    partner.code_tries = 0
+    partner.contact_purpose = purpose
+    partner.contact_token = ""
+    partner.pending_chat = None
+    return code
+
+
+def _send_confirmation(session: Session, partner: Partner, code: str) -> dict:
+    if send_email(partner.email, "Подтверждение почты Yappo", f"Код подтверждения: {code}\nОн действует 15 минут."):
+        return {"need": "email", **verification_state(partner)}
+    # Keep the application and retry timer. A failed delivery must not leave a usable code.
+    row = locked_row(session, Partner, Partner.id == partner.id)
+    if row and row.contact_purpose == "verify" and secrets.compare_digest(row.code_hash or "", _code_hash(code)):
+        row.code_hash = ""
+    session.commit()
+    return {"need": "owner", "hint": "Заявка сохранена. Письмо не отправлено. Запросите код позже.",
+            **verification_state(partner)}
+
+
+def submit_application(session: Session, user: User | None, *, channel: str, audience: int = 0,
+                       channel_url: str = "", promotion: str = "", email: str = "", password: str = "",
+                       phone: str = "") -> tuple[Partner, dict]:
+    """A signed-in application never looks up or switches the learner by email."""
+    from app.partners import notify_application
+    from app.services import is_real_telegram
+
+    title = " ".join(channel.split())
+    if not 2 <= len(title) <= 128 or "\x00" in title:
+        _fail(400, "Название канала должно содержать от 2 до 128 символов")
+    url = _channel_url(channel_url)
+    if (len(promotion) > 300 or "\x00" in promotion
+            or type(audience) is not int or not 0 <= audience <= 1_000_000_000):
+        _fail(400, "Проверьте размер аудитории и описание продвижения")
+    if phone:
+        _fail(400, "Для новой заявки укажите почту вместо телефона")
+    existing = None
+    if user is not None:
+        existing = session.scalar(select(Partner).where(Partner.user_id == user.id))
+        if existing and existing.status != "rejected":
+            return existing, {}
+        if existing is None and not is_real_telegram(user):
+            _fail(403, "Для новой заявки зарегистрируйте кабинет по почте или откройте бота в Telegram")
+
+    # Run the password checks and hashing before obtaining database locks.
+    set_credentials = existing is None or not has_credentials(existing)
+    if set_credentials:
+        email = normalize_email(email)
+        problem = password_error(password)
+        if problem:
+            _fail(400, problem)
+        stored = hash_password(password)
+    if user is not None:
+        if locked_row(session, User, User.id == user.id) is None:
+            _fail(401, "Войдите снова")
+        existing = locked_row(session, Partner, Partner.user_id == user.id)
+        if existing and existing.status != "rejected":
+            return existing, {}
+        if set_credentials != (existing is None or not has_credentials(existing)):
+            _fail(409, "Кабинет изменился. Обновите страницу")
+    if set_credentials:
+        _reserve_email(session, email, existing)
+    try:
+        if user is None:
+            user = _shadow_user(session, title)
+        if existing is None:
+            partner = Partner(user_id=user.id)
+            session.add(partner)
+        else:
+            partner = existing
+            partner.reviewed_at = None
+            partner.submitted_at = naive_utc()
+            partner.application_number = (partner.application_number or 1) + 1
+        partner.status = "pending"
+        partner.channel = title
+        partner.channel_url = url
+        partner.promotion = " ".join(promotion.split())
+        partner.audience = audience
+        if set_credentials:
+            partner.email = email
+            partner.password_hash = stored
+            partner.email_verified = False
+            partner.require_verified_email = True
+            code = _arm_email_code(partner, "verify")
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        _fail(409, "Кабинет уже существует. Обновите страницу")
+    # Never solicit an approval for a new, unverified address. The owner can
+    # still see the pending entry in the private queue if the email is delayed.
+    if not partner.require_verified_email or partner.email_verified:
+        notify_application(partner, user, repeat=existing is not None)
+    delivery = _send_confirmation(session, partner, code) if set_credentials else {}
+    return partner, delivery
+
+
+def register_partner(session: Session, *, channel: str, password: str, email: str = "", phone: str = "",
+                     audience: int = 0, channel_url: str = "", promotion: str = "") -> dict:
+    partner, delivery = submit_application(
+        session, None, channel=channel, password=password, email=email, phone=phone,
+        audience=audience, channel_url=channel_url, promotion=promotion,
+    )
+    return {"partner_id": partner.id, "channel": partner.channel, **delivery}
 
 
 def confirm_email(session: Session, partner: Partner, code: str) -> None:
-    if partner.contact_purpose == "reset" or not partner.email:
-        _fail(400, "У кабинета нет почты")
+    partner = locked_row(session, Partner, Partner.id == partner.id)
+    if not partner or partner.contact_purpose not in ("", "verify") or not partner.email or partner.email_verified:
+        _fail(400, "Нет активного подтверждения почты")
     _check_code(session, partner, code)
     partner.email_verified = True
-    partner.code_hash = ""
-    partner.code_expires = None
+    partner.contact_purpose = ""
+    should_notify = partner.require_verified_email and partner.status == "pending"
     session.commit()
+    if should_notify:
+        from app.partners import notify_application
+
+        notify_application(partner, session.get(User, partner.user_id), repeat=(partner.application_number or 1) > 1)
 
 
 def _check_code(session: Session, partner: Partner, code: str) -> None:
-    if (partner.code_tries or 0) >= 5 or not partner.code_hash or not partner.code_expires or partner.code_expires < naive_utc():
+    if (partner.code_tries or 0) >= 5 or not partner.code_hash or not partner.code_expires or partner.code_expires <= naive_utc():
         _fail(400, "Код уже не действует. Запросите новый")
     partner.code_tries = int(partner.code_tries or 0) + 1
     if not secrets.compare_digest(partner.code_hash, _code_hash((code or "").strip())):
@@ -295,19 +377,31 @@ def _check_code(session: Session, partner: Partner, code: str) -> None:
     partner.code_expires = None
 
 
-def login_partner(session: Session, login: str, password: str, now: datetime | None = None) -> Partner:
-    moment = naive_utc(now)
-    key = (login or "").strip()
-    partner = None
+def _login_target(session: Session, login: str) -> Partner | None:
+    """Never select an arbitrary account if historical credentials conflict."""
+    from app.services import ServiceError
+
+    key = login.strip()
+    if not key or "\x00" in key:
+        return None
     if "@" in key:
-        partner = session.scalar(select(Partner).where(Partner.email == key.lower()))
+        match = func.lower(Partner.email) == key.lower()
     else:
         try:
             phone = normalize_phone(key)
-        except Exception:
-            phone = ""
-        if phone:
-            partner = session.scalar(select(Partner).where(Partner.phone == phone))
+        except ServiceError:
+            return None
+        match = Partner.phone == phone
+    candidates = session.scalars(select(Partner.id).where(match).limit(2)).all()
+    if len(candidates) != 1:
+        return None
+    return locked_row(session, Partner, (Partner.id == candidates[0]) & match)
+
+
+def login_partner(session: Session, login: str, password: str, now: datetime | None = None, *,
+                  commit: bool = True) -> Partner:
+    moment = naive_utc(now)
+    partner = _login_target(session, login)
     if partner is not None and partner.locked_until and partner.locked_until > moment:
         _fail(429, "Вход временно закрыт после нескольких ошибок. Попробуйте позже")
     if partner is None or not password_matches(password, partner.password_hash or ""):
@@ -317,7 +411,8 @@ def login_partner(session: Session, login: str, password: str, now: datetime | N
         _fail(401, "Неверная почта, телефон или пароль")
     partner.failed_logins = 0
     partner.locked_until = None
-    session.commit()
+    if commit:
+        session.commit()
     return partner
 
 
@@ -363,30 +458,57 @@ def drop_session(session: Session, raw: str) -> None:
         session.commit()
 
 
-def request_email_code(session: Session, email: str, purpose: str) -> None:
-    partner = session.scalar(select(Partner).where(Partner.email == normalize_email(email)))
-    if partner is None:
-        return
-    code = _new_code()
-    partner.code_hash = _code_hash(code)
-    partner.code_expires = naive_utc() + timedelta(minutes=CODE_MINUTES)
-    partner.code_tries = 0
-    partner.contact_purpose = purpose
-    session.commit()
-    send_email(partner.email, "Код для Yappo", f"Код: {code}\nОн действует 15 минут.")
+def resend_verification(session: Session, partner: Partner) -> dict:
+    partner = locked_row(session, Partner, Partner.id == partner.id)
+    if not partner:
+        _fail(401, "Войдите снова")
+    if partner.email and not partner.email_verified:
+        wait = resend_after(partner)
+        if wait:
+            _fail(429, {"message": f"Новый код можно запросить через {wait} с", "resend_after": wait})
+        code = _arm_email_code(partner, "verify")
+        session.commit()
+        return _send_confirmation(session, partner, code)
+    if partner.phone and not partner.phone_verified:
+        return {"need": "phone", "link": phone_link(session, partner, "verify")}
+    return {}
+
+
+def _can_reset_by_email(session: Session, partner: Partner) -> bool:
+    # Preserve recovery for standalone website accounts. An address entered
+    # from Telegram cannot control the attached cabinet until confirmed.
+    return bool(partner.email_verified or session.scalar(select(User.id).where(
+        User.id == partner.user_id, User.telegram_id < 0, User.email.is_(None))))
+
+
+def request_password_reset(session: Session, login: str) -> dict:
+    partner = _login_target(session, login)
+    if "@" in login:
+        if partner and _can_reset_by_email(session, partner):
+            code = _arm_email_code(partner, "reset-email")
+            session.commit()
+            send_email(partner.email, "Сброс пароля Yappo", f"Код: {code}\nОн действует 15 минут.")
+        return {"need": "email"}
+    if not partner:
+        return {"need": "phone"}
+    return {"need": "phone", "link": phone_link(session, partner, "reset")}
 
 
 def reset_with_code(session: Session, login: str, code: str, password: str) -> None:
     problem = password_error(password)
     if problem:
         _fail(400, problem)
-    partner = session.scalar(select(Partner).where(Partner.email == (login or "").strip().lower()))
+    partner = _login_target(session, login)
     if partner is None:
-        try:
-            partner = session.scalar(select(Partner).where(Partner.phone == normalize_phone(login)))
-        except Exception:
-            partner = None
-    if partner is None or partner.contact_purpose != "reset":
+        _fail(400, "Код не подошёл")
+    if "@" in login:
+        # Old email-only challenges used the same purpose as phone resets.
+        valid = (partner.contact_purpose == "reset-email"
+                 or (partner.contact_purpose == "reset" and not partner.phone))
+        valid = valid and _can_reset_by_email(session, partner)
+    else:
+        valid = partner.contact_purpose == "reset" and partner.phone_verified
+    if not valid:
         _fail(400, "Код не подошёл")
     _check_code(session, partner, code)
     partner.password_hash = hash_password(password)
@@ -394,7 +516,6 @@ def reset_with_code(session: Session, login: str, code: str, password: str) -> N
     partner.contact_token = ""
     partner.pending_chat = None
     partner.contact_purpose = ""
-    partner.code_hash = ""
     partner.failed_logins = 0
     partner.locked_until = None
     session.commit()
@@ -403,6 +524,7 @@ def reset_with_code(session: Session, login: str, code: str, password: str) -> N
 def phone_link(session: Session, partner: Partner, purpose: str) -> str:
     token = secrets.token_urlsafe(18)
     partner.contact_token = token
+    partner.pending_chat = None
     partner.code_expires = naive_utc() + timedelta(minutes=CODE_MINUTES)
     partner.code_hash = ""
     partner.contact_purpose = purpose

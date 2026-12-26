@@ -8,7 +8,8 @@ import traceback
 
 QA = Path(__file__).resolve().parent
 JOURNEYS = (
-    "checkout", "compatibility", "partner_portal", "companions", "studio_assets",
+    "checkout", "compatibility", "partner_portal", "partner_motion", "partner_application", "admin_panel",
+    "companions", "studio_assets",
     "music", "quiet_voice", "mobile", "placement", "daily", "cities", "voice",
     "call_latency", "call_stream", "handsfree", "continuous_call", "lesson_states", "styles", "lesson_coach",
     "course_pace", "review", "route_preview", "conversation", "open_practice", "chat_recorder",

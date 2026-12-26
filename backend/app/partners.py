@@ -320,43 +320,34 @@ def _ru_date(moment: datetime | None) -> str:
     return f"{moment.day} {months[moment.month - 1]}"
 
 
-def apply_for_program(session: Session, user: User, channel: str, audience: int = 0) -> Partner:
-    title = " ".join((channel or "").split())[:128]
-    if len(title) < 2:
-        _fail(400, "Напиши, как называется канал")
-    existing = session.scalar(select(Partner).where(Partner.user_id == user.id))
-    if existing is not None:
-        if existing.status == "rejected":
-            existing.status = "pending"
-            existing.channel = title
-            existing.audience = max(0, int(audience or 0))
-            existing.reviewed_at = None
-            session.commit()
-            notify_owner(f"Повторная заявка · {title}", review_buttons("pa", existing.id))
-            return existing
-        return existing
-    row = Partner(
-        user_id=user.id,
-        status="pending",
-        channel=title,
-        audience=max(0, int(audience or 0)),
+def apply_for_program(session: Session, user: User, channel: str, audience: int = 0, *,
+                      email: str = "", password: str = "", phone: str = "", channel_url: str = "",
+                      promotion: str = "", delivery: dict | None = None) -> Partner:
+    from app.partner_auth import submit_application
+
+    partner, outcome = submit_application(
+        session, user, channel=channel, audience=audience, email=email, password=password, phone=phone,
+        channel_url=channel_url, promotion=promotion,
     )
-    session.add(row)
-    session.commit()
-    notify_owner(f"Партнёрская заявка · {title}", review_buttons("pa", row.id))
-    return row
+    if delivery is not None:
+        delivery.update(outcome)
+    return partner
 
 
 def review_partner(session: Session, partner_id: int, *, approve: bool, actor: int,
-                   now: datetime | None = None) -> Partner:
+                   now: datetime | None = None, expected_version: int | None = None) -> Partner:
     partner = locked_row(session, Partner, Partner.id == partner_id)
     if partner is None:
         _fail(404, "Заявка не найдена")
+    if expected_version is not None and (partner.application_number or 1) != (expected_version or 1):
+        _fail(409, "Заявка подавалась повторно. Открой последнюю версию.")
     decision = "active" if approve else "rejected"
     if partner.status == decision:
         return partner
     if partner.status != "pending":
         _fail(409, "Заявка уже рассмотрена. Обнови список.")
+    if approve and partner.require_verified_email and not partner.email_verified:
+        _fail(409, "Сначала заявитель должен подтвердить почту кодом. Затем обновите данные.")
     partner.status = decision
     partner.reviewed_at = naive_utc(now)
     if approve and not session.scalar(select(PartnerLink.id).where(PartnerLink.partner_id == partner.id)):
@@ -542,19 +533,30 @@ def review_buttons(kind: str, item_id: int) -> list:
              {"text": "Отклонить", "callback_data": f"{kind}:no:{item_id}"}]]
 
 
-def notify_owner(text: str, buttons: list | None = None) -> None:
+def notify_application(partner: Partner, user: User, *, repeat=False):
+    from app.partner_review import render_application
+    text, buttons = render_application(partner, user, repeat=repeat)
+    notify_owner(text, buttons, application=True)
+
+
+def notify_owner(text: str, buttons: list | None = None, *, application=False) -> None:
     settings = get_settings()
     token = (settings.admin_bot_token or "").strip()
-    chat = int(settings.owner_telegram_id or settings.admin_telegram_id or 0)
-    if not token or not chat:
+    # Applicant contact details belong exclusively in the owner's private chat.
+    chat = int(settings.owner_telegram_id or (0 if application else settings.admin_telegram_id) or 0)
+    if not token or chat <= 0:
         return
     try:
-        httpx.post(
+        response = httpx.post(
             f"https://api.telegram.org/bot{token}/sendMessage",
-            json={"chat_id": chat, "text": text[:500],
+            json={"chat_id": chat, "text": text if application else text[:500],
+                  "protect_content": True, "link_preview_options": {"is_disabled": True},
+                  **({"parse_mode": "HTML"} if application else {}),
                   **({"reply_markup": {"inline_keyboard": buttons}} if buttons else {})},
             timeout=8,
         )
+        if response.status_code >= 400:
+            log.warning("partner notice not delivered (HTTP %d)", response.status_code)
     except httpx.HTTPError as error:
         log.warning("partner notify failed (%s)", type(error).__name__)
 
@@ -586,22 +588,29 @@ def mask_requisites(method: str, raw: str) -> str:
 
 
 def partner_view(session: Session, user: User, now: datetime | None = None) -> dict:
+    from app.partner_auth import has_credentials, smtp_configured, verification_state
+
     moment = naive_utc(now)
     partner = session.scalar(select(Partner).where(Partner.user_id == user.id))
     settings = get_settings()
     offer = public_offer()
     if partner is None:
-        return {"status": "", "offer": offer}
+        return {"status": "", "offer": offer, "has_credentials": False, "channel_url": "",
+                "promotion": "", "smtp": smtp_configured()}
     box = balances(session, partner.id, moment)
     links = session.scalars(select(PartnerLink).where(PartnerLink.partner_id == partner.id).order_by(PartnerLink.id)).all()
     return {
         "status": partner.status,
         "channel": partner.channel,
+        "channel_url": partner.channel_url or "",
+        "promotion": partner.promotion or "",
+        "has_credentials": has_credentials(partner),
+        **verification_state(partner),
         "email": partner.email or "",
         "phone": partner.phone or "",
         "email_verified": bool(partner.email_verified),
         "phone_verified": bool(partner.phone_verified),
-        "smtp": bool((settings.smtp_host or "").strip()),
+        "smtp": smtp_configured(),
         "audience": partner.audience or 0,
         "audience_tier": partner.audience_tier or "",
         "tier": _audience_tier(partner),
@@ -733,22 +742,36 @@ def dashboard(session: Session, user: User, start: datetime, end: datetime) -> d
 
 
 def admin_snapshot(session: Session, now: datetime | None = None) -> dict:
+    from app.partner_review import application_facts
+    from sqlalchemy.orm import load_only
+
+    def admin_mask(method: str, raw: str) -> str:
+        # Keep the method tied to this request. A card also has >= 10 digits.
+        value = (raw or "").strip()
+        if method == "ton":
+            return f"TON · {mask_requisites(method, value)}" if len(value) > 10 else ""
+        digits = re.sub(r"\D", "", value)
+        if len(digits) < 10:
+            return ""
+        if method == "sbp" or len(digits) in {10, 11}:
+            return f"СБП · •••• {digits[-4:]}"
+        return f"Карта · •••• {digits[-4:]}"
+
     moment = naive_utc(now)
-    partners = session.scalars(select(Partner).order_by(Partner.id.desc())).all()
+    partners = session.execute(
+        select(Partner, User).options(load_only(User.id, User.username, User.public_id, User.first_name, User.telegram_id))
+        .outerjoin(User, User.id == Partner.user_id).order_by(Partner.id.desc())
+    ).all()
+    counts = dict(session.execute(
+        select(User.partner_id, func.count()).where(User.partner_id.is_not(None)).group_by(User.partner_id)
+    ).all())
+    channels = {partner.id: partner.channel for partner, _ in partners}
     rows = []
     revenue = Decimal("0")
     owed = Decimal("0")
     held = Decimal("0")
-    for partner in partners:
-        user = session.get(User, partner.user_id)
+    for partner, user in partners:
         box = balances(session, partner.id, moment)
-        signups = session.scalar(select(func.count()).select_from(User).where(User.partner_id == partner.id)) or 0
-        purchases = session.scalar(
-            select(func.count()).select_from(PartnerAccrual).where(
-                PartnerAccrual.partner_id == partner.id,
-                PartnerAccrual.status != "cancelled",
-            )
-        ) or 0
         gross = session.scalars(
             select(PartnerAccrual).where(PartnerAccrual.partner_id == partner.id, PartnerAccrual.status != "cancelled")
         ).all()
@@ -759,36 +782,45 @@ def admin_snapshot(session: Session, now: datetime | None = None) -> dict:
         rows.append({
             "id": partner.id,
             "channel": partner.channel,
-            "username": (user.username if user else "") or "",
+            **application_facts(partner, user),
+            "audience_tier": partner.audience_tier or "",
+            "tier": _audience_tier(partner),
             "audience": partner.audience or 0,
             "status": partner.status,
             "frozen": bool(partner.payouts_frozen),
             "fraud_note": partner.fraud_note or "",
-            "signups": int(signups),
-            "purchases": int(purchases),
+            "signups": counts.get(partner.id, 0),
+            "purchases": len(gross),
             "revenue": _q(gross_sum),
             "owed": box["available"],
             "held": box["held"],
             "method": partner.payout_method or "",
-            "mask": mask_requisites(partner.payout_method, partner.payout_requisites),
+            "mask": admin_mask(partner.payout_method, partner.payout_requisites),
         })
-    payouts = session.scalars(select(PartnerPayout).order_by(PartnerPayout.id.desc()).limit(40)).all()
+    # Limit history only. Both requested and approved payouts reserve funds
+    # until closed, even if a newer batch has already been paid.
+    open_statuses = ("requested", "approved")
+    is_open = PartnerPayout.status.in_(open_statuses)
+    recent_closed = select(PartnerPayout.id).where(~is_open).order_by(PartnerPayout.id.desc()).limit(40)
+    payouts = session.scalars(
+        select(PartnerPayout).where(is_open | PartnerPayout.id.in_(recent_closed))
+        .order_by(is_open.desc(), PartnerPayout.id.desc())
+    ).all()
     payout_rows = []
     for item in payouts:
-        partner = session.get(Partner, item.partner_id)
         payout_rows.append({
             "id": item.id,
-            "channel": partner.channel if partner else "",
+            "channel": channels.get(item.partner_id, ""),
             "amount": item.amount,
             "method": item.method,
-            "mask": mask_requisites(item.method, item.requisites),
+            "mask": admin_mask(item.method, item.requisites),
             "status": item.status,
             "created_at": item.created_at.isoformat() if item.created_at else "",
             "paid_at": item.paid_at.date().isoformat() if item.paid_at else "",
         })
     pending = sum(1 for row in rows if row["status"] == "pending")
     active = sum(1 for row in rows if row["status"] == "active")
-    open_payouts = sum(1 for item in payouts if item.status == "requested")
+    open_payouts = sum(1 for item in payouts if item.status in open_statuses)
     settings = get_settings()
     return {
         "summary": {

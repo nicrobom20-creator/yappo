@@ -1,19 +1,20 @@
 import {
-  AdditiveBlending, BoxGeometry, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Group,
+  AdditiveBlending, BoxGeometry, BufferGeometry, Color, Float32BufferAttribute, Group,
   IcosahedronGeometry, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, Object3D, OrthographicCamera,
   PlaneGeometry, Scene, ShaderMaterial, TextureLoader, TorusKnotGeometry, WebGLRenderer,
 } from "three";
 
 // A softly bevelled strip catches the studio lights along both edges.
-function band() {
+function band(segments: number) {
   const shape = [[-.045,-.019],[-.038,-.025],[.036,-.025],[.046,-.016],[.046,.016],[.036,.025],[-.038,.025],[-.045,.019]];
   const vertices: number[] = [], indices: number[] = [];
-  for (let i=0; i<128; ++i) {
-    const t=i*Math.PI/64;
+  const stride=shape.length, count=segments*stride;
+  for (let i=0; i<segments; ++i) {
+    const t=i*2*Math.PI/segments;
     shape.forEach(([r,z], j) => {
       vertices.push((1+r)*Math.cos(t), (1+r)*Math.sin(t), z);
-      const a=i*8+j, c=i*8+(j+1)%8;
-      indices.push(a,(a+8)%1024,c,c,(a+8)%1024,(c+8)%1024);
+      const a=i*stride+j, c=i*stride+(j+1)%stride;
+      indices.push(a,(a+stride)%count,c,c,(a+stride)%count,(c+stride)%count);
     });
   }
   const geo=new BufferGeometry();
@@ -95,12 +96,15 @@ export function sphere(canvas: HTMLCanvasElement) {
   const ready={value:0};
   const glass = new TextureLoader().load("/partners-art/core.webp", () => { ready.value=1; });
   const finish=(crystal:number)=>new ShaderMaterial({
-    vertexShader,fragmentShader,side:DoubleSide,uniforms:{time,heat,ready,glass:{value:glass},crystal:{value:crystal}},
+    vertexShader,fragmentShader,uniforms:{time,heat,ready,glass:{value:glass},crystal:{value:crystal}},
   });
   const metal=finish(0), pearl=finish(1);
-  const strips=new InstancedMesh(band(),metal,14);
+  // These meshes are closed. Cull their back faces and keep sub-pixel bevels
+  // without drawing the desktop mesh in the small balance widget.
+  const compact=canvas.clientWidth<540;
+  const strips=new InstancedMesh(band(compact ? 48 : 72),metal,14);
   shell.add(strips);
-  const gem=new IcosahedronGeometry(.379,9);
+  const gem=new IcosahedronGeometry(.379,compact ? 6 : 9);
   const points=gem.getAttribute("position");
   for(let i=0;i<points.count;i++){
     const x=points.getX(i), y=points.getY(i), z=points.getZ(i);
@@ -109,9 +113,9 @@ export function sphere(canvas: HTMLCanvasElement) {
   }
   gem.computeVertexNormals();
   core.add(new Mesh(gem,finish(2)));
-  const strands=new Mesh(new TorusKnotGeometry(.329,.036,288,9,5,7),pearl);
+  const strands=new Mesh(new TorusKnotGeometry(.329,.036,compact ? 160 : 224,6,5,7),pearl);
   core.add(strands);
-  const cage=new Mesh(new TorusKnotGeometry(.373,.012,320,7,8,11),metal);
+  const cage=new Mesh(new TorusKnotGeometry(.373,.012,compact ? 176 : 240,5,8,11),metal);
   core.add(cage);
   const ticks=new InstancedMesh(new BoxGeometry(1,1,1),new MeshBasicMaterial(),168);
   ticks.frustumCulled=strips.frustumCulled=false;
@@ -120,7 +124,7 @@ export function sphere(canvas: HTMLCanvasElement) {
   scene.add(light,heart);
   const shines=[halo("#ffeeff",.45),halo("#ab83ff",.7),halo("#ff519d",.83)];
   shell.add(...shines);
-  const item=new Object3D(),tmp=new Matrix4(), color=new Color();
+  const item=new Object3D(),tmp=new Matrix4(), orbit=new Matrix4(), color=new Color();
   function draw(t:number,phase:number,turn:number,tilt:number) {
     const open=Math.min(phase,1), spread=Math.max(0,phase-1);
     time.value=t;
@@ -149,6 +153,7 @@ export function sphere(canvas: HTMLCanvasElement) {
     });
     const azimuth= -.18+.55*open + .057*Math.cos(t*.32);
     const inclination=.34+.07*Math.sin(t*.4)+open*.47;
+    orbit.makeRotationZ(azimuth).multiply(tmp.makeRotationX(inclination));
     for(let i=0;i<ticks.count;i++){
       const k=i/ticks.count, a=k*2*Math.PI;
       const amp=.04+.22*Math.pow(.5+.5*Math.sin(7*a+t*1.27)*Math.cos(2*a-t*.53),2);
@@ -157,10 +162,7 @@ export function sphere(canvas: HTMLCanvasElement) {
       item.rotation.set(0,-a,0);
       item.scale.set(.022-spread*.011,h,.021);
       item.updateMatrix();
-      tmp.makeRotationX(inclination);
-      item.matrix.premultiply(tmp);
-      tmp.makeRotationZ(azimuth);
-      item.matrix.premultiply(tmp);
+      item.matrix.premultiply(orbit);
       if(spread>0){
         const e=item.matrix.elements;
         item.matrix.setPosition(e[12]*(1-spread)+(k-.5)*3.29*spread,e[13]*(1-spread)+(-1.16+h*.5)*spread,e[14]*(1-spread));
@@ -175,9 +177,11 @@ export function sphere(canvas: HTMLCanvasElement) {
   }
   return {
     draw,
-    resize(w:number,h:number) {
-      const dpr=Math.min(devicePixelRatio,1.65,1440/w);
-      renderer.setSize(Math.round(w*dpr),Math.round(h*dpr),false);
+    resize(w:number,h:number,level:number) {
+      const dpr=Math.min(devicePixelRatio,[1.65,1.3,1][level],[1152,768,512][level]/w);
+      const width=Math.round(w*dpr), height=Math.round(h*dpr);
+      // setSize also discards the existing drawing buffer on a no-op resize.
+      if (canvas.width!==width || canvas.height!==height) renderer.setSize(width,height,false);
     },
     dispose(){
       scene.traverse(obj=>{

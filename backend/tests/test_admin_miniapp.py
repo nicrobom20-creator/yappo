@@ -84,6 +84,14 @@ def test_publish_uses_the_admin_bot_and_is_logged(client, monkeypatch):
     empty = client.post("/api/admin/channel/publish", headers=headers, data={"text": "  "})
     assert empty.status_code == 400
 
+    for action in ("preview", "publish"):
+        overflow = client.post(
+            "/api/admin/channel/" + action, headers=headers, data={"text": "Я" * 1001},
+            files={"photo": ("pic.jpg", b"jpeg-bytes", "image/jpeg")},
+        )
+        assert overflow.status_code == 400
+    assert not seen
+
     preview = client.post("/api/admin/channel/preview", headers=headers, data={"text": "Черновик"})
     assert preview.status_code == 200, preview.text
     assert seen[-1]["method"] == "sendMessage"
@@ -119,3 +127,42 @@ def test_publish_uses_the_admin_bot_and_is_logged(client, monkeypatch):
     denied = client.post("/api/admin/channel/publish", headers=stranger_headers, data={"text": "нет"})
     assert denied.status_code == 403
     assert denied.json()["detail"] == "Нет доступа"
+
+
+def test_mail_check_limited_to_owner_and_only_configured_sender(client, monkeypatch):
+    from app import partner_mail
+    from app.models import Admin, AuditEntry
+    from app.db import SessionLocal
+
+    cfg = get_settings()
+    monkeypatch.setattr(cfg, "owner_telegram_id", 551155)
+    monkeypatch.setattr(cfg, "admin_bot_token", ADMIN)
+    for field in ("gmail_client_id", "gmail_client_secret", "gmail_refresh_token"):
+        monkeypatch.setattr(cfg, field, "test-secret-value")
+    monkeypatch.setattr(cfg, "gmail_from", "private@example.test")
+    with SessionLocal() as db:
+        db.add(Admin(telegram_id=551156))
+        db.commit()
+
+    def login(tg):
+        result = client.post("/api/auth/admin", json={"init_data": signed_init(user_id=tg, token=ADMIN)})
+        return {"Authorization": "Bearer " + result.json()["token"]}
+
+    owner, helper = login(551155), login(551156)
+    out = []
+    monkeypatch.setattr(partner_mail, "send_email", lambda *args: out.append(args) or True)
+    path = "/api/admin/mail"
+    assert client.get(path, headers=helper).status_code == 403
+    assert client.post(path + "/test", headers=helper).status_code == 403
+    info = client.get(path, headers=owner)
+    assert info.json() == {"configured": True, "provider": "Gmail API", "mask": "p•••@example.test"}
+    assert not out
+    for _ in range(3):
+        assert client.post(path + "/test", headers=owner, json={"to": "other@example.test"}).is_success
+    assert [row[0] for row in out] == ["private@example.test"] * 3
+    assert client.post(path + "/test", headers=owner).status_code == 429
+    with SessionLocal() as db:
+        assert db.query(AuditEntry).filter_by(action="mail.test", actor=551155).count() == 3
+    monkeypatch.setattr(cfg, "gmail_refresh_token", "")
+    assert not client.get(path, headers=owner).json()["configured"]
+    assert client.post(path + "/test", headers=owner).status_code == 503
