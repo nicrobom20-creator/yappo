@@ -19,8 +19,8 @@ def run(browser):
         content_type="application/javascript", body="""
         window.handlers = {};
         window.Telegram = {WebApp:{ready(){},expand(){},platform:"unknown",initData:"",
-          onEvent(event, fn){ window.handlers[event]=fn; },
-          offEvent(event, fn){ if(window.handlers[event]===fn) delete window.handlers[event]; }
+          onEvent(event, fn){ (window.handlers[event] ||= new Set()).add(fn); },
+          offEvent(event, fn){ window.handlers[event]?.delete(fn); }
         }};
         """))
     sound = tone(2)
@@ -61,7 +61,7 @@ def run(browser):
         p.wait_for_function("value => loops.at(-1)?.context.state === value", arg=value)
 
     for event, after in (("deactivated", "suspended"), ("activated", "running")):
-        p.evaluate("name => window.handlers[name]()", event)
+        p.evaluate("name => [...window.handlers[name]].forEach(fn => fn())", event)
         state(after)
     if folder := os.getenv("YAPPO_SHOTS"):
         p.screenshot(path=str(Path(folder) / "Map.png"))

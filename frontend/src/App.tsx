@@ -1,3 +1,4 @@
+import { PracticeSession } from "./lib/conversation";
 import { useMinimal } from "./lib/presentation";
 import { AnimatePresence, motion } from "framer-motion";
 import { lazy, Suspense, useEffect, useLayoutEffect, type ReactNode } from "react";
@@ -37,8 +38,8 @@ const ChestScreen = lazy(() => import("./screens/ChestScreen").then((m) => ({ de
 const CertificateScreen = lazy(() => import("./screens/CertificateScreen").then((m) => ({ default: m.CertificateScreen })));
 const CreatorScreen = lazy(() => import("./screens/CreatorScreen").then((m) => ({ default: m.CreatorScreen })));
 const GamesScreen = lazy(() => import("./screens/GamesScreen").then((m) => ({ default: m.GamesScreen })));
-const PetScreen = lazy(() => import("./screens/FeatureScreens").then((m) => ({ default: m.PetScreen })));
-const RescueScreen = lazy(() => import("./screens/FeatureScreens").then((m) => ({ default: m.RescueScreen })));
+const PetScreen = lazy(() => import("./screens/PetScreen").then((m) => ({ default: m.PetScreen })));
+const RescueScreen = lazy(() => import("./screens/RescueScreen").then((m) => ({ default: m.RescueScreen })));
 const MistakesScreen = lazy(() => import("./screens/FeatureScreens").then((m) => ({ default: m.MistakesScreen })));
 const PostcardScreen = lazy(() => import("./screens/FeatureScreens").then((m) => ({ default: m.PostcardScreen })));
 const GiftScreen = lazy(() => import("./screens/FeatureScreens").then((m) => ({ default: m.GiftScreen })));
@@ -53,6 +54,7 @@ export function App() {
   const { reduced } = useMotionPreference();
   const navigate = useNavigate();
   useEffect(connectMusic, []);
+  useLayoutEffect(() => { window.scrollTo(0, 0); }, [location.pathname]);
   useLayoutEffect(() => {
     setMusicScene(ready && user?.onboarded ? location.pathname : "");
   }, [location.pathname, ready, user?.onboarded]);
@@ -166,18 +168,17 @@ export function App() {
 
   return (
     <div className={`night mx-auto min-h-dvh max-w-[480px] overflow-x-hidden bg-ink ${minimal ? "minimal" : ""} ${reduced ? "less-motion" : ""} ${user.kids_mode ? "kids" : ""}`}>
-      <AnimatePresence mode="wait">
+      <PracticeSession key={user.id + "/" + user.language}>
         <motion.div
           key={location.pathname}
-          initial={reduced ? false : { opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={reduced ? { opacity: 1 } : { opacity: 0, y: -8 }}
-          transition={{ duration: reduced ? 0 : 0.28, ease: "easeOut" }}
+          initial={reduced || minimal ? false : { opacity: 0.6 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.14, ease: "easeOut" }}
         >
           <Suspense fallback={<Splash label="Открываем…" />}>{element}</Suspense>
         </motion.div>
-      </AnimatePresence>
-      {!hideNav && <BottomNav />}
+        {!hideNav && <BottomNav />}
+      </PracticeSession>
       <AnimatePresence>
         {toast && (
           <motion.div

@@ -1,0 +1,96 @@
+.night .welcome,.night .welcome-flow {
+  --wall:#0b1129; --ink-light:#bdcbe5; --line:#3a4866; --raised-soft:#16203d; --fresh:#7af2b8;
+  position:relative; isolation:isolate; min-height:var(--tg-viewport-stable-height,100dvh);
+  background:var(--wall); color:#f5f8ff; font:500 16px/1.4 Onest,sans-serif;
+}
+.night.minimal :is(.welcome,.welcome-flow) {
+  --wall:var(--paper); --ink-light:var(--soft); --line:var(--rule); --raised-soft:var(--raised); --fresh:var(--mint);
+}
+.night .welcome,.welcome-steps {
+  padding-top:max(15px,env(safe-area-inset-top)); padding-inline:clamp(17px,5vw,25px);
+}
+.arrival-sky {
+  position:absolute; z-index:-1; inset:0 0 auto; height:clamp(205px,38dvh,355px);
+  background:linear-gradient(to bottom,#0b102970,#0b10296e 35%,#0b1129 99%),
+    linear-gradient(90deg,#090f26ad,transparent),url(/journey/night.webp) center 42% / cover;
+}
+.welcome-hello { display:flex; align-items:center; justify-content:space-between; }
+.welcome-hello b { font:740 clamp(31px,9vw,44px)/1.2 Unbounded,sans-serif; letter-spacing:-1.6px; }
+.welcome-hello p { color:#e4eeff; font-size:17px; margin-top:5px; }
+.hello-guide { width:clamp(89px,18dvh,167px); aspect-ratio:1; flex:none; }
+.welcome-hello .hello-guide { margin-right:-9px; }
+.night .age-screen.welcome h1 { font:680 clamp(26px,7.3vw,34px)/1.14 Onest,sans-serif; letter-spacing:-.7px; margin:17px 0 7px; }
+.welcome .fine { font:445 14px/1.45 Onest,sans-serif; color:var(--ink-light); max-width:35ch; margin:0; }
+.night .welcome .age-choice {
+  font:660 17px/1.3 Onest,sans-serif; min-height:50px; background:var(--raised-soft); border:1px solid var(--line); border-radius:15px;
+}
+.night .welcome .age-choice.is-on { background:#153d3f; color:var(--fresh); border-color:currentColor; box-shadow:none; }
+.welcome-permissions { padding-block:21px 5px; }
+.welcome-permissions .checks { align-items:flex-start; margin:0!important; padding:11px 0; gap:12px; border-top:1px solid #e8f4ff1a; }
+.welcome-permissions .checks label { font-size:15px; font-weight:460; line-height:1.36; cursor:pointer; }
+.welcome-permissions .checks a { color:#a4d8ff; }
+.welcome-permissions .checks button { position:relative; border-color:#758aa6; border-width:1.5px; margin-top:1px; border-radius:8px; }
+.welcome-permissions .checks button::after { position:absolute; content:""; inset:-10px -8px; }
+.welcome-permissions .checks .is-on { background:var(--fresh); border-color:var(--fresh); }
+.night .welcome .nw-go { min-height:52px; margin:11px 0; font-size:17px; }
+.night .welcome .nw-go:disabled { background:#283651; color:#b0bdd2; box-shadow:none; }
+.night .welcome .nw-ghost { margin:0; padding:0; min-height:44px; background:none; border:none; font-size:15px; color:var(--fresh); }
+.welcome .fine:last-child { padding-top:11px; font-size:13px; max-width:100%; }
+.minimal .welcome-hello .hello-guide { width:90px; }
+.minimal .welcome-hello p { color:var(--ink-light); }
+.welcome-steps { display:flex; flex-direction:column; min-height:100dvh; }
+.welcome-position { display:flex; gap:13px; align-items:center; }
+.welcome-position button { min-width:44px; min-height:44px; margin-left:-10px; display:grid; place-items:center; }
+.welcome-position .onb-progress { flex:1; margin:0; gap:4px; }
+.welcome-position .onb-progress i { background:#3a4b67; height:5px; }
+.welcome-position .onb-progress .is-on { background:var(--fresh); }
+.welcome-position span { font-size:14px; color:#e5eefe; }
+.welcome-prompt { margin:12px 0 19px; display:flex; align-items:center; gap:10px; }
+.welcome-prompt .hello-guide { width:clamp(74px,12.4dvh,112px); }
+.welcome-prompt h1 { font:670 clamp(19px,5vw,23px)/1.22 Onest,sans-serif; letter-spacing:-.4px; text-wrap:pretty; overflow-wrap:anywhere; }
+.welcome-flow:is([data-phase=langs],[data-phase=quiz],[data-phase=trial],[data-phase=account]) h1 { font-size:17px; font-weight:560; line-height:1.34; }
+.welcome-steps .pace-intro { color:var(--ink-light); margin:0 0 7px; }
+.welcome-languages { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.welcome-languages .style-pick { grid-column:1/-1; margin-bottom:11px; }
+.welcome-languages .style-pick button { font-size:clamp(13px,3.8vw,16px); }
+.night .welcome-options .choice-btn {
+  background:var(--raised-soft); border:1px solid var(--line); color:inherit; border-radius:16px;
+  min-height:52px; box-shadow:none; line-height:1.32; font-size:16px;
+}
+.night .welcome-options .choice-on { color:var(--fresh); background:#15363c; border-color:var(--fresh); }
+.welcome-languages .language-item { position:relative; text-align:left; padding:14px 13px; }
+.welcome-languages .language-item span span:first-child { font-size:16px; font-weight:650; }
+.welcome-languages .language-item span span:last-child { color:var(--ink-light); font-size:13px; }
+.welcome-languages .language-item small { font-size:11px; position:absolute; right:9px; bottom:14px; }
+.welcome-actions { display:grid; gap:8px; margin-top:auto; padding-top:24px; }
+.welcome-actions button { min-height:44px; }
+.welcome-actions button.flat-btn { min-height:51px; }
+.welcome-actions button.text-sm { color:var(--ink-light); }
+.minimal .welcome-prompt .hello-guide { width:68px; }
+.minimal .welcome-prompt { margin-block:24px; }
+.minimal .welcome-languages .language-item { background:none; }
+.minimal .welcome-actions button.flat-btn { box-shadow:none; }
+@media (max-width:365px) {
+  .welcome-languages .language-item { padding:11px 9px; }
+  .welcome-languages .language-item span span:first-child { font-size:15px; }
+  .welcome-languages .language-item small { bottom:11px; right:7px; font-size:10px; }
+}
+@media (max-height:680px) {
+  .night .welcome,.welcome-steps { padding-top:max(6px,env(safe-area-inset-top)); }
+  .welcome-hello .hello-guide,.minimal .welcome-hello .hello-guide { width:77px; }
+  .welcome-hello p { font-size:15px; }
+  .welcome .fine { font-size:13px; }
+  .night .age-screen.welcome h1 { font-size:24px; margin:8px 0; }
+  .welcome-permissions { padding-block:14px 1px; }
+  .welcome-permissions .checks { padding-block:8px; }
+  .welcome-permissions .checks label { font-size:14px; }
+  .welcome-prompt,.minimal .welcome-prompt { margin:3px 0 12px; }
+  .welcome-flow[data-phase=langs] h1 { font-size:15px; }
+  .welcome-prompt .hello-guide,.minimal .welcome-prompt .hello-guide { width:60px; }
+  .welcome-languages { gap:7px; }
+  .welcome-languages .style-pick { margin-bottom:4px; }
+  .welcome-languages .language-item { padding-block:8px; }
+  .welcome-languages .language-item small { bottom:9px; }
+  .welcome-actions { padding-top:12px; }
+  .welcome-actions button.flat-btn { min-height:47px; }
+}

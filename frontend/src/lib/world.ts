@@ -4,6 +4,7 @@ export interface WorldStop {
   id: string;
   title: string;
   kind: PathNode["kind"];
+  skill: string;
   status: PathNode["status"];
   lessonNumber: number;
   xp: number;
@@ -205,6 +206,7 @@ function stopsOf(chapter: Chapter): WorldStop[] {
     id: node.id,
     title: node.title,
     kind: node.kind,
+    skill: node.skill,
     status: node.status,
     lessonNumber: index + 1,
     xp: node.xp,
@@ -235,5 +237,5 @@ export function viewSection(chapter: Chapter, language: string): WorldSection {
 export function pickSectionId(chapters: Chapter[]): string {
   const open = chapters.find(ch => ch.unlocked && !ch.complete && !ch.id.endsWith("-workshop"))
     || chapters.find(ch => ch.unlocked && !ch.complete);
-  return (open || chapters[chapters.length - 1] || chapters[0])?.id || "";
+  return (open || [...chapters].reverse().find(ch => ch.unlocked) || chapters[0])?.id || "";
 }

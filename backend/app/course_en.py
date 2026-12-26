@@ -34,6 +34,9 @@ def chapters():
                              ("Coffee, please.", "One coffee. Anything else?", "Coffee — кофе. Please смягчает просьбу."),
                              ("Tea, please.", "Here's your tea.", "Тебе принесли чай. Для кофе выбери coffee.")),
                     listen("Water, please.", ["Воду", "Кофе", "Чай"], 0, "Water значит «вода».", "Какой напиток просит друг?"),
+                    exchange("For here or to go?", "Вы с другом садитесь за столик. Что ответишь?",
+                             ("For here, please.", "Of course. Have a seat!", "For here — здесь, в кафе. Бариста приглашает вас присесть."),
+                             ("To go, please.", "Here's a lid for your cup.", "To go — с собой. Чтобы остаться в кафе, скажи for here.")),
                     gap("I'd like a ____, please.", ["tea", "station", "name"], 0,
                         "I'd like a tea — я бы хотел чашку чая.", ru="Я бы хотел чай, пожалуйста."),
                     speed("«Чай, пожалуйста»", ["A tea, please.", "A ticket, please.", "Good night."], 0,
@@ -253,7 +256,7 @@ def scenes():
     return {
         "cafe": {
             "title": "Кафе у моста",
-            "blurb": "Закажи чай так, будто ты здесь каждый день",
+            "blurb": "Попроси чашку чая и выбери, с чем будешь пить.",
             "npc": NPC,
             "opening": "Hello! What can I get you?",
             "beats": [

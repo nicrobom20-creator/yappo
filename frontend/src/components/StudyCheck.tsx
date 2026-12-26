@@ -1,4 +1,5 @@
 import { LessonStage, Options } from "./LessonStage";
+import { useMinimal } from "../lib/presentation";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, ApiError, haptic } from "../api";
@@ -23,6 +24,7 @@ export function StudyCheck({ id, kind, onDone, onLimit }: {
   onLimit?: () => void;
 }) {
   const navigate = useNavigate();
+  const minimal = useMinimal();
   const [cursor, setCursor] = useState(0);
   const [check, setCheck] = useState<Check>();
   const [answers, setAnswers] = useState<Record<number, number>>({});
@@ -100,10 +102,11 @@ export function StudyCheck({ id, kind, onDone, onLimit }: {
   const question = check.questions[index];
   const last = cursor === indices.length - 1;
   const selected = answers[index];
+  const direct = minimal && !feedback.length;
   return <LessonStage title={feedback.length ? "Ещё одна попытка" : "Проверка понимания"}
     index={cursor} count={indices.length}
     pose={busy ? "think" : selected != null ? "listen" : feedback.length ? "point" : "idle"}
-    speech={feedback[cursor]?.explanation || check.goal}
+    speech={direct ? <strong>{question.prompt}</strong> : feedback[cursor]?.explanation || check.goal}
     actions={<>
       {error && <p className="learn-note" role="alert">{error}</p>}
       <div className="learn-buttons">
@@ -115,7 +118,7 @@ export function StudyCheck({ id, kind, onDone, onLimit }: {
       </div>
     </>}>
     <fieldset key={index} disabled={busy}>
-      <legend>{question.prompt}</legend>
+      <legend className={direct ? "sr-only" : undefined}>{question.prompt}</legend>
       <Options options={question.options} selected={selected}
         pick={j => { setAnswers({ ...answers, [index]: j }); haptic("select"); }} />
     </fieldset>

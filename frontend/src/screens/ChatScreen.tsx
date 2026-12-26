@@ -1,188 +1,275 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, api } from "../api";
-import { Companion } from "../components/Companion";
-import { Atmosphere } from "../components/World";
+import { CityAir } from "../components/CityAir";
+import { Character } from "../components/Character";
+import { ArrowRight, CaretDown, Check, Lightbulb, Microphone, Phone, SpeakerHigh, X } from "../components/icons";
+import { practiceTopics, usePracticeSession, useThread } from "../lib/conversation";
+import { useDictation } from "../lib/useDictation";
+import { useLessonVoice } from "../lib/lessonVoice";
+import { useMinimal } from "../lib/presentation";
+import { clock, speakAloud, stopSpeech } from "../lib/speech";
+import { citiesFor } from "../lib/world";
 import { useApp } from "../state";
 import type { ChatResult, Scene, User } from "../types";
-
-interface Bubble {
-  role: "user" | "assistant";
-  text: string;
-}
+import "./conversation.css";
 
 export function ChatScreen() {
-  const { user, notify, setUser } = useApp();
-  const navigate = useNavigate();
-  const [params] = useSearchParams();
-  const requested = params.get("scene");
+  const { user } = useApp();
+  const [params, setParams] = useSearchParams();
+  const session = usePracticeSession();
   const [scenes, setScenes] = useState<Scene[]>([]);
-  const [sceneId, setSceneId] = useState("cafe");
-  const [messages, setMessages] = useState<Bubble[]>([]);
-  const [text, setText] = useState("");
-  const [focus, setFocus] = useState("dialogue");
-  const [hint, setHint] = useState("");
-  const [correction, setCorrection] = useState<ChatResult["correction"]>(null);
-  const [busy, setBusy] = useState(false);
-  const [source, setSource] = useState("");
+  const [attempt, retry] = useState(0);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 12000);
+    let disposed = false;
+    setFailed(false);
+    api<{ scenes: Scene[] }>("/api/scenes", { signal: controller.signal }).then(({ scenes }) => {
+      if (disposed) return;
+      if (scenes.length) setScenes(practiceTopics(scenes));
+      else setFailed(true);
+    }).catch(() => { if (!disposed) setFailed(true); }).finally(() => clearTimeout(timeout));
+    return () => { disposed = true; clearTimeout(timeout); controller.abort(); };
+  }, [attempt, user?.language]);
+
+  const requested = params.get("scene") || session.lastScene;
+  const scene = scenes.find(item => item.id === requested) || scenes[0];
+  useEffect(() => {
+    if (!scene) return;
+    session.lastScene = scene.id;
+    if (params.get("scene") !== scene.id) setParams({ scene: scene.id }, { replace: true });
+  }, [scene, params, session, setParams]);
+  if (!scene || !user) return <div className="practice-loading" role="status">{failed
+    ? <><p>Не удалось загрузить темы разговора</p><button onClick={() => retry(attempt + 1)}>Попробовать ещё раз</button></>
+    : "Открываем разговор…"}</div>;
+  return <Dialogue key={scene.id} user={user} scene={scene} scenes={scenes}
+    choose={id => setParams({ scene: id }, { replace: true })}/>;
+}
+
+function Dialogue({ user, scene, scenes, choose }: {user: User; scene: Scene; scenes: Scene[]; choose: (id:string) => void}) {
+  const { setUser } = useApp();
+  const navigate = useNavigate();
+  const minimal = useMinimal();
+  const talking = useLessonVoice();
+  const { thread, state } = useThread(scene);
+  const { change } = thread;
+  const { messages, draft, focus, hint, correction, source, status, busy, limited } = state;
+  const setStatus = (status:string) => change({status});
+  const [playing, setPlaying] = useState<number>();
+  const sheet = useRef<HTMLDialogElement>(null);
+  const consent = useRef<HTMLDialogElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const mascot = user?.mascot || "parrot";
-  const outfit = user?.outfit || "";
-  const scene = scenes.find((item) => item.id === sceneId);
-
-  useEffect(() => {
-    api<{ scenes: Scene[] }>("/api/scenes")
-      .then((data) => {
-        setScenes(data.scenes);
-        const first = data.scenes.find(item => item.id === requested) || data.scenes[0];
-        if (first) {
-          setSceneId(first.id);
-          setMessages([{ role: "assistant", text: first.opening }]);
-        }
-      })
-      .catch((reason: Error) => notify(reason.message));
-  }, [user?.language, requested]);
-
-  useEffect(() => {
-    scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" });
-  }, [messages, hint]);
-
-  const selected = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const button = selected.current;
-    const strip = button?.parentElement;
-    if (strip && button) {
-      strip.scrollLeft += button.getBoundingClientRect().left - strip.getBoundingClientRect().left
-        - (strip.clientWidth - button.clientWidth) / 2;
+  const root = useRef<HTMLElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const language = user.language;
+  const left = user.usage.chat_limit == null ? null : Math.max(0, user.usage.chat_limit - user.usage.chat);
+  const mic = useDictation(language, phrase => {
+    const joined = draft.trimEnd() + (draft.trim() && language !== "zh" ? " " : "") + phrase;
+    change({ draft: joined.slice(0,400).replace(/[\uD800-\uDBFF]$/, "") });
+    setStatus(joined.length > 400 ? "Вставлены первые 400 знаков. Проверь конец фразы." : "Проверь текст перед отправкой.");
+  }, setStatus);
+  const recording = mic.meter;
+  const locked = !!busy || !!recording;
+  useLayoutEffect(() => () => stopSpeech(), []);
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    function fit() {
+      if (!root.current || !viewport || viewport.scale > 1.05) return;
+      const keyboard = window.innerHeight - viewport.height > 100 || (viewport.height < 440 && document.activeElement === input.current);
+      root.current.classList.toggle("keyboard-up", keyboard);
+      root.current.style.setProperty("--visible", viewport.height + "px");
+      root.current.style.setProperty("--inset", (keyboard ? viewport.offsetTop : 0) + "px");
     }
-  }, [scene]);
+    fit();
+    viewport?.addEventListener("resize", fit);
+    viewport?.addEventListener("scroll", fit);
+    window.addEventListener("resize", fit);
+    document.addEventListener("focusin", fit);
+    document.addEventListener("focusout", fit);
+    return () => {
+      viewport?.removeEventListener("resize", fit);
+      viewport?.removeEventListener("scroll", fit);
+      window.removeEventListener("resize", fit);
+      document.removeEventListener("focusin", fit);
+      document.removeEventListener("focusout", fit);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (input.current) {
+      input.current.style.height = "auto";
+      input.current.style.height = Math.min(input.current.scrollHeight, 92) + "px";
+    }
+  }, [draft, recording?.phase]);
+  useLayoutEffect(() => {
+    const log = scroller.current;
+    if (!log) return;
+    const end = () => { log.scrollTop = log.scrollHeight; };
+    end();
+    const observer = new ResizeObserver(end);
+    observer.observe(log);
+    return () => observer.disconnect();
+  }, [messages, hint, busy, correction, status]);
 
-  function switchScene(next: Scene) {
-    setSceneId(next.id);
-    setMessages([{ role: "assistant", text: next.opening }]);
-    setHint("");
-    setCorrection(null);
-    setSource("");
-  }
-
-  async function send(hintOnly = false) {
-    if (busy) return;
-    const line = text.trim();
-    if (!hintOnly && !line) return;
-    const prior = messages.slice(-8).map((item) => ({ role: item.role, text: item.text }));
-    if (!hintOnly) setMessages((items) => [...items, { role: "user", text: line }]);
-    if (!hintOnly) setText("");
-    setBusy(true);
+  async function send(kind: "reply" | "hint" | "consent") {
+    const text = draft.trim();
+    if (locked || thread.request || (kind === "reply" && !text)) return;
+    const controller = new AbortController();
+    thread.request = controller;
+    const timer = window.setTimeout(() => controller.abort(), 30000);
+    stopSpeech();
+    change({busy:kind, status:"", limited:false, failedReply:false});
     try {
-      const result = await api<ChatResult & { user?: User }>("/api/chat", {
-        method: "POST",
-        body: JSON.stringify({ scene: sceneId, focus, text: hintOnly ? "" : line, history: prior, hint_only: hintOnly }),
-      });
-      if (result.reply) setMessages((items) => [...items, { role: "assistant", text: result.reply }]);
-      setHint(result.hint_ru || "");
-      setCorrection(result.correction);
-      setSource(result.source || "");
-      if (result.user) setUser(result.user);
-    } catch (reason) {
-      if (!hintOnly) {
-        setMessages(items => items.slice(0, -1));
-        setText(line);
+      if (kind === "consent") {
+        const next = await api<User>("/api/settings", {
+          method:"PATCH", signal:controller.signal, body: JSON.stringify({ consent_voice:true }),
+        });
+        if (controller.signal.aborted) return;
+        setUser(prev => prev?.id === next.id ? { ...prev, consent_voice: next.consent_voice } : prev);
+        setStatus(next.consent_voice ? "Нажми «Микрофон», чтобы начать запись." : "Не удалось включить голос.");
+        return;
       }
-      if (reason instanceof ApiError && reason.status === 429) {
-        notify(reason.message);
-        navigate("/premium");
-      } else notify(reason instanceof Error ? reason.message : "Разговор прервался");
+      const result = await api<ChatResult & { user?: User }>("/api/chat", {
+        method: "POST", signal: controller.signal,
+        body: JSON.stringify({ scene: scene.id, focus, text: kind === "reply" ? text : "",
+          history: messages.slice(-8), hint_only: kind === "hint" }),
+      });
+      if (controller.signal.aborted) return;
+      if (kind === "hint") {
+        change({ hint: result.hint_ru || result.reply || scene.blurb });
+        return;
+      }
+      if (!result.reply?.trim()) throw new Error();
+      thread.append(text,result,"chat");
+      const next = result.user;
+      if (next) setUser(prev => {
+        if (prev === user) return next;
+        // A more recent lesson, setting or call must not be rolled back.
+        if (prev?.id !== next.id || prev.language !== language || prev.usage.day !== next.usage.day) return prev;
+        return { ...prev, usage: { ...prev.usage, chat:Math.max(prev.usage.chat,next.usage.chat) } };
+      });
+    } catch (reason) {
+      if (thread.request !== controller) return;
+      change({ failedReply:kind === "reply", limited:reason instanceof ApiError && reason.status === 429 && (reason.detail as {code?:string})?.code === "limit" });
+      setStatus(reason instanceof ApiError ? reason.message : "Нет ответа. Проверь соединение и попробуй снова.");
     } finally {
-      setBusy(false);
+      clearTimeout(timer);
+      if (thread.request === controller) {
+        thread.request = null;
+        change({busy:undefined});
+      }
     }
   }
 
-  const left = user?.usage.chat_limit == null ? null : Math.max(0, user.usage.chat_limit - user.usage.chat);
+  async function replay(index:number) {
+    if (playing === index) { stopSpeech(); setPlaying(undefined); return; }
+    setPlaying(index);
+    const played = await speakAloud(messages[index].text, language, 1, undefined, "chat");
+    setPlaying(prev => prev === index ? undefined : prev);
+    if (played === "unavailable") setStatus("Озвучка недоступна. Можно продолжить текстом.");
+  }
 
-  return (
-    <Atmosphere padNav={false} language={user?.language || "fr"}>
-      <div className="flex h-dvh flex-col px-3 pt-[max(12px,env(safe-area-inset-top))]">
-        <div className="glass flex items-center gap-3 p-3">
-          <div className="h-12 w-12">
-            <Companion studio outfits={user?.outfits} mascot={mascot} pose={busy ? "think" : text.trim() ? "listen" : messages.length > 1 ? "point" : "wave"} outfit={outfit} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="font-display text-xl leading-none">{scene?.title || "Разговор"}</div>
-            <div className="truncate text-xs text-cream/65">{scene?.blurb}</div>
-            <button type="button" className="mt-1 text-xs text-gold2 underline" onClick={() => navigate("/call?scene=" + encodeURIComponent(sceneId))}>Позвонить</button>
-          </div>
-          <div className="text-right text-[11px] text-gold2">
-            {left == null ? "без лимита" : `${left} сообщ.`}
-            <div className="text-cream/50">{source === "llm" ? "ИИ-собеседник" : source ? "учебный режим" : "сцена"}</div>
-          </div>
-        </div>
-        <div className="mt-2 flex shrink-0 gap-2 overflow-x-auto pb-1">
-          {scenes.map((item) => (
-            <button
-              key={item.id}
-              ref={sceneId === item.id ? selected : undefined}
-              disabled={busy}
-              onClick={() => switchScene(item)}
-              className={`min-h-11 shrink-0 rounded-full border px-3 py-1.5 text-xs ${item.id === sceneId ? "border-gold text-gold2" : "border-white/15 text-cream/70"}`}
-            >
-              {item.title || item.group}
-            </button>
-          ))}
-        </div>
-        <div ref={scroller} className="mt-2 min-h-0 flex-1 space-y-2 overflow-y-auto pb-3">
-          {messages.map((item, index) => (
-            <div key={`${item.role}-${index}`} className={`flex ${item.role === "user" ? "justify-end" : "justify-start"}`}>
-              <div className={`max-w-[85%] rounded-3xl px-3 py-2 text-sm leading-relaxed ${item.role === "user" ? "bg-gold text-ink" : "glass rounded-bl-md"}`}>
-                {item.text}
-              </div>
-            </div>
-          ))}
-          {correction && (
-            <div className="glass border-l-2 border-l-gold p-3 text-sm">
-              <div className="text-[11px] uppercase tracking-[0.14em] text-gold2">{source === "llm" ? "Поправка" : "Образец ответа"}</div>
-              <div className={source === "llm" ? "mt-1 text-cream/50 line-through" : "mt-1 text-cream/70"}>{correction.was}</div>
-              <div>{correction.fixed}</div>
-              <div className="mt-1 text-cream/75">{correction.note_ru}</div>
-            </div>
-          )}
-          {hint && (
-            <div className="glass p-3 text-sm">
-              <div className="text-[11px] uppercase tracking-[0.14em] text-gold2">Подсказка по-русски</div>
-              <div className="mt-1">{hint}</div>
-            </div>
-          )}
-        </div>
-        <div className="shrink-0 pb-[calc(88px+env(safe-area-inset-bottom))]">
-          <div className="mb-2 flex items-center justify-between">
-            <select className="rounded-lg bg-ink px-2 py-2 text-xs text-cream" aria-label="Что тренируем"
-              value={focus} disabled={busy} onChange={event => { setFocus(event.target.value); setHint(""); }}>
-              <option value="dialogue">Диалог</option>
-              <option value="grammar">Грамматика</option>
-              <option value="words">Словарь</option>
-              <option value="writing">Письмо</option>
-            </select>
-            <button className="text-xs text-gold2" onClick={() => send(true)} disabled={busy}>Подсказка</button>
-          </div>
-          <form
-            className="glass flex items-center gap-2 p-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              send(false);
-            }}
-          >
-            <input
-              disabled={busy} maxLength={400}
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-              placeholder="Напиши фразу…"
-              className="min-w-0 flex-1 bg-transparent px-2 py-2 text-sm outline-none placeholder:text-cream/40"
-            />
-            <button className="gold-btn h-10 px-4 text-sm" disabled={busy} type="submit">
-              {busy ? "…" : "→"}
-            </button>
-          </form>
-        </div>
+  const start = messages.length === 1 && busy !== "reply";
+  const free = scene.id === "free";
+  const meaning = start ? scene.translation : state.translation;
+  const cafe = language === "en" && /cafe|coffee/.test(scene.id);
+  const backdrop = cafe ? "/journey/cafe.webp" : language === "en" ? "/journey/night.webp"
+    : "/art/" + citiesFor(language)[0].key + "-720.webp";
+  return <main className="dialogue" ref={root}>
+    {!minimal && <div className={"dialogue-sky" + (start ? "" : " dim")} aria-hidden="true">
+      <img alt="" src={backdrop}/>
+      {start && <CityAir indoors={cafe}/>}
+    </div>}
+    <header>
+      <button className="topic" aria-label={"Тема разговора. " + scene.title} aria-haspopup="dialog"
+        disabled={locked} onClick={() => { stopSpeech(); sheet.current?.showModal(); }}>
+        <span>Разговор · {user.language_name}</span>
+        <strong>{scene.title || scene.group}<CaretDown size={16}/></strong>
+      </button>
+      <button className="dial" disabled={locked} onClick={() => navigate("/call?scene=" + encodeURIComponent(scene.id))}>
+        <Phone weight="fill" size={19}/> Позвонить
+      </button>
+    </header>
+    <div ref={scroller} className={"dialogue-log" + (start ? " first" : "")} role="log" aria-label="Переписка">
+      {start && <div className="dialogue-intro">
+        <Character studio className="dialogue-friend" mascot={user.mascot || "parrot"} outfits={user.outfits}
+          pose={recording ? "listen" : busy ? "think" : "wave"} talking={talking}/>
+        <p>{scene.blurb}</p>
+        {free && scene.local_only && <small className="offline-practice">Без ИИ · Яппо задаёт короткие вопросы</small>}
+      </div>}
+      {messages.map((item, index) => item.role === "user"
+        ? <p className="mine" key={index}>{item.text}</p>
+        : <div className="theirs" key={index}>
+          <button type="button" aria-label={playing === index ? "Остановить озвучку" : "Послушать фразу"}
+            aria-pressed={playing === index} disabled={!!recording} onClick={() => replay(index)}><SpeakerHigh size={23}/></button>
+          <div lang={language}>{item.text}</div>
+        </div>)}
+      {!busy && meaning && <details key={messages.length + ":" + meaning} className="dialogue-translate"><summary>Перевод</summary>{meaning}</details>}
+      {busy === "reply" && <><p className="mine">{draft.trim()}</p><p className="waiting">Готовлю ответ…</p></>}
+      {!busy && correction && <section className="coaching">
+        <b>{source === "llm" ? "Поправка" : "Образец ответа"}</b>
+        {correction.was && <p>{source === "llm" ? <s>{correction.was}</s> : correction.was}</p>}
+        <p>{correction.fixed}</p><small>{correction.note_ru}</small>
+      </section>}
+      {hint && !busy && <section className="coaching"><b>Подсказка</b><p>{hint}</p></section>}
+    </div>
+    <footer>
+      {status && <div className="draft-status" role="status">{status}
+        {limited && <button onClick={() => navigate("/premium")}>О Premium</button>}</div>}
+      <div className="dialogue-tools">
+        <select aria-label="Что тренируем" value={focus} disabled={locked}
+          onChange={event => change({ focus: event.target.value, hint:"" })}>
+          <option value="dialogue">Диалог</option><option value="grammar">Грамматика</option>
+          <option value="words">Словарь</option><option value="writing">Письмо</option>
+        </select>
+        <button disabled={locked} onClick={() => hint ? change({hint:""}) : send("hint")}>
+          <Lightbulb size={18}/>{busy === "hint" ? "Ищу…" : hint ? "Скрыть подсказку" : "Подсказка"}
+        </button>
       </div>
-    </Atmosphere>
-  );
+      <form className="compose" onSubmit={event => {event.preventDefault(); void send("reply");}}>
+        <textarea autoComplete="off" autoCorrect="off" spellCheck={false} value={busy === "reply" ? "" : draft} ref={input} rows={1} placeholder={free && start ? "О чём поговорим?" : "Напиши ответ…"}
+          readOnly={locked} maxLength={400} enterKeyHint="send" aria-label="Твой ответ" lang={language}
+          onChange={e => change({draft:e.target.value, status:"", failedReply:false})}
+          onKeyDown={e => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+              e.preventDefault(); void send("reply");
+            }
+          }}/>
+        <button type="submit" disabled={!draft.trim() || locked} aria-label="Отправить"><ArrowRight size={23}/></button>
+      </form>
+      {recording ? <div className="dictation" role="group" aria-label="Запись">
+        <button onClick={mic.stop} disabled={recording.phase !== "listening"}>
+          {recording.phase === "listening" ? <><span className="record-dot"/>Стоп · {clock(recording.ms)}
+          {recording.level != null && <meter aria-label="Громкость" value={recording.level} max="1"/>}</>
+            : recording.phase === "opening" ? "Включаю…" : "Распознаю…"}
+        </button>
+        <button onClick={mic.cancel}>Отменить</button>
+      </div> : <div className="dictation">
+        <button type="button" className="dictate" disabled={!!busy || draft.length >= 400}
+          onClick={() => { if (user.consent_voice) void mic.begin(); else consent.current?.showModal(); }}>
+          <Microphone size={21} weight="fill"/>Микрофон
+        </button>
+        <span>{source === "llm" ? "ИИ" : free && (source || scene.local_only) ? "Без ИИ" : source ? "Учебный режим" : user.mascot_name}
+          <small>{left == null ? "Без лимита" : "Осталось " + left + " сообщ."}</small>
+        </span>
+      </div>}
+    </footer>
+    <dialog className="dialogue-panel" ref={sheet} aria-label="Тема разговора">
+      <header><h2>Тема разговора</h2><button aria-label="Закрыть" onClick={() => sheet.current?.close()}><X size={20}/></button></header>
+      {messages.length > 1 && <button className="restart-topic" onClick={() => {
+        thread.restart();
+        sheet.current?.close();
+      }}>{free ? "Новый разговор" : "Начать эту тему заново"}<small>История этой темы очистится, черновик останется</small></button>}
+      {scenes.map(item => <button key={item.id} data-topic={item.id} aria-pressed={scene.id === item.id} onClick={() => {
+        sheet.current?.close(); if (scene.id !== item.id) choose(item.id);
+      }}><b>{item.title || item.group}</b>{scene.id === item.id && <Check size={19}/>}<small>{item.blurb}{item.local_only && " · Без ИИ"}</small></button>)}
+    </dialog>
+    <dialog className="dialogue-panel" ref={consent} aria-label="Диктовка">
+      <header><h2>Диктовка</h2><button aria-label="Закрыть" onClick={() => consent.current?.close()}><X size={20}/></button></header>
+      <p>Для диктовки нужна обработка голоса. Запись начнётся только после повторного нажатия на микрофон. Текст можно исправить перед отправкой.</p>
+      <button onClick={() => { consent.current?.close(); void send("consent"); }}>Разрешить обработку голоса</button>
+      <button onClick={() => consent.current?.close()}>Продолжить текстом</button>
+    </dialog>
+  </main>;
 }

@@ -1,12 +1,13 @@
 import { StylePicker, VoicePicker } from "../components/Presentation";
 import { MusicSettings } from "../components/MusicControls";
 import { DailyGoal } from "../components/DailyGoal";
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { AccountFields } from "../components/AccountFields";
 import { Companion } from "../components/Companion";
-import { Atmosphere, GoldButton } from "../components/World";
+import { ArrowLeft, Check } from "../components/icons";
+import "./preferences.css";
 import { setLessMotion, useMotionPreference } from "../lib/motion";
 import { useApp } from "../state";
 import type { MascotId, User } from "../types";
@@ -29,8 +30,14 @@ export function SettingsScreen() {
   const motion = useMotionPreference();
   const { user, config, setUser, notify } = useApp();
   const navigate = useNavigate();
+  const { hash } = useLocation();
+  const back = () => navigate(hash === "#language" ? "/" : "/profile", { replace: true });
+  useEffect(() => {
+    if (hash === "#language") document.getElementById("language")?.scrollIntoView();
+  }, [hash]);
   const [goal, setGoal] = useState(user?.daily_goal || 15);
-  const [time, setTime] = useState(user?.reminders === false ? "" : user?.reminder_time || "19:00");
+  const initialTime = user?.reminders === false ? "" : user?.reminder_time || "";
+  const [time, setTime] = useState(initialTime);
   const [hour, minute] = time.split(":");
   const [zone, setZone] = useState(user?.timezone || "Europe/Moscow");
   const [language, setLanguage] = useState(user?.language || "fr");
@@ -41,25 +48,26 @@ export function SettingsScreen() {
   const [privateProfile, setPrivateProfile] = useState(Boolean(user?.private_profile));
 
   async function save() {
+    if (busy) return;
     setBusy(true);
     try {
       const next = await api<User>("/api/settings", {
         method: "PATCH",
         body: JSON.stringify({
           daily_goal: goal === user?.daily_goal ? undefined : goal,
-          reminders: Boolean(time),
-          reminder_time: time || user?.reminder_time,
-          timezone: zone,
-          kids_mode: kids,
-          consent_voice: voice,
-          private_profile: privateProfile,
-          language,
-          mascot,
+          reminders: time === initialTime ? undefined : Boolean(time),
+          reminder_time: time && time !== user?.reminder_time ? time : undefined,
+          timezone: zone === user?.timezone ? undefined : zone,
+          kids_mode: kids === Boolean(user?.kids_mode) ? undefined : kids,
+          consent_voice: voice === Boolean(user?.consent_voice) ? undefined : voice,
+          private_profile: privateProfile === Boolean(user?.private_profile) ? undefined : privateProfile,
+          language: language === user?.language ? undefined : language,
+          mascot: mascot === user?.mascot ? undefined : mascot,
         }),
       });
       setUser(next);
       notify("Сохранено");
-      navigate("/profile");
+      back();
     } catch (reason) {
       notify(reason instanceof Error ? reason.message : "Не сохранилось");
     } finally {
@@ -68,13 +76,22 @@ export function SettingsScreen() {
   }
 
   return (
-    <Atmosphere language={language} padNav={false}>
-      <div className="min-h-dvh px-4 pb-10 pt-[max(18px,env(safe-area-inset-top))]">
-        <button className="text-sm text-cream/75" onClick={() => navigate(-1)}>← профиль</button>
-        <h1 className="mt-4 font-display text-5xl leading-none">Настройки</h1>
+    <main className="preferences">
+      <header>
+        <button type="button" disabled={busy} onClick={back} aria-label="Назад"><ArrowLeft size={21}/></button>
+        <h1>Настройки</h1>
+        <button type="button" className="prefs-save" onClick={save} disabled={busy}>{busy ? "Сохраняем…" : "Сохранить"}</button>
+      </header>
+      <div className="prefs-body">
         <StylePicker />
         <VoicePicker language={language} allowTest={!!user?.consent_voice && voice}/>
-        <p className="mt-5 text-sm text-cream/70">Яппо напомнит об уроке в Telegram, если сегодня ты ещё не занимался. Время указано для выбранного часового пояса.</p>
+        <label className="prefs-consent">
+          <input type="checkbox" checked={voice} onChange={event => setVoice(event.target.checked)} />
+          Разрешаю обработку голоса для распознавания речи
+        </label>
+        {voice !== Boolean(user?.consent_voice) && <p className="prefs-note" role="status">
+          Нажми «Сохранить», чтобы {voice ? "включить микрофон в заданиях и разговорах" : "отключить распознавание голоса"}.
+        </p>}
         <h2 className="mt-5 mb-2 font-bold">Минут в день</h2>
         <DailyGoal value={goal} onChange={setGoal} />
         <MusicSettings />
@@ -88,6 +105,8 @@ export function SettingsScreen() {
             ? "Включено в настройках устройства."
             : "Персонажи меняют выражение лица без анимации. Настройка действует на этом устройстве."}</p>
         </div>
+        <h2>Напоминания</h2>
+        <p className="prefs-note">Выбери время или отключи напоминания. Если урок уже пройден, Яппо не напишет.</p>
         <fieldset className="mt-3">
           <legend className="text-xs text-cream/60">Время напоминания</legend>
           <div className="mt-1 flex items-center gap-2">
@@ -117,32 +136,25 @@ export function SettingsScreen() {
           Детский режим: крупнее кнопки и спокойнее текст
         </label>
         <label className="mt-4 flex items-center gap-3 text-sm">
-          <input type="checkbox" checked={voice} onChange={event => setVoice(event.target.checked)} />
-          Разрешаю обработку голоса для распознавания речи
-        </label>
-        <label className="mt-4 flex items-center gap-3 text-sm">
           <input type="checkbox" checked={privateProfile} onChange={event => setPrivateProfile(event.target.checked)} />
           Скрыть меня в рейтингах других учеников
         </label>
-        <h2 className="mt-6 font-display text-3xl">Язык</h2>
+        <h2 id="language">Язык</h2>
         <div className="mt-2 grid gap-2">
           {config?.languages.map((item) => (
-            <button key={item.code} onClick={() => setLanguage(item.code)} className={`glass px-3 py-3 text-left ${language === item.code ? "border-gold" : ""}`}>
-              {item.name} · {item.city}
+            <button key={item.code} onClick={() => setLanguage(item.code)} className="prefs-language" aria-pressed={language === item.code}>
+              {item.name} · {item.city}{language === item.code && <Check size={18}/>}
             </button>
           ))}
         </div>
-        <h2 className="mt-6 font-display text-3xl">Спутник</h2>
-        <div className="mt-2 grid grid-cols-5 gap-2">
+        <h2>Спутник</h2>
+        <div className="prefs-friends">
           {config?.mascots.filter(item => !item.secret || user?.mascots_unlocked?.includes(item.id) || user?.mascot === item.id).map((item) => (
-            <button key={item.id} onClick={() => setMascot(item.id)} className={`rounded-2xl border p-1 ${mascot === item.id ? "border-gold" : "border-transparent"}`}>
+            <button key={item.id} onClick={() => setMascot(item.id)} aria-pressed={mascot === item.id}>
               <Companion mascot={item.id} pose={mascot === item.id ? "wave" : "idle"} className="h-16 w-full" />
               <div className="text-[10px]">{item.name}</div>
             </button>
           ))}
-        </div>
-        <div className="mt-6">
-          <GoldButton onClick={save} disabled={busy}>{busy ? "Сохраняем…" : "Сохранить"}</GoldButton>
         </div>
         {user?.has_telegram && !user.email && (
           <details className="glass mt-5 p-4">
@@ -158,6 +170,6 @@ export function SettingsScreen() {
           </details>
         )}
       </div>
-    </Atmosphere>
+    </main>
   );
 }

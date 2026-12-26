@@ -5,6 +5,7 @@ transcribed and dropped. Consent text can keep saying the recording is not store
 """
 
 from datetime import datetime, timedelta
+from random import Random
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
@@ -25,29 +26,6 @@ STAGES = (
     (3, "chick", "Птенец", "Подростка"),
     (8, "teen", "Подросток", "Капитана"),
     (16, "captain", "Капитан", ""),
-)
-
-RESCUE_STEPS = (
-    {
-        "prompt": "Официант ждёт. Как сказать «мне, пожалуйста, чай»?",
-        "options": ["A tea, please.", "Tea me now.", "I tea."],
-        "answer": 0,
-    },
-    {
-        "prompt": "На контроле. Как отдать паспорт?",
-        "options": ["Here is my passport.", "Passport me give.", "My document no."],
-        "answer": 0,
-    },
-    {
-        "prompt": "В отеле. Как спросить про завтрак?",
-        "options": ["What time is breakfast?", "Breakfast when clock?", "Food morning?"],
-        "answer": 0,
-    },
-    {
-        "prompt": "Как попрощаться, если всё хорошо?",
-        "options": ["Thank you, have a good day.", "Good no.", "Bye money."],
-        "answer": 0,
-    },
 )
 
 _MONTHS = (
@@ -125,7 +103,7 @@ def pet_view(user: User, today) -> dict:
     index, code, title, nxt, left = _stage(days)
     missed = pet_misses(user, today)
     if missed:
-        line = "Я скучал! Позанимаемся 2 минуты?"
+        line = "Рад тебя видеть! Заглянем на карту?"
     elif int(user.pet_full or 0) < 40:
         line = "Крекер бы сейчас не помешал."
     else:
@@ -173,7 +151,7 @@ def in_rescue_window(user: User, now: datetime) -> bool:
     today = local.date()
     if user.last_study_date == today or user.shield_on == today:
         return False
-    if user.last_study_date is not None and user.last_study_date < today - timedelta(days=1):
+    if user.last_study_date is not None and user.last_study_date != today - timedelta(days=1):
         return False
     return local.hour >= 21
 
@@ -188,6 +166,12 @@ def shield_snapshot(session: Session, user: User, now: datetime) -> dict:
     free_left = max(0, PREMIUM_SHIELDS - used) if premium else 0
     return {
         "open": in_rescue_window(user, now),
+        "day": local.date().isoformat(),
+        "protected": user.shield_on == local.date(),
+        "eligible": bool(user.streak and user.streak > 0 and
+                         (user.last_study_date is None or user.last_study_date == local.date() - timedelta(days=1))
+                         and user.shield_on != local.date()),
+        "monthly": PREMIUM_SHIELDS,
         "streak": int(user.streak or 0),
         "cost": SHIELD_COST,
         "coins": int(user.coins or 0),
@@ -204,26 +188,30 @@ def _roll_shield_month(user: User, today) -> None:
         user.shield_used = 0
 
 
-def buy_shield(session: Session, user: User, now: datetime | None = None) -> dict:
-    from app.services import is_premium
-
+def buy_shield(session: Session, user: User, now: datetime | None = None, *,
+               expected_cost: int | None = None, day: str | None = None) -> dict:
     ServiceError = _service_error()
+    user = locked_row(session, User, User.id == user.id)
     moment = now or datetime.now(ZoneInfo("UTC"))
     today = local_today(user.timezone, moment)
+    snapshot = shield_snapshot(session, user, moment)
+    if day is not None and day != snapshot["day"]:
+        raise ServiceError(409, "Наступил новый день. Обнови данные серии.")
+    if expected_cost is not None and expected_cost != (0 if snapshot["free_left"] else SHIELD_COST):
+        raise ServiceError(409, "Условия изменились. Проверь стоимость щита ещё раз.")
     if int(user.streak or 0) <= 0:
-        raise ServiceError(400, "Серии ещё нет — щит не к чему прикрывать.")
+        raise ServiceError(400, "Начни серию с первого занятия.")
     if user.last_study_date == today or user.shield_on == today:
         raise ServiceError(400, "Сегодня серия уже в безопасности.")
-    if user.last_study_date is not None and user.last_study_date < today - timedelta(days=1):
-        raise ServiceError(400, "Серия уже прервалась. Щит держит только сегодняшний день.")
+    if not snapshot["eligible"]:
+        raise ServiceError(400, "Щит действует только на текущий день.")
     _roll_shield_month(user, today)
-    premium = is_premium(user, naive_utc(moment))
-    if premium and int(user.shield_used or 0) < PREMIUM_SHIELDS:
+    if snapshot["free_left"]:
         user.shield_used = int(user.shield_used or 0) + 1
         paid = 0
     else:
         if int(user.coins or 0) < SHIELD_COST:
-            raise ServiceError(402, f"Нужно {SHIELD_COST} звёзд. Они приходят за уроки и игры.")
+            raise ServiceError(402, f"Для щита нужно {SHIELD_COST} монет. Их можно получить за уроки и игры.")
         user.coins = int(user.coins or 0) - SHIELD_COST
         paid = SHIELD_COST
     user.shield_on = today
@@ -232,11 +220,54 @@ def buy_shield(session: Session, user: User, now: datetime | None = None) -> dic
     return {"paid": paid, "shield": shield_snapshot(session, user, moment), "user_coins": int(user.coins or 0)}
 
 
-def rescue_steps() -> dict:
-    return {"minutes": 2, "steps": [dict(step) for step in RESCUE_STEPS]}
+def rescue_steps(language: str = "en", *, day: str = "", user_id: int = 0) -> dict:
+    """Two linked exchanges. Stable option indices across reloads and retries."""
+    from app.course_workshop import DIALOGUES, TOPICS
+
+    if language not in DIALOGUES:
+        raise _service_error()(400, "Сначала выбери язык")
+    script = DIALOGUES[language]
+    lesson_id = f"practice-1:{language}:{day}"
+    rng = Random(f"{lesson_id}:{user_id}")
+    subjects = rng.sample(range(len(TOPICS)), 2)
+    others = [i for i in range(len(TOPICS)) if i not in subjects]
+    positions = [0, 1, 2, rng.randrange(3)]
+    rng.shuffle(positions)
+    steps = []
+    for topic in subjects:
+        for part in (0, 1):
+            order = rng.sample(others, 2)
+            answer = positions[len(steps)]
+            order.insert(answer, topic)
+            joiner = "" if language == "zh" else " "
+            options = [script[i][1 + part * 2].replace("|", joiner) for i in order]
+            meanings = [TOPICS[i][3 + part] for i in order]
+            steps.append({
+                "place": TOPICS[topic][1], "context": script[topic][part * 2],
+                "prompt": meanings[answer], "options": options, "answer": answer,
+                "meanings": meanings, "hint": script[topic][5] if part else "",
+            })
+    return {"id": lesson_id, "minutes": 2, "steps": steps}
 
 
-def note_mistake(session: Session, user: User, phrase: str, translation: str = "") -> None:
+def check_rescue(session: Session, user: User, today, lesson_id: str,
+                 answers: list[int], first: list[int]) -> int:
+    lesson = rescue_steps(user.language, day=today.isoformat(), user_id=user.id)
+    steps = lesson["steps"]
+    if lesson["id"] != lesson_id:
+        raise _service_error()(409, "Изменился день или язык. Открой задание заново.")
+    if (answers != [step["answer"] for step in steps] or len(first) != len(steps)
+            or any(not 0 <= pick < len(step["options"]) for pick, step in zip(first, steps))):
+        raise _service_error()(400, "Проверь ответы во всех четырёх заданиях.")
+    missed = 0
+    for initial, step in zip(first, steps):
+        if initial != step["answer"]:
+            note_mistake(session, user, step["options"][step["answer"]], step["prompt"], commit=False)
+            missed += 1
+    return missed
+
+
+def note_mistake(session: Session, user: User, phrase: str, translation: str = "", *, commit: bool = True) -> None:
     text = " ".join((phrase or "").split())[:180]
     if len(text) < 2:
         return
@@ -250,7 +281,8 @@ def note_mistake(session: Session, user: User, phrase: str, translation: str = "
         row.last_at = now
         if back:
             row.translation = back
-    session.commit()
+    if commit:
+        session.commit()
 
 
 def mistake_tray(session: Session, user: User, limit: int = 5) -> list[dict]:

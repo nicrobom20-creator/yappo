@@ -1,5 +1,5 @@
 """Blender 4.3. A London sunset and a separately composited cafe counter.
-Run in background with -- window|counter|walnut|apron output.png [width]."""
+Run in background with -- window|window-day|counter|walnut|apron output.png [width]."""
 import random
 import sys
 from math import cos, pi, sin
@@ -15,7 +15,8 @@ from character_finish import coat, rgb
 
 rand = random.Random(127)
 width = int(size[0]) if size else 960
-window = mode == "window"
+day = mode == "window-day"
+window = mode == "window" or day
 height = 12 if window else 4.6
 s.render.resolution_x = width
 s.render.resolution_y = round(height/10*width)
@@ -24,7 +25,8 @@ s.camera.location = (0,-29,height/2+(0 if window else 7))
 aim(s.camera, (0,0,height/2))
 s.cycles.samples = 8
 s.cycles.use_adaptive_sampling = False
-s.render.filepath = str(Path(target).resolve())
+destination = Path(target).resolve()
+destination.parent.mkdir(parents=True, exist_ok=True)
 
 
 def place(mesh, loc, tint, gloss="velvet"):
@@ -97,8 +99,10 @@ def skyline():
     axis, ramp, color = node("SeparateXYZ"), node("ValToRGB"), node("Emission")
     blend = ramp.color_ramp
     blend.interpolation = 'B_SPLINE'
-    blend.elements[0].color, blend.elements[1].color = rgb("ed7777"),rgb("313076")
-    for pos,hue in [(.25,"ff9273"),(.44,"ffdfa3"),(.56,"ffafa1"),(.7,"c080cf"),(.84,"5851af")]:
+    palette = (["f19780","ffce82","ffedb3","9edff0","56a7ee","395cbd","263485"] if day else
+               ["ed7777","ff9273","ffdfa3","ffafa1","c080cf","5851af","313076"])
+    blend.elements[0].color, blend.elements[1].color = rgb(palette[0]),rgb(palette[-1])
+    for pos,hue in zip((.25,.44,.56,.7,.84),palette[1:-1]):
         blend.elements.new(pos).color = rgb(hue)
     link = tree.links.new
     link(node("TexCoord").outputs["Generated"],axis.inputs[0])
@@ -110,10 +114,12 @@ def skyline():
     for x,z,w in ((-3.8,6.64,1.1),(1.6,7.24,.8),(-1.5,8.29,.53),(3.1,5.5,.96)):
         for i in range(8):
             orb(x+rand.uniform(-1,1)*w,11+i*.09,z+rand.uniform(-.1,.1),w*rand.uniform(.3,.62),.1,
-                w*rand.uniform(.12,.34),"ffcec0","glow")
+                w*rand.uniform(.12,.34),"fff6dc" if day else "ffcec0","glow")
     for i in range(50):
         r = rand.uniform(.008,.025)
-        orb(rand.uniform(-5,5),10,rand.uniform(7.5,12),r,.022,r,"ffe5ad","glow")
+        x, z = rand.uniform(-5,5), rand.uniform(7.5,12)
+        if not day:
+            orb(x,10,z,r,.022,r,"ffe5ad","glow")
     for level in range(3):
         for i in range(19):
             x,y = i*.6-5.3,9.3-1.42*level+.21*(i%2)
@@ -193,6 +199,12 @@ def interior():
         orb(x,y,z-.198,.132,.13,.159,"ffea86","glow")
 
 
+def render():
+    s.render.filepath = "//"+destination.name
+    bpy.ops.wm.save_as_mainfile(filepath=str(destination.with_suffix(".blend")), compress=True)
+    bpy.ops.render.render(write_still=True)
+
+
 if window:
     # Defocus the distance a little to keep the actor in front of the window.
     s.use_nodes = True
@@ -213,7 +225,7 @@ if window:
         tree.links.new(a.outputs["Image"],b.inputs["Image"])
     skyline()
     interior()
-    bpy.ops.render.render(write_still=True)
+    render()
 
 
 def desk():
@@ -227,19 +239,7 @@ def desk():
     block(0,-2.755,.652,10.48,.072,.054,"ffb745")
     if mode == "walnut":
         return
-    # Takeaway cup with a green sleeve and a gold heart in relief.
-    x,y,z = -3.2,-.77,.91
-    orb(x+.14,y,.931,1.06,.87,.008,"b14c2b")
-    lathe(x,y,z,[(0,0),(.59,0),(.64,.066),(.839,2.1),(0,2.1)],"fff1c8")
-    lathe(x,y,z,[(.67,.43),(.738,.45),(.845,1.644),(.795,1.69)],"0b9a87")
-    for h,r in [(.53,.749),(1.54,.844)]:
-        lathe(x,y,z,[(r,h),(r,h+.026)],"ffde81")
-    lathe(x,y,z,[(.787,1.985),(.94,2.011),(.945,2.16),(.846,2.201),(.784,2.38),(.751,2.4),(0,2.4)],"10435a","glaze")
-    lathe(x,y,z,[(.951,2.04),(.95,2.111)],"39b7a3")
-    lathe(x,y,z,[(.59,2.39),(.55,2.44),(.47,2.43),(.43,2.4)],"407988")
-    for side in (-1,1):
-        spot = orb(x+side*.115,y-.791,z+1.106,.151,.044,.274,"ffce57","glaze",.752*side)
-        spot.rotation_euler.x = .085
+    # Drinks arrive independently after the learner orders (model-service.py).
     # Crescent croissant baked in overlapping segments. The top seam is scored.
     x,y = 3.21,-.78
     lathe(x,y,.928,[(0,0),(1.08,.01),(1.74,.19),(1.76,.29),(1.74,.32),(1.37,.23),(.93,.14),(0,.14)],
@@ -314,4 +314,4 @@ if not window:
         apron()
     else:
         desk()
-    bpy.ops.render.render(write_still=True)
+    render()

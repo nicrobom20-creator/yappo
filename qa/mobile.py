@@ -41,6 +41,8 @@ def exercise(browser, code, name):
                     wrong = next(op["text"] for op in task["options"] if op["id"] != task["answer"])
                     if code == "en":
                         label(wrong).wait_for()
+                        assert not p.locator(".cafe-original").count()  # No microphone consent.
+                        assert not p.locator(".coffee-serving").count()
                         p.wait_for_function("""() => !document.querySelector('.story-dialog').getAnimations().length""")
                         assert p.evaluate("""() => window.counterFrames.length > 0 &&
                           window.counterFrames.every(([gap,width]) => Math.abs(gap) < 10 && width >= 355)""")
@@ -48,12 +50,19 @@ def exercise(browser, code, name):
                     label(wrong).click()
                     p.get_by_role("status").filter(has_text=task["hint"]).wait_for()
                     if code == "en":
+                        assert p.locator(".coffee-serving.cup img").get_attribute("src") == "/journey/for-here.webp"
+                        assert p.locator(".cafe-question h2").inner_text() == "I'll bring it to your table."
+                        assert not p.locator(".cafe-question .choice-bad").count()
                         after = p.locator(".story-avatar").bounding_box()
                         assert abs(after["y"] - before["y"]) < 1 and after["height"] == before["height"]
                         p.set_viewport_size({"width": 320, "height": 530})
                         assert p.locator(".cafe-foot").evaluate("el => el.getBoundingClientRect().bottom <= innerHeight")
                         p.set_viewport_size({"width": 360, "height": 740})
                     label(right).click()
+                    if code == "en":
+                        assert p.locator(".coffee-serving.takeaway img").get_attribute("src") == "/journey/to-go.webp"
+                        assert p.locator(".cafe-question h2").inner_text() == "Here's your coffee to go."
+                        assert not p.locator(".coffee-serving.cup").count()
                     label("Дальше").click()
                 else:
                     label("Повторить позже").click()

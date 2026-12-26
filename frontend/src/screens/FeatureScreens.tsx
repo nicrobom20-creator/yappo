@@ -3,11 +3,11 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { usePaymentReturn } from "../components/PaymentReturn";
 import { GuestCheckout, rubPrice } from "../components/StarsCheckout";
 import { CARD_SBP_HINT } from "../lib/stars";
-import { api, followCheckout, haptic, telegramCheckout } from "../api";
+import { api, followCheckout, telegramCheckout } from "../api";
 import { cityPhrases, italianRome } from "../lib/cityPhrases";
 import { cityName } from "../lib/world";
 import { useApp } from "../state";
-import type { PetHome, User } from "../types";
+import type { User } from "../types";
 
 function Back({ title }: { title: string }) {
   const navigate = useNavigate();
@@ -19,224 +19,7 @@ function Back({ title }: { title: string }) {
   );
 }
 
-export function PetScreen() {
-  const { user, setUser } = useApp();
-  const navigate = useNavigate();
-  const [pet, setPet] = useState<PetHome | null>(user?.home?.pet || null);
-  const [note, setNote] = useState("");
-
-  const [attempt, setAttempt] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [feeding, setFeeding] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setNote("");
-    api<{ pet: PetHome; user: User }>("/api/pet").then((data) => {
-      if (!active) return;
-      setPet(data.pet);
-      setUser(data.user);
-    }).catch(() => {
-      if (active) {
-        setPet(null);
-        setNote("Не удалось открыть дом. Проверь подключение.");
-      }
-    }).finally(() => {
-      if (active) setLoading(false);
-    });
-    return () => { active = false; };
-  }, [setUser, attempt]);
-
-  async function feed() {
-    if (feeding || loading) return;
-    setFeeding(true);
-    setNote("");
-    try {
-      const data = await api<{ pet: PetHome; user: User }>("/api/pet/feed", { method: "POST" });
-      setPet(data.pet);
-      setUser(data.user);
-      haptic("success");
-    } catch (error) {
-      setNote(error instanceof Error ? error.message : "Не получилось покормить");
-    } finally {
-      setFeeding(false);
-    }
-  }
-
-  if (!pet) return (
-    <div className="pet-screen">
-      <Back title="Дом Яппо" />
-      <p role="status">{loading ? "Открываем дом…" : note || "Дом пока недоступен."}</p>
-      {!loading && <button type="button" className="nw-go" onClick={() => setAttempt(value => value + 1)}>Ещё раз</button>}
-    </div>
-  );
-  const stages = [
-    ["egg", "Яйцо"],
-    ["chick", "Птенец"],
-    ["teen", "Подросток"],
-    ["captain", "Капитан"],
-  ] as const;
-  return (
-    <div className="pet-screen">
-      <Back title="Дом Яппо" />
-      <span className="nw-pill" style={{ float: "right" }}>★ {user?.coins || 0}</span>
-      <img src="/mascots/parrot-idle.webp" alt="" style={{ width: 120, display: "block", margin: "80px auto 0" }} />
-      <p className="nw-bubble" style={{ position: "relative", top: 0, right: 0, width: "auto" }}>{pet.line}</p>
-      <div className="glass-card" style={{ marginTop: 16 }}>
-        <div className="bars">
-          <label>Радость <b style={{ color: "#ff7aa0" }}>{pet.joy}%</b><div className="bar"><i style={{ width: `${pet.joy}%`, background: "#ff7aa0" }} /></div></label>
-          <label>Сытость <b style={{ color: "#ffc94a" }}>{pet.full}%</b><div className="bar"><i style={{ width: `${pet.full}%`, background: "#ffc94a" }} /></div></label>
-          <label>Энергия <b style={{ color: "#6bf5a0" }}>{pet.energy}%</b><div className="bar"><i style={{ width: `${pet.energy}%`, background: "#6bf5a0" }} /></div></label>
-        </div>
-        <p>Дружба · уровень {pet.friendship} {pet.next_title ? `· до «${pet.next_title}» ещё ${pet.days_to_next} дн.` : ""}</p>
-      </div>
-      <h2>Как растёт Яппо</h2>
-      <div className="evo">
-        {stages.map(([code, label]) => (
-          <div key={code} className={pet.code === code ? "age-choice is-on" : ""}>
-            <img src="/mascots/parrot-idle.webp" alt="" style={{ width: code === "egg" ? 18 : 28 + stages.findIndex((item) => item[0] === code) * 4, filter: pet.stage < stages.findIndex((item) => item[0] === code) ? "grayscale(1)" : "none" }} />
-            <small>{label}</small>
-          </div>
-        ))}
-      </div>
-      <div className="row-2" style={{ marginTop: 16 }}>
-        <button type="button" className="nw-go" disabled={feeding || loading} onClick={() => void feed()}>🍪 Покормить · ×{pet.crackers}</button>
-        <button type="button" className="nw-ghost" onClick={() => navigate("/shop")}>Наряды</button>
-      </div>
-      {note && <p className="fine">{note}</p>}
-      <p className="fine">Крекеры — награда за уроки. Пропустишь день — Яппо загрустит, а друзья увидят это в рейтинге.</p>
-    </div>
-  );
-}
-
-export function RescueScreen() {
-  const { setUser, notify } = useApp();
-  const navigate = useNavigate();
-  const [steps, setSteps] = useState<{ prompt: string; options: string[]; answer: number }[]>([]);
-  const [at, setAt] = useState(0);
-  const [picked, setPicked] = useState<number | null>(null);
-  const [shield, setShield] = useState<{ cost: number; free_left: number; coins: number } | null>(null);
-
-  useEffect(() => {
-    api<{ lesson: { steps: { prompt: string; options: string[]; answer: number }[] }; shield: { cost: number; free_left: number; coins: number } }>("/api/shield")
-      .then((data) => {
-        setSteps(data.lesson.steps);
-        setShield(data.shield);
-      })
-      .catch((error: Error) => notify(error.message));
-  }, [notify]);
-
-  async function answer(index: number) {
-    const step = steps[at];
-    if (!step) return;
-    setPicked(index);
-    if (index !== step.answer) {
-      void api("/api/mistakes", { method: "POST", body: JSON.stringify({ phrase: step.options[step.answer], translation: step.prompt, ok: false }) }).catch(() => undefined);
-      notify("Почти. Правильный вариант подсветится в ошибках.");
-      return;
-    }
-    if (at + 1 < steps.length) {
-      window.setTimeout(() => {
-        setAt((value) => value + 1);
-        setPicked(null);
-      }, 280);
-      return;
-    }
-    try {
-      const saved = await api<{ user: User }>("/api/rescue/complete", { method: "POST" });
-      setUser(saved.user);
-      haptic("success");
-      notify("Серия горит дальше.");
-      navigate("/");
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Не сохранилось");
-    }
-  }
-
-  async function buy() {
-    try {
-      const saved = await api<{ user: User }>("/api/shield", { method: "POST" });
-      setUser(saved.user);
-      haptic("success");
-      notify("Щит на сегодня поставлен. Серия не погаснет.");
-      navigate("/");
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Щит не открылся");
-    }
-  }
-
-  const step = steps[at];
-  return (
-    <div className="rescue-screen">
-      <Back title="Серия" />
-      <h2>Серия скоро погаснет</h2>
-      <p className="fine">Один короткий урок — и огонь горит дальше. Щит можно поставить звёздами, которые уже есть на счету.</p>
-      {step && (
-        <div className="glass-card" style={{ marginTop: 16 }}>
-          <p>{step.prompt}</p>
-          {step.options.map((option, index) => (
-            <button key={option} type="button" className="nw-ghost" onClick={() => void answer(index)} disabled={picked != null && picked === step.answer}>
-              {option}
-            </button>
-          ))}
-        </div>
-      )}
-      <button type="button" className="nw-gold" onClick={() => void buy()}>
-        Щит серии <small>{shield?.free_left ? `бесплатно · ещё ${shield.free_left}` : `${shield?.cost || 30} ★`}</small>
-      </button>
-      <p className="fine">С Premium — 2 щита в месяц. Сейчас звёзд: {shield?.coins ?? "—"}.</p>
-    </div>
-  );
-}
-
-export function MistakesScreen() {
-  const { notify } = useApp();
-  const [items, setItems] = useState<{ phrase: string; translation: string; misses: number }[]>([]);
-  const [at, setAt] = useState(0);
-  const [show, setShow] = useState(false);
-
-  useEffect(() => {
-    api<{ items: { phrase: string; translation: string; misses: number }[] }>("/api/mistakes")
-      .then((data) => setItems(data.items))
-      .catch((error: Error) => notify(error.message));
-  }, [notify]);
-
-  const card = items[at];
-  async function grade(ok: boolean) {
-    if (!card) return;
-    await api("/api/mistakes/grade", { method: "POST", body: JSON.stringify({ phrase: card.phrase, ok }) }).catch(() => undefined);
-    setShow(false);
-    setAt((value) => value + 1);
-  }
-
-  return (
-    <div className="miss-screen">
-      <Back title="Мои ошибки" />
-      <p className="fine">Две минуты на то, что вчера не село. Яппо не торопит.</p>
-      {!card ? (
-        <div className="glass-card" style={{ marginTop: 16 }}>
-          <h2>{items.length ? "На сегодня хватит" : "Пока пусто"}</h2>
-          <p>Ошибки появятся сами, когда фраза не совпадёт. Потом я напомню: «Повторим 5 слов?»</p>
-        </div>
-      ) : (
-        <div className="glass-card" style={{ marginTop: 16 }}>
-          <p className="kicker">{at + 1} из {items.length}</p>
-          <h2>{card.phrase}</h2>
-          {show && <p>{card.translation}</p>}
-          {!show ? (
-            <button type="button" className="nw-go" onClick={() => setShow(true)}>Показать перевод</button>
-          ) : (
-            <div className="row-2">
-              <button type="button" className="nw-ghost" onClick={() => void grade(false)}>Ещё раз</button>
-              <button type="button" className="nw-go" onClick={() => void grade(true)}>Вспомнил</button>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
+export { MistakesScreen } from "./MistakesScreen";
 
 export function PostcardScreen() {
   const { city = "london" } = useParams();
@@ -315,7 +98,7 @@ export function PostcardScreen() {
         <button type="button" className="nw-ghost" onClick={send}>Отправить другу</button>
         <button type="button" className="nw-ghost" onClick={() => void save()}>Сохранить</button>
       </div>
-      <p className="fine">За каждого друга, пришедшего по открытке, — крекеры и звёзды.</p>
+      <p className="fine">За каждого друга, пришедшего по открытке, — крекеры и монеты.</p>
     </div>
   );
 }

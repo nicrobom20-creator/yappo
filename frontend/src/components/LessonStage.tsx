@@ -11,6 +11,7 @@ import { Character } from "./Character";
 import { cityOf } from "./CityScene";
 import { ArrowLeft, Check, SpeakerHigh, X } from "./icons";
 import { MuteButton } from "./Shell";
+import "./lessonPractice.css";
 
 // A gesture should finish even if the learner spends a long time reading.
 export function useGesture(pose: Pose) {
@@ -109,7 +110,7 @@ export function LessonStage({ title, city, cafe, index, count, pose, speech, aud
       <div className="learn-guide">
         <Character studio={!minimal} className="lesson-actor" mascot={user?.mascot || "parrot"} outfits={user?.outfits}
           pose={gesture} talking={talking} />
-        <div key={index} className="learn-bubble">
+        <div key={index} className={`learn-bubble${speech ? "" : " replay-only"}`}>
           {speech}
           {audio && <Replay {...audio} />}
         </div>
@@ -126,7 +127,7 @@ export function Options({ options, selected, pick, reveal, pictures, hidden = []
   pictures?: NonNullable<Step["context"]>["pictures"];
   options: string[]; selected?: number | null; pick: (index: number) => void; reveal?: number; hidden?: number[];
 }) {
-  return <div className={`learn-options ${pictures ? "learn-pictures" : ""}`}>
+  return <div className={`learn-options ${pictures ? "learn-pictures" : options.length === 2 ? "two-choices" : ""}`}>
     {options.map((option, i) => {
       if (hidden.includes(i)) return null;
       const chosen = selected === i;
@@ -137,7 +138,7 @@ export function Options({ options, selected, pick, reveal, pictures, hidden = []
         onClick={() => pick(i)}>
         {pictures?.[i] ? <img src={`/journey/${pictures[i]}.webp`} alt="" draggable="false" />
           : <span aria-hidden className="choice-key">{String.fromCharCode(65+i)}</span>}
-        <span>{option}</span>
+        <span className="choice-text">{option}</span>
         {good ? <Check aria-label="Верный ответ" /> : bad ? <X aria-label="Ошибочный ответ" /> : null}
       </button>;
     })}

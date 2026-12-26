@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { api, haptic } from "../api";
 import { NightMap } from "../components/NightMap";
 import { takeUnlock } from "../lib/motion";
@@ -9,8 +9,11 @@ import { useApp } from "../state";
 import type { Chapter, PathData } from "../types";
 
 export function MapScreen() {
-  const { user, notify } = useApp();
+  const { user } = useApp();
   const navigate = useNavigate();
+  const requested = useLocation().state?.section;
+  const [failed, setFailed] = useState(false);
+  const [attempt, retry] = useState(0);
   const [path, setPath] = useState<PathData | null>(null);
   const [sectionId, setSectionId] = useState("");
   const [cityKey, setCityKey] = useState("");
@@ -18,10 +21,17 @@ export function MapScreen() {
   const mapKey = `yappo_city_${user?.id}_${user?.language}`;
   useEffect(() => {
     const controller = new AbortController();
+    let disposed = false;
+    const timeout = window.setTimeout(() => controller.abort(), 15000);
+    setFailed(false);
     api<PathData>("/api/path", {signal: controller.signal}).then((data) => {
+      if (disposed) return;
+      if (!data.chapters?.length) { setFailed(true); return; }
       setPath(data);
       const saved = sessionStorage.getItem(mapKey);
-      const first = data.chapters.find(ch => ch.id === saved && ch.unlocked && !ch.complete)?.id || pickSectionId(data.chapters);
+      const first = data.chapters.find(ch => ch.id === requested)?.id
+        || data.chapters.find(ch => ch.id === saved && ch.unlocked && !ch.complete)?.id
+        || pickSectionId(data.chapters);
       setSectionId(first);
       const firstChapter = data.chapters.find((item) => item.id === first);
       if (firstChapter && user) setCityKey(cityOfChapter(user.language, firstChapter).key);
@@ -35,9 +45,9 @@ export function MapScreen() {
         haptic("success");
         sfx("win");
       }
-    }).catch((error: Error) => { if (!controller.signal.aborted) notify(error.message); });
-    return () => controller.abort();
-  }, [mapKey]);
+    }).catch(() => { if (!disposed) setFailed(true); }).finally(() => clearTimeout(timeout));
+    return () => { disposed = true; clearTimeout(timeout); controller.abort(); };
+  }, [mapKey, attempt, requested]);
 
   const cities = useMemo<WorldCity[]>(() => (path && user ? buildCities(user.language, path.chapters, user.premium) : []), [path, user]);
   const city = cities.find((item) => item.def.key === cityKey) || cities.find((item) => item.chapters.length > 0) || cities[0];
@@ -52,7 +62,11 @@ export function MapScreen() {
     setSectionId(open?.id || "");
   };
 
-  if (!user) {
+  if (failed) return <div className="map-retry" role="status">
+    <p>Не удалось загрузить маршрут</p>
+    <button className="nw-go" onClick={() => retry(attempt+1)}>Попробовать ещё раз</button>
+  </div>;
+  if (!user || !path) {
     return <div className="grid min-h-dvh place-items-center text-[#9AA3D6]">Собираем мир…</div>;
   }
 
@@ -64,6 +78,15 @@ export function MapScreen() {
       section={section}
       bubble={mascotBubble(user.streak, finishedCount(path))}
       onCity={pickCity}
+      onResume={() => {
+        const id = pickSectionId(path.chapters);
+        const first = path.chapters.find(ch => ch.id === id);
+        if (!first) return;
+        setCityKey(cityOfChapter(user.language, first).key);
+        sessionStorage.setItem(mapKey, id);
+        setSectionId(id);
+        window.scrollTo(0,0);
+      }}
       onSection={id => { sessionStorage.setItem(mapKey, id); setSectionId(id); }}
       onStart={(stop) => onStartLesson(stop, navigate)}
     />

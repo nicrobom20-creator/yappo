@@ -5,8 +5,10 @@ import pytest
 
 from app.checkpoints import questions_for
 from app.content import get_node
+from app.course_pace import Track
 from app.first_encounters import USES, with_context
 from app.leveling import steps_for, story_lines
+from app.practice import shuffle_steps
 from app.services import _cafe_practice
 
 
@@ -27,6 +29,7 @@ def test_first_encounters(language, monkeypatch):
         assert task["phrase"] == next(line["text"] for line in lines if line["speaker"] == "npc")
         assert task["options"][int(flip)]["id"] == task["answer"]
         assert len({op["text"] for op in task["options"]}) == 2
+        assert ("serving" in task) == (language == "en")
         for step in vocab:
             context = with_context(language, step)["context"]
             assert "context" not in step
@@ -37,6 +40,31 @@ def test_first_encounters(language, monkeypatch):
                 assert dict(zip(context["options"], context["pictures"])) == {"Кофе": "coffee", "Чай": "tea"}
             if step["word"] == "A coffee, please":
                 assert step["translation"] == "кофе, пожалуйста"
+
+
+@pytest.mark.parametrize("band", ["mid", "advanced"])
+def test_other_london_conversations_do_not_serve_coffee(band):
+    task = _cafe_practice(story_lines("en-1-story", Track(band)))
+    assert "serving" not in task
+
+
+def test_cafe_followup_reverses_the_goal_and_keeps_context_in_the_check(monkeypatch):
+    track = Track("beginner")
+    key = "en-1-choice"
+    monkeypatch.setattr("random.shuffle", lambda rows: rows.reverse())
+    drills = shuffle_steps(steps_for(key, track))
+    step, = [s for s in drills if s.get("cue") == "For here or to go?"]
+    assert "за столик" in step["prompt"]
+    takeaway, stay = step["beats"]
+    assert not takeaway["best"] and takeaway["text"] == "To go, please." and "с собой" in takeaway["note"]
+    assert stay["best"] and stay["text"] == "For here, please." and "в кафе" in stay["note"]
+    assert "lid" in takeaway["reply"] and "seat" in stay["reply"]
+    # Isolate this exchange so the random checkpoint sample always includes it.
+    monkeypatch.setattr("app.checkpoints.steps_for", lambda node_id, user: [step])
+    question, = questions_for(get_node(key), track)
+    assert step["cue"] in question["prompt"] and step["prompt"] in question["prompt"]
+    assert question["options"][question["key"]] == stay["text"]
+    assert question["explanation"] == stay["note"]
 
 
 def test_unrelated_steps_are_preserved():
@@ -58,7 +86,6 @@ def test_gap_has_a_translation_and_one_missing_part():
 @pytest.mark.parametrize("language", ["en", "fr", "it", "zh", "de", "es"])
 def test_writing_task_uses_the_previous_lesson(language):
     from app.first_encounters import FIRST_GAPS
-    from app.services import shuffle_steps
 
     user = SimpleNamespace(language=language, english_level="start")
     lesson = f"{language}-1-choice"

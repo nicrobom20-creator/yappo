@@ -1,13 +1,15 @@
+import { usePracticeSession } from "../lib/conversation";
 import { useEffect, useState } from "react";
 import { haptic } from "../api";
-import { NavLink } from "react-router-dom";
-import { ArrowLeft, ChatCircleDots, Fire, MapTrifold, ShieldCheck, SpeakerHigh, SpeakerSlash, Star, User as UserGlyph } from "./icons";
+import { NavLink, useLocation } from "react-router-dom";
+import { ArrowLeft, ChatCircleDots, Fire, MapTrifold, Phone, ShieldCheck, SpeakerHigh, SpeakerSlash, Star, User as UserGlyph } from "./icons";
 import { isMuted, setMuted } from "../lib/sound";
 
 const ITEMS = [
   { to: "/", label: "Мир", icon: MapTrifold },
-  { to: "/quests", label: "Испытания", icon: ShieldCheck },
+  { to: "/quests", label: "Задания", icon: ShieldCheck },
   { to: "/chat", label: "Разговор", icon: ChatCircleDots },
+  { to: "/call", label: "Звонок", icon: Phone },
   { to: "/profile", label: "Профиль", icon: UserGlyph },
 ];
 
@@ -114,12 +116,15 @@ export function GoalStrip({ minutes, goal }: { minutes: number; goal: number }) 
 }
 
 export function BottomNav() {
+  const { pathname, search } = useLocation();
+  const session = usePracticeSession();
+  const scene = (pathname === "/chat" && new URLSearchParams(search).get("scene")) || session.lastScene;
   return (
-    <nav className="flat-nav">
+    <nav className="flat-nav" aria-label="Основное меню">
       {ITEMS.map((item) => (
         <NavLink
           key={item.to}
-          to={item.to}
+          to={scene && (item.to === "/call" || item.to === "/chat") ? item.to + "?scene=" + encodeURIComponent(scene) : item.to}
           onClick={() => haptic("select")}
           end={item.to === "/"}
           className={({ isActive }) => `flat-tab ${isActive ? "is-on" : ""}`}

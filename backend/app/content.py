@@ -366,10 +366,15 @@ def scenes_for(code: str) -> list[dict]:
             "translation": translation(code, scene["opening"]),
             "group": ("Практика · " if key.startswith("practice-") else "") + SCENE_META.get(key, scene["title"]),
         })
+    from app.free_talk import scene as free_scene
+    items.append(free_scene(code))
     return items
 
 
 def scene_script(code: str, scene_id: str) -> dict | None:
+    if scene_id == "free" and code in LANGUAGES:
+        from app.free_talk import scene as free_scene
+        return free_scene(code)
     found = CATALOG[code]["scenes"].get(scene_id)
     if found is not None:
         return found

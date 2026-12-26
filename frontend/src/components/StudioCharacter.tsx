@@ -79,15 +79,16 @@ const pivot = ([x, y]: number[]) => `${x}% ${y}%`;
 
 // One decoded image. The shoulders and head turn about the projected Blender
 // joints. Keeping the elements mounted across poses lets CSS retarget mid-turn.
-function Puppet({ mascot, items, state, src }: Pick<Props, "mascot" | "items"> & { state: State; src: string }) {
+function Puppet({ mascot, items, state, talking, src }: Pick<Props, "mascot" | "items" | "talking"> & { state: State; src: string }) {
   const socket = joints[mascot === "parrot" ? "yappo" : mascot];
   const style = {
     "--parts": `url("${src}")`, "--neck": pivot(socket.head),
     "--left": pivot(socket.left), "--right": pivot(socket.right),
     "--mouth": pivot(socket.mouth), "--eyes": pivot(socket.eyes),
+    "--eye-line": `${socket.eyes[2]}deg`,
   } as CSSProperties;
   return <span className="studio-box loaded">
-    <span className={`studio-frame studio-motion studio-${state}`} style={style}>
+    <span className={`studio-frame studio-motion studio-${state}${talking ? " studio-speak" : ""}`} style={style}>
       <span className="actor-pose">
         <span className="part feet" />
         <span className="actor-breath">
@@ -117,7 +118,9 @@ export function StudioCharacter({ mascot, pose, talking, fallback, items, animat
   const { reduced } = useMotionPreference();
   const [atlas, setAtlas] = useState<"loading" | "ready" | "failed">("loading");
   const [brokenStill, setBrokenStill] = useState("");
-  const state = talking ? "speak" : pose === "jump" || pose === "celebrate" ? "joy"
+  // Speech runs over the current gesture. Starting or stopping a clip must
+  // neither interrupt the reaction to an answer nor replay the greeting.
+  const state = pose === "jump" || pose === "celebrate" ? "joy"
     : pose === "wave" || pose === "point" || pose === "run" ? "wave"
     : pose === "listen" || pose === "think" ? "listen" : "idle";
   const src = `/mascots/${mascot === "parrot" ? "yappo" : mascot}-joints.webp`;
@@ -129,7 +132,7 @@ export function StudioCharacter({ mascot, pose, talking, fallback, items, animat
   return <>
     {animate && <img className="actor-preload" alt="" src={src} decoding="async"
       onLoad={() => setAtlas("ready")} onError={() => setAtlas("failed")} />}
-    {animate && atlas === "ready" ? <Puppet mascot={mascot} items={items} state={state} src={src}/>
+    {animate && atlas === "ready" ? <Puppet mascot={mascot} items={items} state={state} talking={talking} src={src}/>
       : brokenStill === poster ? fallback
       : <Poster key={poster} mascot={mascot} items={items} state={poster} onError={() => setBrokenStill(poster)} />}
   </>;

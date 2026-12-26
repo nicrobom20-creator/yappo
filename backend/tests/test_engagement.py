@@ -41,7 +41,7 @@ def test_pet_grows_misses_a_day_and_eats_a_cracker(session):
     view = pet_view(user, today)
     assert view["code"] == "teen"
     assert view["missed"] is True
-    assert "скучал" in view["line"]
+    assert view["line"] == "Рад тебя видеть! Заглянем на карту?"
     fed = feed_pet(user, today)
     assert fed["crackers"] == 0
     assert fed["full"] > view["full"]

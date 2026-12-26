@@ -48,19 +48,6 @@
 }
 .minimal :is(.nw-go,.gold-btn,.flat-btn):disabled { background:#2a3c48; color:var(--soft); box-shadow:none; opacity:1; }
 .minimal .journey-map .nw-now { padding:18px; border-radius:19px; margin-top:14px; }
-.focus-path { margin:18px 4px; }
-.focus-path > * {
-  position:relative; display:grid; grid-template-columns:34px minmax(0,1fr) auto; gap:13px;
-  width:100%; min-height:53px; font-size:16px; align-items:center; text-align:left; color:var(--soft);
-}
-.focus-path > :not(:last-child)::after { content:""; position:absolute; border-left:1px solid var(--rule); height:100%; left:16px; top:50%; }
-.focus-path span {
-  display:grid; place-items:center; position:relative; z-index:1; width:34px; height:34px;
-  background:var(--raised); border:1.5px solid var(--rule); border-radius:50%; font-size:14px;
-}
-.focus-path button span,.focus-path button small { color:var(--mint); }
-.focus-path .here { color:white; font-weight:700; font-size:18px; }
-.focus-path .here span { color:#11282b; background:var(--mint); border-color:var(--mint); box-shadow:0 0 0 5px #68e8b319; }
 .minimal .learn-scene { flex:0 0 auto; padding:0; margin:0; }
 .minimal .learning .journey-header { align-items:center; }
 .minimal .learning .journey-header > div { display:contents; }
@@ -161,6 +148,15 @@
 @media (max-width:355px) {
   .style-pick button { font-size:13px; }
   .style-pick button>span:last-child { gap:2px; }
+}
+@media (max-height:620px) {
+  .minimal .journey-story .story-dialog { padding-bottom:max(12px,env(safe-area-inset-bottom)); }
+  .minimal .cafe-question legend { font-size:17px; }
+  .minimal .cafe-question fieldset { margin-block:6px 2px; }
+  .minimal .story-dialog .cafe-question .choice-btn {
+    min-height:46px; padding:6px 11px; gap:9px; font-size:15px;
+  }
+  .minimal .cafe-question .nw-go { min-height:46px; }
 }
 .minimal .learn-scene::after,.minimal .learn-guide .lesson-actor::before,
 .minimal .journey-story .story-avatar::before { content:none; }

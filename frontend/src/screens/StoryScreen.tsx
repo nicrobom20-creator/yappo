@@ -8,6 +8,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { api, haptic } from "../api";
 import { CityScene } from "../components/CityScene";
 import { Character } from "../components/Character";
+import { LondonDoorway } from "../components/LondonDoorway";
 import { CafeQuestion, SceneResult } from "../components/CafePractice";
 import { ArrowLeft, ArrowRight, SpeakerHigh } from "../components/icons";
 import { MuteButton } from "../components/Shell";
@@ -15,7 +16,7 @@ import { SpeakGate } from "../components/SpeakGate";
 import { useGesture, useLessonMute } from "../components/LessonStage";
 import { isMuted } from "../lib/sound";
 import { markUnlock, prefersReducedMotion } from "../lib/motion";
-import { chime, speakAloud, stopSpeech } from "../lib/speech";
+import { chime, doorbell, speakAloud, stopSpeech } from "../lib/speech";
 import { useApp } from "../state";
 import type { MascotId, Story } from "../types";
 
@@ -25,6 +26,11 @@ export function StoryScreen() {
   const talking = useLessonVoice();
   const { user, setUser, notify } = useApp();
   const minimal = useMinimal();
+  // Both sides of the window share one time of day through the entire exchange.
+  const [day] = useState(() => {
+    const hour = new Date().getHours();
+    return hour >= 6 && hour < 17;
+  });
   const stage = useRef<HTMLDivElement>(null);
   const [revision, setRevision] = useState(0);
   const [story, setStory] = useState<Story | null>(null);
@@ -36,6 +42,7 @@ export function StoryScreen() {
   const [checking, setChecking] = useState(false);
   const [done, setDone] = useState<Completion | null>(null);
   const [spoken, setSpoken] = useState("");
+  const [picked, setPicked] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -46,6 +53,7 @@ export function StoryScreen() {
     setReaction(undefined);
     setIndex(0);
     setSpoken("");
+    setPicked("");
     api<Story>(`/api/stories/${id}`, {signal: controller.signal})
       .then(data => { if (!controller.signal.aborted) setStory(data); })
       .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); });
@@ -69,6 +77,9 @@ export function StoryScreen() {
     if (!root?.classList.contains("in-cafe") || prefersReducedMotion()) return;
     const elements = root.querySelectorAll<HTMLElement>(".story-avatar, .london-counter, .london-backdrop, .story-dialog");
     layout.current = new Map(Array.from(elements, el => [el, el.getBoundingClientRect()]));
+    // Let the dialogue move up in front of the camera without squashing the shot.
+    const doorway = root.querySelector<HTMLElement>(".london-doorway");
+    if (doorway) doorway.style.height = doorway.getBoundingClientRect().height + "px";
   }
 
   useLayoutEffect(() => {
@@ -89,6 +100,7 @@ export function StoryScreen() {
   function rehearse(text: string) {
     prepareTransition();
     setReaction(undefined);
+    if (text === line?.text) setPicked("");
     setSpoken(text);
   }
 
@@ -109,18 +121,14 @@ export function StoryScreen() {
   function next() {
     if (!story || !line) return;
     stopSpeech();
+    if (welcome && cafe && !isMuted()) doorbell();
+    setPicked("");
     setReaction(undefined);
     const glossShown = line.speaker === "npc" && story.lines[index + 1]?.speaker === "mascot";
     const nextIndex = index + (glossShown ? 2 : 1);
     haptic("light");
     if (nextIndex >= story.lines.length) setChecking(true);
     else { prepareTransition(); setSpoken(""); setIndex(nextIndex); }
-  }
-
-  function deferLine() {
-    if (!line) return;
-    notify("Произношение пропущено. Сцену можно повторить с карты.");
-    next();
   }
 
   if (error) {
@@ -144,10 +152,24 @@ export function StoryScreen() {
   const welcome = london && index === 0 && !foreign;
   const localScene = !minimal && !cafe && story.practice && story.city;
   const reply = foreign && story.practice?.phrase === line.text ? story.practice : null;
+  const vessel = reply?.serving?.outcomes[picked]?.vessel;
   const choosing = reply && !spoken;
   const positions = story.lines.flatMap((item, i) =>
     item.speaker === "mascot" && story.lines[i-1]?.speaker === "npc" ? [] : [i]);
   const answering = spoken && spoken !== line.text;
+  function finishSpeaking(passed: boolean) {
+    if (passed) {
+      chime("ok");
+      haptic("success");
+    }
+    // Repeating the barista's prompt is a rehearsal, not the learner's order.
+    if (reply && !answering) {
+      rehearse("");
+      return;
+    }
+    if (!passed) notify("Произношение пропущено. Сцену можно повторить с карты.");
+    next();
+  }
   const progress = <div className="journey-steps" aria-label="Шаги сцены">
     {positions.map(n => <i key={n} className={n <= index ? "filled" : ""}/>)}
     <b>{positions.indexOf(index)+1} / {positions.length}</b>
@@ -168,7 +190,8 @@ export function StoryScreen() {
       </header>
       {minimal && <h1 className="focus-heading">{welcome ? "В кафе" : choosing ? "Выберите ответ" : foreign ? "Повторите фразу" : story.title}</h1>}
       <div className="story-guide" aria-hidden="true">
-        {cafe && <img className="london-backdrop" alt="" src="/journey/london-window.webp" />}
+        {cafe && <img className="london-backdrop" alt="" src={day ? "/journey/london-window-day.webp" : "/journey/london-window.webp"} />}
+        {cafe && <LondonDoorway outside={welcome} day={day} />}
         <Character studio={!minimal}
           className="story-avatar"
           outfits={user.outfits}
@@ -176,7 +199,11 @@ export function StoryScreen() {
           pose={gesture}
           talking={talking}
         />
-        {cafe && <div className="london-counter" />}
+        {cafe && <div className="london-counter">
+          {vessel && <div key={vessel} className={`coffee-serving ${vessel}`}>
+            <img alt="" src={vessel === "cup" ? "/journey/for-here.webp" : "/journey/to-go.webp"} />
+          </div>}
+        </div>}
       </div>
       <div className="story-dialog relative z-20 flex flex-col items-center px-4 pb-[max(18px,env(safe-area-inset-bottom))]">
         {welcome ? <section className="story-card coffee-welcome">
@@ -188,7 +215,7 @@ export function StoryScreen() {
               <path d="M18 0V24M0 12H36" stroke="white" strokeWidth="8"/>
               <path d="M18 0V24M0 12H36" stroke="#f74957" strokeWidth="5"/>
             </svg>
-            {story.city_name || "Лондон"} · Уровень {user.level}
+            {story.title} · Уровень {user.level}
           </div>
           <h1>
             <button type="button" onClick={() => void speakAloud("Hello, London!", "en-GB")} aria-label="Послушать Hello, London!">
@@ -201,7 +228,11 @@ export function StoryScreen() {
             Начать диалог <ArrowRight size={22} />
           </button>
         </section> : choosing ? <CafeQuestion task={reply} voice={user.consent_voice} lang={user.language} name={line.name}
-          react={ok => setReaction(ok ? "celebrate" : "think")}
+          picked={picked} select={id => {
+            stopSpeech();
+            setPicked(id);
+            setReaction(!id ? undefined : id === reply.answer ? "celebrate" : "think");
+          }}
           choose={text => user.consent_voice ? rehearse(text) : next()}
           repeat={() => rehearse(line.text)} /> : <>
         <motion.div
@@ -224,13 +255,9 @@ export function StoryScreen() {
             phrase={spoken || line.text}
             lang={user.language}
             translation={answering ? reply?.meaning : gloss?.text}
-            onPass={() => {
-              chime("ok");
-              haptic("success");
-              next();
-            }}
+            onPass={() => finishSpeaking(true)}
             onListening={setListening}
-            onDefer={deferLine}
+            onDefer={() => finishSpeaking(false)}
           />
         ) : (
           <button type="button" className="gold-btn mb-4 h-12 w-full" onClick={next}>

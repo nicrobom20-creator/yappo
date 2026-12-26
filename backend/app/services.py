@@ -39,6 +39,7 @@ from app.ids import DEMO_ID_BASE, new_email_telegram_id, new_public_id
 from app.payments import create_local_payment, create_rollypay_payment, reconcile_payment
 from app.premium_text import premium_snapshot
 from app.practice import shuffle_steps
+from app.lesson_adaptation import adapt
 from app.security import hash_password, verify_password
 from app.referrals import find_referrer, grant_join_referral, new_referral_code, parse_ref
 from app.reminders import local_today
@@ -198,6 +199,7 @@ def spend_hint(session: Session, user: User, lesson_id: str, step_index: int, st
     steps = steps_for(node["id"], track)
     if is_city_boss(node):
         steps = steps + boss_steps(node, track)
+    steps, _ = adapt(session, user, lesson_id, steps)
     if not 0 <= int(step_index) < len(steps):
         raise ServiceError(400, "Нет такого шага")
     today = _today(user, now)
@@ -688,6 +690,25 @@ def _available_lesson(user: User, lesson_id: str, done: set[str], now: datetime 
     return node
 
 
+def lesson_formats(session: Session, user: User, lesson_id: str) -> dict:
+    """Preview only the types of activities at the learner's current difficulty.
+
+    No prompts, answers, progress writes, quota reservations or study tokens.
+    Unlocking the full lesson still goes through _available_lesson.
+    """
+    node = get_node(lesson_id)
+    if not node or node["language"] != user.language or node["kind"] != "lesson":
+        raise ServiceError(404, "Урок не найден")
+    if _city_locked(user, node):
+        raise ServiceError(403, "Этот город открыт с Premium")
+    track = course_pace.route(session, user)
+    steps = steps_for(lesson_id, track)
+    if is_city_boss(node):
+        steps = steps + boss_steps(node, track)
+    steps, _ = adapt(session, user, lesson_id, steps)
+    return {"formats": [step["type"] for step in steps]}
+
+
 def lesson_payload(session: Session, user: User, lesson_id: str) -> dict:
     done = _done(session, user.id)
     node = _available_lesson(user, lesson_id, done)
@@ -695,11 +716,14 @@ def lesson_payload(session: Session, user: User, lesson_id: str) -> dict:
     chapter = chapter_by_id(node["chapter_id"])
     track = course_pace.route(session, user)
     band = effective_band(track, chapter["index"] if chapter else 1)
-    steps = [with_context(user.language, step) for step in shuffle_steps(steps_for(node["id"], track))]
+    steps = steps_for(node["id"], track)
     boss = is_city_boss(node)
     if boss:
-        steps = steps + shuffle_steps(boss_steps(node, track))
+        steps = steps + boss_steps(node, track)
+    steps, adaptation = adapt(session, user, lesson_id, steps)
+    steps = [with_context(user.language, step) for step in shuffle_steps(steps)]
     return {
+        **({"adaptation": adaptation} if adaptation else {}),
         "id": node["id"],
         "title": node["title"],
         **_node_place(chapter),
@@ -717,9 +741,10 @@ def lesson_payload(session: Session, user: User, lesson_id: str) -> dict:
 
 # This practice question has no reward of its own. Completion still requires
 # the server-issued comprehension check for this exact scene and learner.
+_LONDON_OPENING = "Hello! What can I get you?"
 _CAFE_REPLIES = {
     **REPLIES,
-    "Hello! What can I get you?": (
+    _LONDON_OPENING: (
         "Привет! Что вам принести?", "Как попросить кофе с собой?",
         "A coffee to go, please.", "A coffee for here, please.",
         "To go — с собой. For here — чтобы выпить здесь.", "Кофе с собой, пожалуйста.",
@@ -749,8 +774,17 @@ def _cafe_practice(lines: list[dict]) -> dict | None:
     translation, prompt, answer, alternative, hint, meaning = _CAFE_REPLIES[phrase]
     options = [{"id": "a", "text": answer}, {"id": "b", "text": alternative}]
     random.shuffle(options)
-    return dict(phrase=phrase, translation=translation, prompt=prompt, options=options,
-                answer="a", hint=hint, meaning=meaning)
+    practice = dict(phrase=phrase, translation=translation, prompt=prompt, options=options,
+                    answer="a", hint=hint, meaning=meaning)
+    if phrase == _LONDON_OPENING:
+        # A choice follows its ID even when the two orders switch places.
+        practice["serving"] = {"outcomes": {
+            "a": {"vessel": "takeaway", "reply": "Here's your coffee to go.",
+                  "explanation": "Вот ваш кофе с собой."},
+            "b": {"vessel": "cup", "reply": "I'll bring it to your table.",
+                  "explanation": "Принесу кофе к вашему столику."},
+        }}
+    return practice
 
 
 def story_payload(session: Session, user: User, story_id: str) -> dict:
@@ -1120,7 +1154,7 @@ async def send_chat(
         })
     row.chats += 1
     # Reserve quota before awaiting a provider. No DB lock across a network request.
-    weak_skill = _tutor_skill(session, user)
+    weak_skill = "" if scene == "free" else _tutor_skill(session, user)
     course_band = resolve_band(course_pace.route(session, user))
     session.commit()
     result = await chat_reply(
@@ -1196,6 +1230,7 @@ async def voice_turn(
         session.commit()
         return {
             "reply": script["opening"],
+            **({"translation": script["translation"]} if scene == "free" else {}),
             "correction": None,
             "hint_ru": "",
             "call_seconds": used,
@@ -1211,7 +1246,7 @@ async def voice_turn(
             "call_limit": limit,
         })
     row.call_seconds = used + 12 if limit is None else min(limit, used + 12)
-    weak_skill = _tutor_skill(session, user)
+    weak_skill = "" if scene == "free" else _tutor_skill(session, user)
     course_band = resolve_band(course_pace.route(session, user))
     session.commit()
     mascot_name = MASCOTS.get(user.mascot, MASCOTS["parrot"])["name"]
@@ -1232,6 +1267,8 @@ async def voice_turn(
         )
     except (asyncio.TimeoutError, KeyError):
         result = demo_reply(user.language, scene, clean_history, text.strip())
+        if scene == "free":
+            result["source"] = "fallback"
     from app.call_coach import translation
     return {
         "translation": result.get("translation") or translation(user.language, result.get("reply")),

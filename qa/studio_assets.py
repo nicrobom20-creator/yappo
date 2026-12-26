@@ -22,13 +22,24 @@ def check(browser):
     art = sorted((project / "frontend/public/art").glob("*-720.webp"))
     assert len(art) == 28
     textures = {"/art/" + path.name: [720, 1368] for path in art}
+    props = ["book", "cards", "puzzle", "headphones", "mic", "backpack"]
+    stages = ["egg", "chick", "teen", "captain"]
+    textures["/journey/pet-room.webp"] = [1000, 800]
+    for prop in props:
+        textures[f"/journey/map-{prop}.webp"] = [256, 256]
+    for stage in stages:
+        textures[f"/journey/pet-{stage}.webp"] = [448, 448]
     textures["/journey/compass.webp"] = [384, 144]
+    for light in ("", "-day"):
+        textures[f"/journey/doorway{light}.webp"] = [960, 1200]
+    for order in ("for-here", "to-go"):
+        textures[f"/journey/{order}.webp"] = [512, 512]
     for prop, size in (("padlock", 128), ("token", 128), ("trunk", 384), ("trunk-open", 384)):
         textures[f"/journey/{prop}.webp"] = [size, size]
     for actor in ["parrot", "bunny", "bear", "fox", "cat", "lumi"]:
         for state in ("idle", "point", "celebrate"):
             textures[f"/mascots/{actor}-{state}.webp"] = [256, 256]
-    for key, size in (("apron",960),("walnut",442),("counter",442),("window",1152)):
+    for key, size in (("apron",960),("walnut",442),("counter",442),("window",1152),("window-day",1152)):
         textures[f"/journey/london-{key}.webp"] = [960, size]
     for url, expected in textures.items():
         actual = p.evaluate("""async url => {
@@ -38,24 +49,29 @@ def check(browser):
             return [image.naturalWidth, image.naturalHeight];
         }""", url)
         assert actual == expected, (url, actual, expected)
-    print("PASS 28 backgrounds, compass, 4 reward textures and 18 static poses")
+    print("PASS", len(textures), "static images, including all growth stages and map props")
+    sheets = [(f"/journey/views-{prop}.webp",5,5,192) for prop in props]
+    sheets += [(f"/journey/pet-{stage}-joy.webp",5,5,288) for stage in stages]
     for actor in ["yappo", "bunny", "bear", "fox", "cat", "lumi", "wardrobe"]:
         name = "wardrobe" if actor == "wardrobe" else actor + "-studio"
         columns, rows = (5, 6) if actor == "wardrobe" else (12, 5)
-        result = p.evaluate("""async ([name,cols,rows]) => {
+        sheets.append((f"/mascots/{name}.webp",columns,rows,256))
+    for sheet in sheets:
+        result = p.evaluate("""async ([src,cols,rows,size]) => {
           const image = new Image();
-          image.src = '/mascots/' + name + '.webp';
+          image.src = src;
           await image.decode();
-          if (image.width !== 256*cols || image.height !== 256*rows) return ['size'];
+          if (image.width !== size*cols || image.height !== size*rows) return ['size'];
           const canvas = document.createElement('canvas');
           canvas.width = canvas.height = 256;
           const ctx = canvas.getContext("2d",{willReadFrequently:true});
           const issues = [];
+          const all = new Set();
           for (let row=0; row<rows; row++) {
             const silhouettes = new Set();
             for (let col=0; col<cols; col++) {
               ctx.clearRect(0,0,256,256);
-              ctx.drawImage(image,256*col,256*row,256,256,0,0,256,256);
+              ctx.drawImage(image,size*col,size*row,size,size,0,0,256,256);
               const pixels = ctx.getImageData(0,0,256,256).data;
               let area = 0, border = 0;
               for (let y=0;y<256;y++) for(let x=0;x<256;x++) {
@@ -65,12 +81,15 @@ def check(browser):
               }
               if (area<100 || border) issues.push({row,col,area,border});
               silhouettes.add(area);
+              all.add(area);
             }
-            if (silhouettes.size < 3) issues.push({row, motion:false});
+            if (size === 256 && silhouettes.size < 3) issues.push({row, motion:false});
           }
+          if (size !== 256 && all.size < 8) issues.push({motion:false});
           return issues;
-        }""", [name, columns, rows])
-        assert not result, (name, result)
+        }""", sheet)
+        assert not result, (sheet, result)
+    print("PASS 150 map angles and 100 growth reaction frames")
     joints = json.loads((project / "frontend/src/components/joints.json").read_text())
     assert set(joints) == {"yappo", "fox", "bunny", "cat", "bear", "lumi"}
     for actor, rig in joints.items():

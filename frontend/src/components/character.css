@@ -133,36 +133,46 @@
 .studio-motion :is(.arm-right,.paw-right) { transform-origin:var(--right); }
 .studio-motion :is(.actor-neck,.actor-head) { transform-origin:var(--neck); }
 .studio-motion :is(.actor-jaw,.mouth) { transform-origin:var(--mouth); }
-.studio-motion .eyes { transform-origin:var(--eyes); }
-.studio-motion .actor-jaw { transform:scaleY(.66); }
+.studio-motion .eyes {
+  transform-origin:var(--eyes);
+  /* The atlas stores both eyes on one tilted line. Keep the two rotations
+     identical at every keyframe so interpolation only changes eye height. */
+  --open:rotate(var(--eye-line)) scaleY(1) rotate(calc(-1 * var(--eye-line)));
+  --blink:rotate(var(--eye-line)) scaleY(.14) rotate(calc(-1 * var(--eye-line)));
+}
+/* Rest and greeting poses follow the different bill and muzzle rigs. */
+.studio-motion .actor-jaw { transform:scaleY(.12); }
+.rig-parrot .studio-motion .actor-jaw { transform:scaleY(.52); }
 .studio-motion .actor-breath { transform-origin:50% 87%; }
 /* A pose sets the target. The nested joint adds the secondary motion,
    leaving the eyes, headwear and collar in the same coordinate system. */
 @media (prefers-reduced-motion:no-preference) {
-  .studio-motion :is(.arm-left,.arm-right,.actor-neck,.actor-jaw) {
+  .studio-motion :is(.arm-left,.arm-right,.actor-neck) {
     transition:transform .32s cubic-bezier(.27,.1,.19,1.12);
   }
+  .studio-motion .actor-jaw { transition:transform .12s ease-out; }
   .studio-motion .actor-head { animation:look-around 4.8s ease-in-out infinite; }
   .studio-motion .actor-breath { animation:inhale 3.2s ease-in-out infinite; }
-  .studio-motion .eyes { animation:eye-soften 4.1s ease-in-out infinite; }
-  .studio-motion .lids { animation:close-eyes 4.1s ease-in-out infinite; }
+  .studio-motion .eyes { animation:eye-soften calc(2 * var(--period)) ease-in-out infinite; }
+  .studio-motion .lids { animation:close-eyes calc(2 * var(--period)) ease-in-out infinite; }
   .studio-wave .arm-right { transform:rotate(-94deg); }
   .studio-wave .paw-right { animation:salute .78s ease-in-out .18s 3; }
   .studio-wave .actor-neck { transform:rotate(-5deg); }
-  .studio-wave .actor-jaw { transform:scaleY(.91); }
+  .studio-wave .actor-jaw { transform:scaleY(.67); }
+  .rig-parrot .studio-wave .actor-jaw { transform:scaleY(.83); }
   .studio-listen .actor-neck { transform:translate(1%,1.3%) rotate(9deg); }
   .studio-listen .arm-left { transform:rotate(12deg); }
   .studio-listen .arm-right { transform:rotate(-17deg); }
-  .studio-speak .arm-right { transform:rotate(-58deg); }
-  .studio-speak .actor-neck { transform:rotate(3deg); }
-  .studio-speak .actor-jaw { transform:scaleY(1); }
-  .studio-speak .mouth { animation:syllables .86s ease-in-out infinite; }
-  .studio-speak .actor-head { animation:story-nod 1.65s ease-in-out infinite; }
+  .studio-speak.studio-idle .arm-right { transform:rotate(-58deg); }
+  .studio-speak.studio-idle .actor-neck { transform:translateY(.5%) rotate(3deg); }
+  .studio-speak.studio-wave .actor-neck { transform:rotate(-2deg); }
+  .studio-speak.studio-listen .actor-neck { transform:translateY(.7%) rotate(5deg); }
+  .studio-speak .actor-jaw { transition:none; animation:syllables 1.16s ease-in-out infinite; }
   .studio-joy .actor-pose { animation:happy-hop .66s both; }
   .studio-joy .arm-left { transform:rotate(95deg); }
   .studio-joy .arm-right { transform:rotate(-100deg); }
   .studio-joy .actor-neck { transform:rotate(-4deg); }
-  .studio-joy .actor-jaw { transform:scaleY(1); }
+  .studio-motion.studio-joy .actor-jaw { transform:scaleY(1); }
   .studio-joy .lids { opacity:1; animation:none; }
   .studio-joy .eyes { opacity:0; animation:none; }
   @starting-style {
@@ -179,23 +189,25 @@
   73% { transform:rotate(16deg); }
 }
 @keyframes syllables {
-  0%,100% { transform:scaleY(.68); }
-  15%,83% { transform:scaleY(.35); }
-  29% { transform:scaleY(1); }
-  46% { transform:scaleY(.51); }
-  62% { transform:scaleY(.9); }
+  0%,100% { transform:scaleY(.44); }
+  10% { transform:scaleY(1); }
+  21% { transform:scaleY(.29); }
+  31% { transform:scaleY(.76); }
+  39%,45% { transform:scaleY(.35); }
+  58% { transform:scaleY(.94); }
+  74% { transform:scaleY(.48); }
+  84% { transform:scaleY(.82); }
 }
-@keyframes story-nod {
-  27% { transform:rotate(-3deg) translateY(1%); }
-  60% { transform:rotate(2deg) translateY(-.6%); }
-}
+/* The lids cover the last part of the closing movement, then stay visible
+   until the eyes start to open. No frame with two nearly transparent passes. */
 @keyframes eye-soften {
-  0%,64%,70%,100% { transform:scaleY(1); opacity:1; }
-  66%,68% { transform:scaleY(.17); opacity:0; }
+  0%,26.4%,28.8%,70.7%,73.1%,100% { transform:var(--open); }
+  26.88%,28%,71.18%,72.3% { opacity:1; }
+  27.1%,27.55%,71.4%,71.85% { transform:var(--blink); opacity:0; }
 }
 @keyframes close-eyes {
-  0%,65%,69%,100% { opacity:0; }
-  66%,68% { opacity:1; }
+  0%,26.8%,28.1%,71.1%,72.4%,100% { opacity:0; }
+  27.02%,27.68%,71.32%,71.98% { opacity:1; }
 }
 @keyframes happy-hop {
   0%,100% { transform:translateY(0); }

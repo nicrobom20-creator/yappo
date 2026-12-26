@@ -22,23 +22,36 @@ export function WrittenAnswer({ value, update, check, lang, gap, kind, checked }
     // iOS WebViews can keep the layout viewport at its original height while
     // the keyboard covers half of it. Follow the actual visible viewport.
     const viewport = window.visualViewport;
+    let frame = 0;
     const resize = () => {
-      if (viewport && viewport.scale === 1) {
-        screen.style.setProperty("--typing-height", Math.round(viewport.height) + "px");
-        screen.classList.toggle("short-input", viewport.height < 545);
-      }
+      if (viewport && viewport.scale !== 1) return;
+      const height = Math.round(viewport?.height ?? window.innerHeight);
+      screen.style.setProperty("--typing-height", height + "px");
+      screen.classList.toggle("short-input", height < 545);
+      screen.classList.toggle("compact-input", height < 370);
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (document.activeElement !== field) return;
+        const bounds = field.getBoundingClientRect();
+        const top = viewport?.offsetTop ?? 0;
+        const below = bounds.bottom - (top + height - 12);
+        if (below > 0) window.scrollBy(0, below);
+        else if (bounds.top < top) window.scrollBy(0, bounds.top - top - 12);
+      });
     };
     screen.classList.add("practice-input");
     resize();
-    viewport?.addEventListener("resize", resize);
+    const source = viewport || window;
+    source.addEventListener("resize", resize);
     if (retry.current) {
       field.focus({preventScroll:true});
       field.setSelectionRange(value.length, value.length);
     }
     return () => {
-      viewport?.removeEventListener("resize", resize);
+      cancelAnimationFrame(frame);
+      source.removeEventListener("resize", resize);
       screen.style.removeProperty("--typing-height");
-      screen.classList.remove("practice-input","short-input");
+      screen.classList.remove("practice-input", "short-input", "compact-input");
     };
   }, [checked]);
 
@@ -70,7 +83,7 @@ export function WrittenAnswer({ value, update, check, lang, gap, kind, checked }
     {!checked && letters && <div className="letter-keys" role="group" aria-label="Символы языка">
       {Array.from(letters).map(letter => <button key={letter} type="button" lang={lang}
         aria-label={letter}
-        onMouseDown={event => event.preventDefault()} onClick={() => insert(letter)}>{letter}</button>)}
+        onPointerDown={event => event.preventDefault()} onClick={() => insert(letter)}>{letter}</button>)}
     </div>}
   </div>;
 }

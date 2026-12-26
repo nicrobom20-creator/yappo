@@ -21,6 +21,8 @@ def run(browser):
     p.add_init_script(f'localStorage.setItem("yappo_token", "{token}")')
     lesson = dict(id="en-life-1", title="В кафе", city="london", xp=20, tts="en-US", steps=[
         dict(type="speed", prompt="Чай", options=["Tea", "Coffee", "Water"], answer=0, seconds=3),
+        dict(type="match", prompt="Найдите пары", pairs=[
+            dict(left="Water", right="Вода"), dict(left="Tea", right="Чай"), dict(left="Coffee", right="Кофе")]),
         dict(type="build", ru="Два чая", answer=["Two", "teas"], extra=[]),
         dict(type="speak", phrase="Thank you", translation="Спасибо"),
     ])
@@ -33,6 +35,17 @@ def run(browser):
     p.wait_for_timeout(3300)
     assert not p.get_by_text("Время вышло").count()
     click("Дальше")
+    click("Вода")
+    click("Tea")
+    p.get_by_text("Попробуйте другую пару", exact=True).wait_for()
+    assert not p.locator(".is-matched").count()
+    click("Вода")
+    click("Water")
+    assert p.locator(".is-matched").count() == 2
+    click("Coffee")
+    click("Кофе")
+    click("Tea")
+    click("Чай")
     p.locator("button.tile-token").first.wait_for()
     assert not p.get_by_text("Two teas", exact=True).count()
     for _ in range(5):
@@ -46,6 +59,8 @@ def run(browser):
     click("Проверить")
     click("Дальше")
     p.locator(".speak-stage").wait_for()
+    click("Говорить")
+    p.locator(".speak-foot").filter(has_text="обработку голоса").wait_for()
     assert not p.get_by_text("Проверка понимания").count()
     assert not errors, errors
     print("PASS timer, no answer preview, five retries, next speaking step")

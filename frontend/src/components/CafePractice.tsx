@@ -7,40 +7,43 @@ import { haptic } from "../api";
 import { speakAloud, stopSpeech } from "../lib/speech";
 import type { CafePractice, Story } from "../types";
 import type { Completion } from "./StudyCheck";
-import { ArrowRight, Check, Fire, Lightbulb, SpeakerHigh, Star, Waveform, X } from "./icons";
+import { ArrowRight, Check, Coffee, Fire, Lightbulb, SpeakerHigh, Star, Waveform, X } from "./icons";
 
-export function CafeQuestion({ task, voice, choose, repeat, lang, name, react }: {
-  lang: string; name: string; react: (correct: boolean) => void;
+export function CafeQuestion({ task, voice, choose, repeat, lang, name, picked, select }: {
+  lang: string; name: string; picked: string; select: (id: string) => void;
   task: CafePractice; voice: boolean; choose: (answer: string) => void; repeat: () => void;
 }) {
-  const [picked, setPicked] = useState("");
   const [hint, setHint] = useState(false);
   const answer = task.options.find(item => item.id === task.answer);
+  const order = task.serving?.outcomes[picked];
+  const phrase = order?.reply || task.phrase;
   useEffect(() => {
-    if (!isMuted()) void speakAloud(task.phrase, lang);
+    if (!isMuted()) void speakAloud(phrase, lang);
     return stopSpeech;
-  }, [task.phrase, lang]);
-  return <section className="story-card cafe-question">
+  }, [phrase, lang]);
+  return <section className={`story-card cafe-question ${task.serving ? "coffee-order" : ""}`}>
     <div className="journey-inline">
       <small><Waveform weight="fill" size={18} /> {name || "Собеседник"}</small>
-      <button onClick={() => void speakAloud(task.phrase, lang)}><SpeakerHigh size={16}/>Ещё раз</button>
-      <button aria-label="Послушать медленнее" onClick={() => void speakAloud(task.phrase, lang, .75)}>0,75×</button>
+      <button onClick={() => void speakAloud(phrase, lang)}><SpeakerHigh size={16}/>Ещё раз</button>
+      <button aria-label="Послушать медленнее" onClick={() => void speakAloud(phrase, lang, .75)}>0,75×</button>
     </div>
-    <h2 lang={lang}>{task.phrase}</h2>
-    <p>{task.translation}</p>
+    <h2 aria-live="polite" lang={lang}>{phrase}</h2>
+    <p>{order?.explanation || task.translation}</p>
     <fieldset>
       <legend>{task.prompt}</legend>
-      {task.options.map((op,i) => <button type="button" className={`choice-btn ${op.id !== picked ? "" : picked === task.answer ? "choice-good" : "choice-bad"}`}
+      {task.options.map((op,i) => <button type="button" className={`choice-btn ${op.id !== picked ? "" : picked === task.answer ? "choice-good" : order ? "choice-on" : "choice-bad"}`}
         aria-pressed={op.id === picked} key={op.id} onClick={() => {
-          stopSpeech();
-          setPicked(op.id);
-          react(op.id === task.answer);
+          if (order && picked === op.id) {
+            if (!isMuted()) void speakAloud(phrase, lang);
+            return;
+          }
+          select(op.id);
           setHint(op.id !== task.answer);
           haptic(op.id === task.answer ? "success" : "light");
         }}>
         <span className="choice-key">{String.fromCharCode(65+i)}</span>
         <span lang={lang}>{op.text}</span>
-        {op.id === picked && (picked === task.answer ? <Check /> : <X />)}
+        {op.id === picked && (picked === task.answer ? <Check /> : order ? <Coffee /> : <X />)}
       </button>)}
     </fieldset>
     <div className="reply-info">
@@ -52,7 +55,9 @@ export function CafeQuestion({ task, voice, choose, repeat, lang, name, react }:
       ? <button className="nw-go" onClick={() => choose(answer.text)}>{voice ? "Произнести ответ" : "Дальше"} <ArrowRight size={19}/></button>
       : <div className="cafe-foot">
           <button onClick={() => setHint(!hint)} aria-expanded={hint}><Lightbulb size={17}/>Подсказка</button>
-          <button className="cafe-original" onClick={repeat}>{lang === "en" ? "Повторить за Оливером" : "Повторить фразу"}</button>
+          {order
+            ? <button className="cafe-original" onClick={() => { select(""); setHint(false); }}>К вопросу Оливера</button>
+            : voice && <button className="cafe-original" onClick={repeat}>{lang === "en" ? "Повторить за Оливером" : "Повторить фразу"}</button>}
         </div>}
   </section>;
 }

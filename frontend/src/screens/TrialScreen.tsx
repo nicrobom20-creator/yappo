@@ -1,7 +1,7 @@
 import { nextPace } from "../components/CoursePace";
 import { WrittenAnswer, SampleAnswer } from "../components/WrittenAnswer";
 import { useMinimal } from "../lib/presentation";
-import { gapParts, reviewWriting } from "../lib/writing";
+import { gapParts, reviewWriting, writingMatch } from "../lib/writing";
 import { LessonStage, Options } from "../components/LessonStage";
 import { isMuted } from "../lib/sound";
 import { StudyCheck, type Completion } from "../components/StudyCheck";
@@ -19,6 +19,7 @@ import { GoldButton } from "../components/World";
 import { StarsPayActions, StarsPlanTiles, useStarsCheckout, useStarsPrices } from "../components/StarsCheckout";
 import type { StarsPlan } from "../lib/stars";
 import { lessonLimitBlocked } from "../lib/lessonGate";
+import { lessonCards, scheduleRecall, type LessonCard } from "../lib/lessonRecall";
 import { markUnlock, prefersReducedMotion } from "../lib/motion";
 import { chime, forgetLessonAudio, preloadSpeech, speakAloud, stopSpeech } from "../lib/speech";
 import { completeBubble, daysWord } from "../lib/world";
@@ -30,12 +31,13 @@ export function TrialScreen() {
   const navigate = useNavigate();
   const { user, setUser, notify } = useApp();
   const [lesson, setLesson] = useState<Lesson | null>(null);
+  const [cards, setCards] = useState<LessonCard[]>([]);
   const [blocked, setBlocked] = useState("");
   const [index, setIndex] = useState(0);
   const [picked, setPicked] = useState<number | null>(null);
   const [checked, setChecked] = useState(false);
   const [matched, setMatched] = useState<number[]>([]);
-  const [leftPick, setLeftPick] = useState<number | null>(null);
+  const [pair, setPair] = useState<{ side: "left" | "right"; index: number } | null>(null);
   const minimal = useMinimal();
   const [writing, setWriting] = useState(false);
   const [typed, setTyped] = useState("");
@@ -73,6 +75,7 @@ export function TrialScreen() {
     }
     loadedFor.current = "";
     setLesson(null);
+    setCards([]);
     setChecking(false);
     setIndex(0);
     setDone(null);
@@ -85,6 +88,7 @@ export function TrialScreen() {
         }
         loadedFor.current = id;
         setLesson(data);
+        setCards(lessonCards(data.steps));
         setBlocked("");
         setCombo(0);
         setHearts(5);
@@ -100,7 +104,8 @@ export function TrialScreen() {
   }, [id, user?.premium, user?.usage?.lessons_limit, forceLoad]);
 
   useEffect(() => forgetLessonAudio, [id]);
-  const step = lesson?.steps[index];
+  const card = cards[index];
+  const step = card?.step;
   const rightOrder = useMemo(() => (step?.type === "match" ? shuffle(step.pairs?.map((_, i) => i) || []) : []), [step]);
 
   useLayoutEffect(() => {
@@ -108,7 +113,7 @@ export function TrialScreen() {
     setPicked(null);
     setChecked(false);
     setMatched([]);
-    setLeftPick(null);
+    setPair(null);
     setTyped("");
     setWriting(false);
     setNote("");
@@ -117,7 +122,7 @@ export function TrialScreen() {
     setHidden([]);
     setHintPair(null);
     if (!isMuted() && (step?.type === "vocab" || step?.type === "listen" || step?.type === "dictate")) {
-      const next = lesson?.steps[index + 1];
+      const next = cards[index + 1]?.step;
       if (next) {
         const lang = lesson?.tts || "en-US";
         // Start the current line first so a pending preload can be reused.
@@ -168,7 +173,7 @@ export function TrialScreen() {
 
   function advance() {
     if (!lesson) return;
-    if (index + 1 >= lesson.steps.length) {
+    if (index + 1 >= cards.length) {
       stopSpeech();
       hintRequest.current?.abort();
       setChecking(true);
@@ -179,7 +184,7 @@ export function TrialScreen() {
     setCombo(0);
     setPraise(line);
     haptic("light");
-    if (step && ["choice", "gap", "speed"].includes(step.type) && typeof step.answer === "number") {
+    if (step && !card.recall && ["choice", "gap", "speed"].includes(step.type) && typeof step.answer === "number") {
       const back = step.options?.[step.answer];
       if (step.prompt && back) {
         void api("/api/words", { method: "POST", body: JSON.stringify({ front: step.prompt, back }) }).catch(() => undefined);
@@ -201,6 +206,7 @@ export function TrialScreen() {
 
   function goNext() {
     haptic("light");
+    if (checked && !combo) setCards(scheduleRecall(cards, index, picked));
     advance();
   }
 
@@ -214,14 +220,20 @@ export function TrialScreen() {
     else wrong();
   }
 
-  function onMatchRight(rightIndex: number) {
-    if (leftPick == null || !step?.pairs) return;
-    if (leftPick === rightIndex) {
-      setMatched((value) => [...value, leftPick]);
+  function pickPair(side: "left" | "right", index: number) {
+    if (!step?.pairs || matched.includes(index)) return;
+    if (!pair || pair.side === side) {
+      setPair(pair?.index === index ? null : { side, index });
+      setPraise("");
+      haptic("select");
+      return;
+    }
+    if (pair.index === index) {
+      setMatched((value) => [...value, index]);
       right();
       if (matched.length + 1 >= step.pairs.length) nextTimer.current = window.setTimeout(advance, 450);
-    } else wrong();
-    setLeftPick(null);
+    } else wrong("Попробуйте другую пару");
+    setPair(null);
   }
 
   function deferPhrase(front: string, back: string) {
@@ -257,7 +269,7 @@ export function TrialScreen() {
     try {
       const result = await api<{ text: string; remaining: number }>("/api/hints", {
         method: "POST", signal: controller.signal,
-        body: JSON.stringify({ lesson_id: lesson.id, step_index: index, stage: Math.min(3, hintStage + 1) }),
+        body: JSON.stringify({ lesson_id: lesson.id, step_index: card.source, stage: Math.min(3, hintStage + 1) }),
       });
       if (controller.signal.aborted) return false;
       const stage = Math.min(3, hintStage + 1);
@@ -305,7 +317,7 @@ export function TrialScreen() {
         const next = open.find((i) => i !== hintPair) ?? open[0];
         if (next === undefined) return true;
         setHintPair(next);
-        setLeftPick(null);
+        setPair(null);
         setHintText(`Подсветил пару: «${step.pairs[next].left}» и её перевод.`);
       } else if (step.type === "talk" && step.beats) {
         const wrongBeats = step.beats.map((_, i) => i).filter((i) => !step.beats?.[i].best && !hidden.includes(i));
@@ -357,9 +369,10 @@ export function TrialScreen() {
 
   const difficulty = { pace: lesson.pace, onChange: () => setForceLoad(value => value + 1) };
   if (!done && step.type === "speak") {
-    const total = Math.max(1, lesson.steps.length);
+    const total = Math.max(1, cards.length);
     return (
       <SpeakGate
+        key={index}
         variant="stage"
         difficulty={difficulty}
         city={lesson.city}
@@ -450,7 +463,7 @@ export function TrialScreen() {
   );
 
   const pose = praise ? (combo > 0 ? "celebrate" : "think")
-    : picked !== null || leftPick !== null || typed.length ? "listen"
+    : picked !== null || pair || typed.length ? "listen"
     : hintText ? "point" : index === 0 ? "wave" : "idle";
   const hintsRemain = hintsLeft ?? Math.max(0, (user.usage.hints_limit ?? 5) - (user.usage.hints ?? 0));
   const vocabulary = step.type === "vocab";
@@ -476,12 +489,21 @@ export function TrialScreen() {
   const kind = task === "dictate" ? "dictation" : gap ? "gap" : "translation";
   const feedback = checked && textPractice && target
     ? reviewWriting(typed,target,lesson.language || lesson.tts,kind) : undefined;
-  const direct = minimal && !dialogue && (task === "choice" || task === "gap" || task === "talk" || task === "match");
+  const direct = task === "choice" || task === "gap" || task === "match" ||
+    (minimal && !dialogue && (task === "talk" || task === "listen"));
   const instruction = write ? (gap ? "Дополните перевод" : "Напишите перевод")
-    : task === "build" ? "Соберите фразу" : vocabulary ? "Вспомните значение"
-    : task === "match" ? "Найдите пары" : listening ? "Послушайте фразу"
+    : task === "build" ? "Соберите фразу" : vocabulary ? context ? "Вспомните значение" : "Слово и перевод"
+    : task === "match" ? "Найдите пары" : task === "dictate" ? "Запишите на слух" : listening ? "Послушайте фразу"
     : task === "gap" ? "Заполните пропуск" : dialogue ? "Продолжите разговор" : "Выберите ответ";
   const answerLang = lesson.language || lesson.tts;
+  const keyboardToggle = target && task !== "dictate" && !checked && (
+    <button type="button" className="write-toggle" aria-pressed={write} onClick={() => {
+      stopSpeech();
+      setWriting(!writing);
+      setPicked(null);
+      setHintText("");
+    }}>{write ? "Вернуться к заданию" : "Ввести с клавиатуры"}</button>
+  );
   function checkWriting() {
     if (!target || checked || !typed.trim()) return;
     setChecked(true);
@@ -490,12 +512,17 @@ export function TrialScreen() {
     if (result.correct) right(result.message);
     else wrong(result.message);
   }
-  return <LessonStage title={minimal ? instruction : lesson.title} city={lesson.city} cafe={id === "en-1-vocab"}
-    index={index} count={lesson.steps.length} pose={pose} audio={audio}
+  return <LessonStage title={card.recall ? "Вспомним ещё раз" : minimal ? instruction : lesson.title} city={lesson.city} cafe={id === "en-1-vocab"}
+    index={index} count={cards.length} pose={pose} audio={audio}
     difficulty={timed && !checked ? undefined : difficulty}
     speech={write ? <strong>{gap ? step.ru || "Дополните фразу" : step.translation}</strong>
       : line ? <strong lang={lesson.language} aria-live="polite">{line}</strong>
-      : direct ? <strong>{prompt}</strong>
+      : task === "match" ? <span aria-live="polite">
+        {pair ? pair.side === "left" ? "Найдите пару справа" : "Найдите пару слева"
+          : matched.length ? `Найдено пар · ${matched.length} из ${step.pairs?.length}` : "Начните с любой стороны"}
+      </span>
+      : direct && prompt ? <strong>{prompt}</strong>
+      : minimal && task === "dictate" ? null
       : minimal && task === "build" ? <strong>{step.ru}</strong>
       : vocabulary ? <>
       <strong lang={lesson.language}>{step.word}</strong>
@@ -506,17 +533,19 @@ export function TrialScreen() {
         <b>{combo ? <Check weight="bold"/> : <Lightbulb weight="fill" />}{praise}</b>
         {feedback && target ? <>
           {feedback.alternative && <small>В уроке эта фраза звучит так</small>}
-          <SampleAnswer target={target} focus={feedback.focus} lang={lesson.language || lesson.tts}/>
+          {(!feedback.correct || feedback.alternative) &&
+            <SampleAnswer target={target} focus={feedback.focus} lang={lesson.language || lesson.tts}/>}
           {task === "dictate" && step.translation && <p>{step.translation}</p>}
         </> : <>
           {context && <strong>{step.word} — {step.translation}</strong>}
           {detail && <p>{detail}</p>}
         </>}
       </div>}
-      {!checked && !write && !vocabulary && hintsRemain > 0 &&
+      {!checked && !write && !vocabulary && !card.recall && hintsRemain > 0 &&
         <button type="button" className="learn-hint" onClick={() => void askHint()}>
-          <Lightbulb size={17} weight="fill" />Подсказка{hintStage ? " ещё" : ""} · {hintsRemain}
+          <Lightbulb size={17} weight="fill" />{hintStage ? "Ещё подсказка" : "Подсказка"} · {hintsRemain}
         </button>}
+      {write && keyboardToggle}
       {!checked && hintText && <p className="learn-note" role="status">{hintText}</p>}
       {checked ? <div className="learn-buttons">
         {canRetry && <button className="learn-repeat" onClick={() => {
@@ -529,26 +558,28 @@ export function TrialScreen() {
       : vocabulary ? <button className="nw-go" onClick={goNext}>Запомнил</button>
       : task !== "match" && task !== "talk" && <button className="nw-go" disabled={picked == null} onClick={() => checkChoice(picked)}>Проверить</button>}
     </div>}>
+    {index === 0 && !checked && !write && !timed && lesson.adaptation?.note &&
+      <p className="learn-note">{lesson.adaptation.note}</p>}
     {task === "build" ?
       <SentenceGame step={step} tts={lesson.tts} combo={combo} hearts={hearts}
         onPass={right} onMiss={line => { wrong(line); setHearts(value => Math.max(0, value - 1)); }}
         onNext={advance} hintsLeft={hintsRemain} onHint={askHint} />
       : <fieldset>
-        <legend className={direct || (minimal && write) ? "sr-only" : ""}>{write ? gap ? "Дополните фразу" : "Как это будет на языке урока?" : prompt}</legend>
+        <legend className={direct || write ? "sr-only" : ""}>{write ? gap ? "Дополните фразу" : "Напишите перевод" : prompt}</legend>
         {gap && !write && step.ru && <p className="learn-note">{step.ru}</p>}
-        {target && task !== "dictate" && !checked && <button type="button" className="write-toggle" aria-pressed={write} onClick={() => {
-          stopSpeech(); setWriting(!writing); setPicked(null); setTyped(""); setHintText("");
-        }}>{write ? "Вернуться к заданию" : "Ввести с клавиатуры"}</button>}
-        {!write && !minimal && step.sub && step.sub !== "Как бы ты сказал?" && <p className="learn-note">{step.sub}</p>}
+        {!write && !minimal && step.sub && step.sub !== step.ru && step.sub !== prompt &&
+          step.sub !== "Как бы ты сказал?" && <p className="learn-note">{step.sub}</p>}
         {textPractice ? <WrittenAnswer value={typed} update={setTyped} check={checkWriting}
           checked={checked} gap={gap} kind={kind} lang={lesson.language || lesson.tts}/>
           : task === "match" ?
-          <Match step={step} matched={matched} leftPick={leftPick} onLeft={setLeftPick}
-            rightOrder={rightOrder} onRight={onMatchRight} hintPair={hintPair} />
+          <Match step={step} matched={matched} selected={pair} pick={pickPair}
+            rightOrder={rightOrder} hintPair={hintPair} />
           : vocabulary && !context ?
-          step.example && step.example !== step.word && <p className="learn-note">{step.example}<br/>{step.example_ru}</p>
+          step.example && !writingMatch(step.example, step.word || "") &&
+            <p className="learn-note"><span lang={answerLang}>{step.example}</span><br/>{step.example_ru}</p>
           : <Options options={options} hidden={hidden} selected={picked}
               pictures={context?.pictures} pick={context ? checkChoice : task === "talk" ? pickTalk : pickOption} reveal={checked ? answer : undefined} />}
+        {!write && keyboardToggle}
         {task === "match" && praise && <p className="learn-note" role="status">{praise}</p>}
       </fieldset>}
   </LessonStage>;
@@ -557,59 +588,31 @@ export function TrialScreen() {
 function Match(props: {
   step: Step;
   matched: number[];
-  leftPick: number | null;
-  onLeft: (index: number) => void;
+  selected: { side: "left" | "right"; index: number } | null;
+  pick: (side: "left" | "right", index: number) => void;
   rightOrder: number[];
-  onRight: (index: number) => void;
   hintPair: number | null;
 }) {
-  const { step } = props;
-  if (step.type === "match" && step.pairs) {
-    return (
-      <div>
-
-        <div className="mt-3 grid grid-cols-2 gap-2">
-          <div className="grid gap-2">
-            {step.pairs.map((pair, pairIndex) => (
-              <button
-                key={pair.left}
-                disabled={props.matched.includes(pairIndex)}
-                onClick={() => props.onLeft(pairIndex)}
-                className={`choice-btn match-btn ${
-                  props.matched.includes(pairIndex) ? "is-matched" : props.leftPick === pairIndex ? "choice-on" : props.hintPair === pairIndex ? "is-hint" : ""
-                }`}
-              >
-                {pair.left}
-              </button>
-            ))}
-          </div>
-          <div className="grid gap-2">
-            {props.rightOrder.map((pairIndex) => (
-              <button
-                key={step.pairs?.[pairIndex].right}
-                disabled={props.matched.includes(pairIndex)}
-                onClick={() => props.onRight(pairIndex)}
-                className={`choice-btn match-btn ${props.matched.includes(pairIndex) ? "is-matched" : props.hintPair === pairIndex ? "is-hint" : ""}`}
-              >
-                {step.pairs?.[pairIndex].right}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
+  const pairs = props.step.pairs;
+  if (!pairs) return null;
+  function tile(side: "left" | "right", index: number) {
+    const done = props.matched.includes(index);
+    const picked = props.selected?.side === side && props.selected.index === index;
+    const state = done ? "is-matched" : picked ? "choice-on" : props.hintPair === index ? "is-hint" : "";
+    return <button key={index} type="button" className={`choice-btn match-btn ${state}`}
+      disabled={done} aria-pressed={picked} onClick={() => props.pick(side, index)}>{pairs?.[index][side]}</button>;
   }
-  return null;
+  return <div className="practice-pairs mt-3 grid grid-cols-2 gap-2">
+    <div className="grid gap-2">{pairs.map((_, i) => tile("left", i))}</div>
+    <div className="grid gap-2">{props.rightOrder.map(i => tile("right", i))}</div>
+  </div>;
 }
 
 function stepHelp(type: Step["type"]) {
   switch (type) {
     case "listen": return "Узнаёшь фразу на слух?";
-    case "choice": return "Какой вариант подходит?";
-    case "gap": return "Какое слово пропущено?";
-    case "match": return "Соедини слова с переводом.";
-    case "build": return "Собери фразу по словам.";
-    case "dictate": return "Запиши фразу на слух.";
+    case "build": return "Выбранное слово можно вернуть.";
+    case "dictate": return "Запишите фразу на слух.";
     case "talk": return "Как ответишь собеседнику?";
   }
 }

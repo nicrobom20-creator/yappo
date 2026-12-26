@@ -1,0 +1,89 @@
+/* Let longer translations grow naturally. Keep the controls in a stable place on short cards. */
+.journey-daily.review-page {
+  display:flex; flex-direction:column; gap:clamp(12px,2.4dvh,23px);
+  padding:max(14px,env(safe-area-inset-top)) 16px max(21px,env(safe-area-inset-bottom));
+  --review-muted:var(--soft,#c2d0e7);
+}
+.review-page > * { min-width:0; }
+.review-page .glass-card { margin:0; padding:16px; }
+.review-page .review-empty { margin:auto 0; }
+.review-page .review-empty h2 { font-weight:710; }
+.review-page .review-link { color:var(--journey-gold); font-weight:610; min-height:44px; display:grid; place-items:center; }
+.review-page .review-error { color:#ffb8a5; font-size:15px; line-height:1.35; }
+.review-page .review-progress { display:flex; align-items:center; gap:12px; font-size:14px; }
+.review-page .review-progress small { font-weight:720; letter-spacing:1px; color:var(--journey-gold); }
+.review-page progress { appearance:none; border:none; flex:1; min-width:0; height:8px; border-radius:12px; overflow:hidden; background:#8599b154; }
+.review-page progress::-webkit-progress-bar { background:transparent; }
+.review-page progress::-webkit-progress-value { background:var(--journey-mint); border-radius:12px; }
+.review-page progress::-moz-progress-bar { background:var(--journey-mint); border-radius:12px; }
+.review-page .recall-guide { margin:0 auto -12px; }
+.review-page .recall-guide > * { width:clamp(70px,17dvh,144px); height:auto; aspect-ratio:1; }
+.review-page .review-face { display:flex; flex-direction:column; gap:14px; flex:1; }
+.review-face .review-content { margin:auto 0; }
+.review-page .review-face .review-term {
+  min-height:44px; margin:0; font:740 clamp(23px,6.6vw,32px)/1.22 Onest,sans-serif;
+  letter-spacing:-.4px; text-wrap:balance;
+}
+.review-page .review-term span { min-width:0; }
+.review-page .review-term[aria-busy=true] { color:var(--journey-mint); }
+.review-page .review-answer {
+  font:500 clamp(18px,5vw,22px)/1.35 Onest,sans-serif; text-wrap:balance;
+  padding-top:18px; margin-top:18px; border-top:1px solid #9eb4cf47; color:#d5e0ed;
+}
+.review-page .review-face p { margin:0; color:var(--review-muted); line-height:1.35; }
+.review-page .review-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.review-page .review-later { font:650 17px/1.2 Onest,sans-serif; border:var(--journey-line); border-radius:16px; }
+.review-page .review-face .nw-go { margin:0; }
+.review-page :is(.recall-grades,.review-pair)[aria-busy=true] { opacity:.62; }
+
+.review-daily .review-intro { display:flex; align-items:center; justify-content:space-between; margin:0; gap:8px; }
+.review-intro .review-friend { width:clamp(55px,10dvh,98px); aspect-ratio:1; }
+.review-daily .review-task { flex:1; display:flex; flex-direction:column; gap:clamp(10px,2dvh,20px); }
+.review-task .journey-steps { margin:0; }
+.review-task .review-question { margin:auto 0; }
+.review-task h2 { margin-top:6px; font:720 clamp(21px,6vw,28px)/1.23 Onest,sans-serif; letter-spacing:-.4px; }
+.review-page .review-caption { color:var(--review-muted); font:500 15px/1.35 Onest,sans-serif; }
+.review-page .review-listen { display:flex; gap:9px; align-items:center; min-height:44px; text-align:left; color:var(--journey-gold); font:650 17px/1.34 Onest,sans-serif; }
+.review-page .review-listen svg { flex:none; }
+.review-task .review-options { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+.review-page .review-task .choice-btn { min-height:55px; padding:9px 13px; font:610 17px/1.3 Onest,sans-serif; overflow-wrap:anywhere; }
+.review-task .review-built,.review-task .review-bank { display:flex; flex-wrap:wrap; align-items:center; gap:7px; }
+.review-task .review-built { min-height:58px; border-bottom:1px solid #afc8ff6b; padding-bottom:10px; color:var(--review-muted); }
+.review-task .review-built button { min-height:44px; background:#7ce6bc15; border:1px solid #6beeba91; border-radius:12px; color:var(--journey-mint); padding:7px 10px; }
+.review-page .review-bank .choice-btn { width:auto; min-height:44px; padding:6px 11px; border-radius:12px; }
+.review-page .review-bank button:disabled,.review-task .review-link:disabled { opacity:.5; }
+.review-task .review-actions { margin-top:auto; }
+.review-actions .review-caption { margin:2px 0 12px; text-align:center; text-wrap:balance; font-size:14px; }
+.review-daily .review-results .glass-card { margin:0; }
+.minimal .review-page :is(.journey-header h1,.screen-title) { font-family:Onest,sans-serif; letter-spacing:0; }
+.minimal .review-page .journey-header h1 { font-size:20px; }
+.minimal .review-page .review-intro { text-shadow:none; }
+.minimal .review-page :is(.review-task,.review-face).glass-card {
+  background:none; border:none; box-shadow:none; padding:0; backdrop-filter:none;
+}
+.minimal .review-page .review-content { background:var(--raised); border:1px solid var(--rule); border-radius:20px; padding:clamp(24px,6dvh,54px) 14px; }
+.minimal .review-page .review-task .choice-btn:not(.choice-on) { background:var(--raised); border-color:var(--rule); }
+.minimal .review-page .journey-steps i { box-shadow:none; }
+.minimal .review-page .review-results :is(.text-gold2,.review-listen) { color:var(--focus); }
+@media (max-height:690px) {
+  .journey-daily.review-page { gap:9px; padding:max(8px,env(safe-area-inset-top)) 12px max(13px,env(safe-area-inset-bottom)); }
+  .journey-daily.review-daily { gap:6px; }
+  .review-page .glass-card { padding:12px; border-radius:18px; }
+  .review-page .review-face { gap:9px; }
+  .review-page .review-answer { padding-top:10px; margin-top:10px; }
+  .review-page .recall-grades { gap:8px; }
+  .review-page .recall-grades button { padding:6px 2px; font-size:16px; }
+  .review-daily .review-task,.review-task .review-options { gap:6px; }
+  .review-page .review-task .daily-choice { min-height:46px; gap:8px; padding:6px 10px; font-size:16px; line-height:1.2; border-radius:14px; }
+  .review-page .review-face .nw-go,.review-page .review-actions .nw-go { min-height:48px; margin:0; }
+  .review-task h2 { font-size:20px; margin-top:2px; }
+  .review-actions .review-caption { margin:0 0 7px; font-size:13px; }
+  .review-page .review-intro .screen-title { font-size:17px; }
+  .review-page .review-intro .kicker { display:none; }
+  .review-page .review-friend { width:48px; }
+  .review-page .recall-guide > * { width:60px; }
+  .review-page .review-task .daily-choice .choice-key { display:none; }
+  .review-page .review-task.glass-card { padding-block:8px; }
+  .minimal .review-page .review-task.glass-card { padding-block:0; }
+  .review-page .review-listen { font-size:16px; }
+}

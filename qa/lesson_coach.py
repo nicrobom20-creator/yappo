@@ -27,12 +27,13 @@ def run(browser):
         window.SpeechRecognition = class {
           start() {
             this.onstart?.();
+            if (window.holdRecording) return;
             setTimeout(() => {
               this.onresult?.({results:[[{transcript:window.testTranscript || 'A coffee go, please.'}]]});
               this.onend?.();
             }, 200);
           }
-          stop() { this.onend?.(); }
+          stop() { if (!window.holdRecording) this.onend?.(); }
         };
     """)
     sound = tone(1)
@@ -106,9 +107,29 @@ def run(browser):
     dictation.press("Enter")
     expect(p.locator(".learn-feedback.is-right")).to_be_visible()
     click("Дальше")
+    p.set_viewport_size({"width": 320, "height": 530})
+    p.evaluate("window.holdRecording = true")
+    expect(p.locator(".speak-mic")).to_have_text("Говорить")
+    click("Говорить")
+    expect(p.locator(".speak-foot")).to_contain_text("Запись")
+    expect(p.locator(".speak-mic")).to_have_text("Стоп")
+    fits(".speak-mic")
+    fits(".speak-later")
+    screen("recording")
+    click("Отменить запись")
+    expect(p.locator(".speak-foot")).to_contain_text("Запись отменена")
+    click("Говорить")
+    click("Остановить запись")
+    expect(p.locator(".speak-foot")).to_contain_text("Распознаю")
+    expect(p.locator(".speak-mic")).to_be_disabled()
+    click("Отменить распознавание")
+    p.evaluate("window.holdRecording = false")
     click("Говорить")
     expect(p.locator(".say-word")).to_have_text("to")
     expect(p.locator(".speak-words .is-good")).to_have_count(4)
+    fits(".speak-mic")
+    fits(".speak-later")
+    p.set_viewport_size(full)
     screen("word")
     fits(".speak-mic")
     p.locator(".say-word").click()
@@ -121,6 +142,9 @@ def run(browser):
     p.reload()
     click("Ввести с клавиатуры")
     field.fill("cafe")
+    click("Вернуться к заданию")
+    click("Ввести с клавиатуры")
+    expect(field).to_have_value("cafe")
     field.press("Enter")
     expect(p.locator(".learn-feedback mark")).to_have_text("é")
     screen("accent")
@@ -131,6 +155,11 @@ def run(browser):
     click("é")
     expect(field).to_have_value("café")
     screen("keyboard")
+    fits(".write-answer")
+    fits(".write-toggle")
+    fits(".learn-actions .nw-go")
+    p.set_viewport_size({"width": 320, "height": 295})
+    screen("keyboard-compact")
     fits(".write-answer")
     fits(".write-toggle")
     fits(".learn-actions .nw-go")

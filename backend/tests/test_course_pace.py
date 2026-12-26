@@ -76,6 +76,31 @@ def answer(client, key, data, misses=()):
     return client.post(f"/api/{path}/{key}/complete", json={**data, "answers": changed})
 
 
+def test_cafe_orders_follow_ids_and_only_the_story_check_awards_xp(client, monkeypatch):
+    login(client, "start")
+    key = "en-1-story"
+    for reverse in (False, True):
+        monkeypatch.setattr("random.shuffle", lambda rows: rows.reverse() if reverse else None)
+        task = client.get(f"/api/stories/{key}").json()["practice"]
+        assert task["phrase"] == "Hello! What can I get you?"
+        assert task["hint"] == "To go — с собой. For here — чтобы выпить здесь."
+        out = task["serving"]["outcomes"]
+        assert set(out) == {op["id"] for op in task["options"]} == {"a", "b"}
+        assert task["options"][int(reverse)] == {"id": task["answer"], "text": "A coffee to go, please."}
+        orders = {op["text"]: out[op["id"]] for op in task["options"]}
+        to_go = orders["A coffee to go, please."]
+        here = orders["A coffee for here, please."]
+        assert to_go["vessel"] == "takeaway" and "с собой" in to_go["explanation"]
+        assert here["vessel"] == "cup" and "к вашему столику" in here["explanation"]
+        assert to_go["reply"] and here["reply"] and to_go["reply"] != here["reply"]
+    assert client.get("/api/me").json()["xp"] == 0
+    check = start(client, key)
+    question, = client.post(f"/api/study/{key}/check").json()["questions"]
+    assert question["options"][check["answers"][0]] == task["phrase"]
+    assert answer(client, key, check).json()["xp_gained"] == get_node(key)["xp"]
+    assert answer(client, key, check).json()["xp_gained"] == 0
+
+
 def test_first_dialogue_adjusts_once_and_only_new_lessons_advance(client):
     login(client)
     story = "en-1-story"
@@ -165,3 +190,40 @@ def test_mid_level_needs_more_evidence_before_idioms():
     track = after_check(after_check(track, 3, 0), 3, 0)
     assert track.band == "mid"
     assert after_check(track, 2, 0).band == "advanced"
+
+
+@pytest.mark.parametrize("language", ["en", "de", "zh", "fr", "it", "es"])
+def test_locked_lesson_preview_contains_only_formats_and_is_read_only(client, language):
+    login(client, lang=language)
+    path = client.get("/api/path").json()
+    before = client.get("/api/me").json()
+    lessons = [node for chapter in path["chapters"] if not chapter["premium"]
+               for node in chapter["nodes"] if node["kind"] == "lesson" and node["status"] == "locked"]
+    assert lessons
+    for node in (lessons[0], lessons[-1]):
+        url = "/api/lessons/" + node["id"]
+        assert client.get(url).status_code == 403
+        response = client.get(url + "/formats")
+        assert response.is_success
+        assert set(response.json()) == {"formats"}
+        kinds = response.json()["formats"]
+        assert kinds and all(isinstance(kind, str) and kind.isidentifier() for kind in kinds)
+        assert client.get(url).status_code == 403
+    assert client.get("/api/path").json() == path
+    after = client.get("/api/me").json()
+    assert (after["xp"], after["usage"]) == (before["xp"], before["usage"])
+
+
+def test_preview_respects_course_and_access(client):
+    endpoint = "/api/lessons/en-1-vocab/formats"
+    assert client.get(endpoint).status_code == 401
+    login(client)
+    assert client.get("/api/lessons/de-1-vocab/formats").status_code == 404
+    assert client.get("/api/lessons/en-1-story/formats").status_code == 404
+    chapter = next(c for c in client.get("/api/path").json()["chapters"] if c["premium"])
+    premium = next(n["id"] for n in chapter["nodes"] if n["kind"] == "lesson")
+    assert client.get(f"/api/lessons/{premium}/formats").status_code == 403
+    for band in BANDS:
+        assert client.patch("/api/course/pace", json={"band":band}).is_success
+        actual = client.get(endpoint).json()["formats"]
+        assert actual == [s["type"] for s in steps_for("en-1-vocab", Track(band))]

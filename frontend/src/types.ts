@@ -225,6 +225,7 @@ export type CoursePace = {
 };
 
 export interface Lesson {
+  adaptation?: { mode: "support" | "review" | "stretch"; note: string };
   pace?: CoursePace | null;
   city?: string;
   city_name?: string;
@@ -255,6 +256,9 @@ export interface CafePractice {
   answer: string;
   hint: string;
   meaning: string;
+  serving?: {
+    outcomes: Record<string, { vessel: "takeaway" | "cup"; reply: string; explanation: string }>;
+  };
 }
 
 export interface Story {
@@ -269,6 +273,7 @@ export interface Story {
 }
 
 export interface Scene {
+  local_only?: boolean;
   translation?: string;
   id: string;
   title: string;
@@ -279,6 +284,7 @@ export interface Scene {
 }
 
 export interface ChatResult {
+  translation?: string;
   reply: string;
   correction: { was: string; fixed: string; note_ru: string } | null;
   hint_ru: string;

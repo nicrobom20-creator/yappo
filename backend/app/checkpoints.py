@@ -11,6 +11,7 @@ from app.clock import naive_utc
 from app.content import get_node, is_playable, ordered_nodes
 from app.course_workshop import outcome
 from app.leveling import steps_for, story_lines
+from app.lesson_adaptation import history, review_order
 from app.locking import locked_row
 from app.models import Progress, StudyCheck, User
 from app.review_games import _from_steps
@@ -147,20 +148,9 @@ def begin(session: Session, user: User, node_id: str):
     band = track.band if isinstance(track, course_pace.Track) else None
     changed = row and band and json.loads(row.questions)[0].get("_band", band) != band
     if not row or row.completed_at or changed or now - row.started_at > timedelta(hours=2):
-        # A difficult early lesson must not take over all later checkpoints.
-        # Mistakes also get their own spaced slot in daily practice.
-        prior = session.scalars(select(Progress.node_id).where(
-            Progress.user_id == user.id, Progress.node_id != node_id,
-            Progress.node_id.startswith(user.language + "-"),
-        ).order_by(Progress.completed_at.desc(), Progress.id.desc()).limit(12))
-        review = next((n for key in prior if (n := get_node(key)) and n["kind"] == "lesson"), None)
-        previous = None
-        if review:
-            prior_questions = session.scalar(select(StudyCheck.questions).where(
-                StudyCheck.user_id == user.id, StudyCheck.node_id == review["id"],
-                StudyCheck.completed_at.is_not(None)))
-            previous = json.loads(prior_questions) if prior_questions else []
-        questions = questions_for(node, track, review, previous)
+        records = history(session, user, node_id)
+        review = next((node for node, _ in records if node["kind"] == "lesson"), None)
+        questions = questions_for(node, track, review, review_order(records))
         if not questions or not all(questions):
             raise ServiceError(409, "Не удалось собрать проверку")
         if not row:
@@ -199,7 +189,10 @@ def submit(session: Session, user: User, node_id: str, kind: str, token: str, an
     meta = questions[0]
     if errors and not row.completed_at and "_missed" not in meta:
         for error in errors:
-            questions[error["index"]]["_needs_review"] = True
+            index = error["index"]
+            questions[index]["_needs_review"] = True
+            # Keep the first confused alternative private. Retries cannot rewrite it.
+            questions[index]["_wrong"] = answers[index]
         meta["_missed"] = sum(not questions[e["index"]].get("_review") for e in errors)
         row.questions = json.dumps(questions, ensure_ascii=False)
     if errors and not row.completed_at:

@@ -2,11 +2,15 @@ import { StylePicker } from "../components/Presentation";
 import { DailyGoal } from "../components/DailyGoal";
 import { motion } from "framer-motion";
 import { AccountFields } from "../components/AccountFields";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError, api, deviceId, haptic, readInitData, readStartParam } from "../api";
 import { Companion } from "../components/Companion";
-import { CityScene } from "../components/CityScene";
+import { CityAir } from "../components/CityAir";
+import { ArrowLeft, Check } from "../components/icons";
+import { useMinimal } from "../lib/presentation";
+import { useMotionPreference } from "../lib/motion";
+import "./welcome.css";
 import { GoldButton } from "../components/World";
 import { LEVEL_COPY } from "../lib/plans";
 import { StarsAmount, rubPrice, useStarsPrices } from "../components/StarsCheckout";
@@ -27,6 +31,11 @@ const GOALS = [
   ["growth", "Учёба"],
   ["fun", "Для души"],
 ] as const;
+
+const viewport = {
+  minHeight:"var(--tg-viewport-stable-height, 100dvh)",
+  paddingBottom:"calc(12px + env(safe-area-inset-bottom))",
+};
 
 const STEP_INDEX: Partial<Record<Phase, number>> = {
   langs: 1,
@@ -71,6 +80,10 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
   const [busy, setBusy] = useState(false);
   const inTelegram = Boolean(readInitData() || window.Telegram?.WebApp?.initData);
   const mascotNow = (user?.mascot || mascot) as MascotId;
+  const minimal = useMinimal();
+  const { reduced } = useMotionPreference();
+  const previous = ({langs:"age", goal:"langs", level:"goal", time:"level"} as Partial<Record<Phase,Phase>>)[phase];
+  useLayoutEffect(() => { window.scrollTo(0,0); }, [phase,quizAt]);
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Moscow";
 
   function toggleLanguage(code: string, available: boolean) {
@@ -216,6 +229,11 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
   }
 
   async function finish(trial: boolean) {
+    if (!age || !ageReady) {
+      setPhase("age");
+      setBusy(false);
+      return;
+    }
     setBusy(true);
     try {
       if (trial) {
@@ -237,7 +255,7 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
           study_goal: goal,
           languages,
           placement_level: level,
-          age_band: age || "adult",
+          age_band: age,
           consent_terms: termsOk,
           consent_voice: voiceOk,
           reminders: remindersOk,
@@ -254,10 +272,10 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
 
   const prompt = {
     age: "Сколько вам лет?",
-    langs: "Выбери до трёх языков. Начнём с последнего выбранного.",
+    langs: "Выбери до трёх языков. Последний выбранный станет основным.",
     level: "Как оценишь свой уровень?",
     goal: "Зачем тебе этот язык?",
-    time: "Сколько минут в день отдадим языку?",
+    time: "Сколько минут в день тебе удобно заниматься?",
     quiz: `${quizAt + 1} из ${questions.length} · ${questions[quizAt]?.prompt || ""}`,
     results: "Вот с какой сложности я предлагаю начать.",
     account: inTelegram
@@ -271,60 +289,59 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
 
   if (phase === "age") {
     return (
-      <div className="age-screen">
-        <div className="flex items-center gap-2">
-          <p className="nw-bubble">Привет! Я Яппо. Давай познакомимся?</p>
-          <div className="aspect-square w-1/3"><Companion studio mascot="parrot" pose="wave" /></div>
-        </div>
-        <h1>Сколько вам лет?</h1>
-        <p className="fine">Подберу уроки и включу нужные настройки безопасности</p>
+      <div className="age-screen welcome" style={viewport}>
+        {!minimal && <div className="arrival-sky"><CityAir/></div>}
+        <header className="welcome-hello">
+          <div><b>Yappo</b><p>Давай знакомиться!</p></div>
+          <div className="hello-guide"><Companion studio mascot="parrot" pose="wave" /></div>
+        </header>
+        <h1>Сколько тебе лет?</h1>
+        <p className="fine">Это поможет подобрать уроки и настройки безопасности.</p>
         <div className="profile-grid" style={{ marginTop: 16 }}>
           {([["under14", "до 14"], ["teen", "14–17"], ["adult", "18+"]] as const).map(([id, label]) => (
             <button key={id} type="button" aria-pressed={age === id} className={`age-choice ${age === id ? "is-on" : ""}`} onClick={() => setAge(id)}>{label}</button>
           ))}
         </div>
-        <div className="glass-card" style={{ marginTop: 16 }}>
-          <div className="checks"><button type="button" className={termsOk ? "is-on" : ""} onClick={() => setTermsOk((v) => !v)} aria-labelledby="termsOk-text" aria-pressed={termsOk}>{termsOk ? "✓" : ""}</button><span id="termsOk-text">Принимаю <a href="/terms">Условия использования</a> и <a href="/privacy">Политику конфиденциальности</a></span></div>
-          <div className="checks" style={{ marginTop: 12 }}><button type="button" className={voiceOk ? "is-on" : ""} onClick={() => setVoiceOk((v) => !v)} aria-labelledby="voiceOk-text" aria-pressed={voiceOk}>{voiceOk ? "✓" : ""}</button><span id="voiceOk-text">Разрешаю обработку голоса для распознавания речи. Можно учиться без микрофона.</span></div>
-          <div className="checks" style={{ marginTop: 12 }}><button type="button" className={remindersOk ? "is-on" : ""} onClick={() => setRemindersOk((v) => !v)} aria-labelledby="remindersOk-text" aria-pressed={remindersOk}>{remindersOk ? "✓" : ""}</button><span id="remindersOk-text">Хочу получать напоминания об уроках от Яппо в Telegram</span></div>
+        <section className="welcome-permissions" aria-label="Согласия">
+          <div className="checks"><button type="button" className={termsOk ? "is-on" : ""} onClick={() => setTermsOk((v) => !v)} id="agree-termsOk" aria-labelledby="termsOk-text" aria-pressed={termsOk}>{termsOk ? "✓" : ""}</button><label htmlFor="agree-termsOk" id="termsOk-text">Принимаю <a href="/terms">Условия использования</a> и <a href="/privacy">Политику конфиденциальности</a></label></div>
+          <div className="checks" style={{ marginTop: 12 }}><button type="button" className={voiceOk ? "is-on" : ""} onClick={() => setVoiceOk((v) => !v)} id="agree-voiceOk" aria-labelledby="voiceOk-text" aria-pressed={voiceOk}>{voiceOk ? "✓" : ""}</button><label htmlFor="agree-voiceOk" id="voiceOk-text">Разрешаю распознавание моей речи. Можно учиться без микрофона.</label></div>
+          <div className="checks" style={{ marginTop: 12 }}><button type="button" className={remindersOk ? "is-on" : ""} onClick={() => setRemindersOk((v) => !v)} id="agree-remindersOk" aria-labelledby="remindersOk-text" aria-pressed={remindersOk}>{remindersOk ? "✓" : ""}</button><label htmlFor="agree-remindersOk" id="remindersOk-text">Хочу получать напоминания об уроках в Telegram</label></div>
           {age === "under14" && (
-            <div className="checks" style={{ marginTop: 12 }}><button type="button" className={parentOk ? "is-on" : ""} onClick={() => setParentOk((v) => !v)} aria-labelledby="parentOk-text" aria-pressed={parentOk}>{parentOk ? "✓" : ""}</button><span id="parentOk-text">Рядом взрослый, он согласен. Включим детский режим.</span></div>
+            <div className="checks" style={{ marginTop: 12 }}><button type="button" className={parentOk ? "is-on" : ""} onClick={() => setParentOk((v) => !v)} id="agree-parentOk" aria-labelledby="parentOk-text" aria-pressed={parentOk}>{parentOk ? "✓" : ""}</button><label htmlFor="agree-parentOk" id="parentOk-text">Рядом взрослый, он согласен. Включим детский режим.</label></div>
           )}
-        </div>
+        </section>
         <button type="button" className="nw-go" disabled={!ageReady} onClick={() => setPhase("langs")}>Поехали</button>
         {!user && !inTelegram && (
           <button type="button" className="nw-ghost" onClick={() => { setLoginMode(true); setPhase("account"); }}>Войти по почте</button>
         )}
-        <p className="fine">Если вам нет 14 лет, занятия пойдут в детском режиме — темы спокойнее, и нужен взрослый рядом.</p>
+        <p className="fine">До 14 лет включается детский режим. Для начала понадобится согласие взрослого.</p>
       </div>
     );
   }
 
   return (
-    <div className="onboard-night relative min-h-[var(--tg-viewport-stable-height,100dvh)] overflow-hidden">
-      <CityScene language={languages[0]} />
-      <div className="relative z-10 flex min-h-[var(--tg-viewport-stable-height,100dvh)] flex-col px-4 pb-[calc(28px+env(safe-area-inset-bottom))] pt-[max(16px,env(safe-area-inset-top))]">
-        {STEP_INDEX[phase] && (
-          <div className="onb-progress-wrap">
-            <div className="onb-progress" aria-hidden>
-              {[1, 2, 3, 4].map((step) => (
-                <i key={step} className={step <= (STEP_INDEX[phase] || 0) ? "is-on" : ""} />
-              ))}
-            </div>
-            <div className="onb-step">Шаг {STEP_INDEX[phase]} из 4</div>
+    <div className="onboard-night welcome-flow" data-phase={phase}>
+      {!minimal && <div className="arrival-sky"><CityAir/></div>}
+      <div className="welcome-steps" style={viewport}>
+        {previous && <div className="welcome-position">
+          <button type="button" aria-label="На шаг назад" disabled={busy} onClick={() => setPhase(previous)}>
+            <ArrowLeft size={20}/>
+          </button>
+          <div className="onb-progress" aria-hidden>
+            {[1, 2, 3, 4].map(step => <i key={step} className={step <= (STEP_INDEX[phase] || 0) ? "is-on" : ""}/>)}
           </div>
-        )}
-        <div className="flex items-end gap-3">
-          <div className="h-28 w-24 shrink-0">
+          <span>Шаг {STEP_INDEX[phase]} из 4</span>
+        </div>}
+        <header className="welcome-prompt">
+          <div className="hello-guide">
             <Companion studio mascot={mascotNow} pose={phase === "results" ? "celebrate" : "wave"} />
           </div>
-          <motion.div key={phase + quizAt} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="glass flex-1 p-3 text-sm leading-relaxed">
-            {prompt}
-          </motion.div>
-        </div>
-        <div className={phase === "time" ? "mt-4" : "mt-4 flex-1 overflow-y-auto"}>
+          <motion.h1 key={phase + quizAt} initial={reduced || minimal ? false : { opacity: .7, y: 4 }} animate={{ opacity: 1, y: 0 }}
+            transition={{duration:.15}}>{prompt}</motion.h1>
+        </header>
+        <div className="welcome-options">
           {phase === "langs" && (
-            <div className="grid gap-2">
+            <div className="welcome-languages">
               <StylePicker compact />
               {(config?.languages || [{ code: "en", name: "Английский", native: "English", city: "Лондон", country: "", tts: "en-GB", available: true }]).map((item) => {
                 const available = item.available !== false;
@@ -335,13 +352,13 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
                     type="button"
                     aria-pressed={on}
                     onClick={() => toggleLanguage(item.code, available)}
-                    className={`choice-btn flex items-center justify-between px-3 py-3 text-left ${on ? "choice-on" : ""}`}
+                    disabled={!available || busy} className={`choice-btn language-item ${on ? "choice-on" : ""}`}
                   >
                     <span>
                       <span className="block font-medium">{item.name}</span>
                       <span className="text-xs text-cream/60">{item.city}</span>
                     </span>
-                    <span className="text-xs text-gold2">{available ? (languages[0] === item.code ? "основной" : on ? "выбран" : "") : "скоро"}</span>
+                    <small>{available ? (languages[0] === item.code ? "Основной" : on ? <Check size={17}/> : "") : "Скоро"}</small>
                   </button>
                 );
               })}
@@ -358,7 +375,7 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
           {phase === "goal" && (
             <div className="grid gap-2">
               {GOALS.map(([id, label]) => (
-                <button key={id} type="button" onClick={() => setGoal(id)} className={`choice-btn px-3 py-3 text-left ${goal === id ? "choice-on" : ""}`}>{label}</button>
+                <button key={id} type="button" aria-pressed={goal === id} onClick={() => setGoal(id)} className={`choice-btn px-3 py-3 text-left ${goal === id ? "choice-on" : ""}`}>{label}</button>
               ))}
             </div>
           )}
@@ -381,7 +398,7 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
               <p className="mt-4 text-sm">Выбери спутника</p>
               <div className="mt-4 grid grid-cols-5 gap-1">
                 {config?.mascots.filter(item => !item.secret || user?.mascots_unlocked?.includes(item.id) || user?.mascot === item.id).map((item) => (
-                  <button key={item.id} type="button" onClick={() => setMascot(item.id)} className={`rounded-2xl border p-1 ${mascot === item.id ? "border-gold" : "border-white/10"}`}>
+                  <button key={item.id} type="button" aria-label={item.name} aria-pressed={mascot === item.id} onClick={() => setMascot(item.id)} className={`rounded-2xl border p-1 ${mascot === item.id ? "border-gold" : "border-white/10"}`}>
                     <Companion mascot={item.id} pose="idle" className="h-16 w-full" />
                   </button>
                 ))}
@@ -436,8 +453,8 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
             </div>
           )}
         </div>
-        <div className="mt-4 grid gap-2">
-          {phase === "langs" && <GoldButton onClick={() => setPhase("goal")}>Дальше</GoldButton>}
+        <div className="welcome-actions">
+          {phase === "langs" && <GoldButton disabled={busy} onClick={() => setPhase("goal")}>Дальше</GoldButton>}
           {phase === "goal" && <GoldButton onClick={() => setPhase("level")}>Дальше</GoldButton>}
           {phase === "level" && languages[0] === "en" && (
             <button type="button" className="choice-btn px-3 py-3 text-gold2" disabled={busy} onClick={() => void startQuiz()}>Проверить английский · 8 вопросов</button>
@@ -445,7 +462,7 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
           {phase === "level" && <GoldButton disabled={busy} onClick={() => setPhase("time")}>Дальше</GoldButton>}
           {phase === "time" && <GoldButton disabled={busy} onClick={() => void beginFirstLesson(false)}>{busy ? "Открываем урок…" : "Начать первый урок"}</GoldButton>}
           {phase === "langs" && (
-            <button type="button" className="text-sm text-cream/60" disabled={busy} onClick={() => void beginFirstLesson(false)}>Пропустить</button>
+            <button type="button" className="text-sm text-cream/60" disabled={busy} onClick={() => void beginFirstLesson(false)}><span>Пропустить</span> настройку и начать урок</button>
           )}
           {phase === "results" && result && (
             <GoldButton onClick={() => { setLevel(result.level); setPhase("time"); }}>Принять рекомендацию</GoldButton>

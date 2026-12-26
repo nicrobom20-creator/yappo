@@ -64,6 +64,7 @@ from app.services import (
     demo_telegram_id,
     get_or_create_user,
     leaderboard,
+    lesson_formats,
     lesson_payload,
     link_account,
     login_account,
@@ -1123,6 +1124,13 @@ def create_app() -> FastAPI:
         except ServiceError as error:
             _raise(error)
 
+    @app.get("/api/lessons/{lesson_id}/formats")
+    def preview_lesson(lesson_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)):
+        try:
+            return lesson_formats(session, user, lesson_id)
+        except ServiceError as error:
+            _raise(error)
+
     @app.get("/api/lessons/{lesson_id}")
     def lesson(lesson_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)):
         try:
@@ -1167,7 +1175,13 @@ def create_app() -> FastAPI:
     def scenes(user: User = Depends(current_user)):
         if not user.language:
             raise HTTPException(status_code=400, detail="Сначала выбери язык")
-        return {"scenes": scenes_for(user.language)}
+        from app.llm import local_conversation_only
+        items = scenes_for(user.language)
+        if local_conversation_only(get_settings(), kids_mode=user.kids_mode, age_band=user.age_band):
+            for item in items:
+                if item["id"] == "free":
+                    item["local_only"] = True
+        return {"scenes": items}
 
     @app.post("/api/call", dependencies=[Depends(use_voice_pool)])
     async def call(body: CallIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
@@ -1276,11 +1290,19 @@ def create_app() -> FastAPI:
         # Keep the flat fields for older Mini App clients.
         return {**payload, "pet": payload, "user": serialize_user(session, user)}
 
+    class PetFeedIn(BaseModel):
+        expected_crackers: StrictInt = Field(ge=1)
+
     @app.post("/api/pet/feed")
-    def pet_feed(user: User = Depends(current_user), session: Session = Depends(get_session)):
+    def pet_feed(body: PetFeedIn | None = None, user: User = Depends(current_user), session: Session = Depends(get_session)):
         from app.engagement import feed_pet
         from app.reminders import local_today
 
+        # A second tap or another window can still be showing the old balance.
+        # Refuse stale views. Older clients omit the body.
+        user = locked_row(session, User, User.id == user.id)
+        if body is not None and user.crackers != body.expected_crackers:
+            raise HTTPException(409, "Число крекеров изменилось. Обнови данные.")
         try:
             pet = feed_pet(user, local_today(user.timezone, datetime.now(timezone.utc)))
             session.commit()
@@ -1288,44 +1310,62 @@ def create_app() -> FastAPI:
             _raise(error)
         return {"pet": pet, "user": serialize_user(session, user)}
 
+    # Older Mini Apps use a bodyless POST for both operations.
+    class ShieldOffer(BaseModel):
+        day: str = Field(max_length=10)
+        expected_cost: StrictInt
+
+    class RescueAnswers(BaseModel):
+        lesson_id: str = Field(max_length=64)
+        answers: list[StrictInt] = Field(min_length=4, max_length=4)
+        first: list[StrictInt] = Field(min_length=4, max_length=4)
+
     @app.get("/api/shield")
     def shield_get(user: User = Depends(current_user), session: Session = Depends(get_session)):
         from app.engagement import rescue_steps, shield_snapshot
 
+        shield = shield_snapshot(session, user, datetime.now(timezone.utc))
         return {
-            "shield": shield_snapshot(session, user, datetime.now(timezone.utc)),
-            "lesson": rescue_steps(),
+            "shield": shield,
+            "lesson": rescue_steps(user.language or "en", day=shield["day"], user_id=user.id),
         }
 
     @app.post("/api/shield")
-    def shield_buy(user: User = Depends(current_user), session: Session = Depends(get_session)):
+    def shield_buy(body: ShieldOffer | None = None, user: User = Depends(current_user),
+                   session: Session = Depends(get_session)):
         from app.engagement import buy_shield
 
         try:
-            result = buy_shield(session, user)
+            result = buy_shield(session, user, **(body.model_dump() if body else {}))
         except ServiceError as error:
             _raise(error)
         result["user"] = serialize_user(session, user)
         return result
 
     @app.post("/api/rescue/complete")
-    def rescue_complete(user: User = Depends(current_user), session: Session = Depends(get_session)):
+    def rescue_complete(body: RescueAnswers | None = None, user: User = Depends(current_user),
+                        session: Session = Depends(get_session)):
         from app.clock import naive_utc
-        from app.engagement import grant_cracker, in_rescue_window
+        from app.engagement import check_rescue, grant_cracker, in_rescue_window
         from app.reminders import local_today
         from app.services import _add_xp, _mark_studied
 
+        user = locked_row(session, User, User.id == user.id)
         now = datetime.now(timezone.utc)
         today = local_today(user.timezone, now)
         if user.last_study_date == today:
-            return {"user": serialize_user(session, user), "saved": True}
+            return {"user": serialize_user(session, user), "saved": True, "xp": 0}
         if not in_rescue_window(user, now):
-            _raise(ServiceError(400, "Быстрый урок открыт в последние часы дня, когда серия вот-вот погаснет."))
+            _raise(ServiceError(400, "Короткий урок доступен с 21:00 до полуночи по твоему времени."))
+        try:
+            missed = check_rescue(session, user, today, **body.model_dump()) if body else 0
+        except ServiceError as error:
+            _raise(error)
         _mark_studied(user, naive_utc(now), today)
         _add_xp(session, user, 8, "rescue", naive_utc(now))
         grant_cracker(user, today)
         session.commit()
-        return {"user": serialize_user(session, user), "saved": True, "xp": 8}
+        return {"user": serialize_user(session, user), "saved": True, "xp": 8, "missed": missed}
 
     @app.get("/api/mistakes")
     def mistakes_get(user: User = Depends(current_user), session: Session = Depends(get_session)):
