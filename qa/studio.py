@@ -13,7 +13,7 @@ def run(browser):
     p.set_default_timeout(12000)
     errors = []
     p.on("pageerror", lambda exc: errors.append(str(exc)))
-    p.route("https://**", lambda r: r.abort())
+    p.route("https://*/**", lambda r: r.abort())
     p.route("**/api/tts*",lambda r:r.fulfill(content_type="audio/wav", body=tone(1)))
     token = p.request.post(BASE + "/api/auth/demo", data={"device_id":uuid.uuid4().hex}).json()["token"]
     data = dict(language="en",mascot="parrot",daily_goal=10,timezone="UTC",consent_voice=True,
@@ -121,7 +121,7 @@ def run(browser):
     # Synthetic second account checks the non-personal PNG export and full-motion path.
     p = browser.new_page(viewport={"width":390,"height":844}, reduced_motion="no-preference")
     p.on("pageerror",lambda exc:errors.append(str(exc)))
-    p.route("https://**",lambda r:r.abort())
+    p.route("https://*/**",lambda r:r.abort())
     token = p.request.post(BASE+"/api/auth/demo",data={"device_id":uuid.uuid4().hex}).json()["token"]
     headers = {"Authorization":"Bearer "+token}
     assert p.request.post(BASE+"/api/onboarding",data={**data,"age_band":"adult"},headers=headers).ok

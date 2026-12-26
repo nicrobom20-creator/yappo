@@ -9,7 +9,7 @@ from voice import BASE
 def run(browser):
     p = browser.new_page(viewport={"width":375,"height":812})
     p.set_default_timeout(10000)
-    p.route("https://**", lambda r:r.abort())
+    p.route("https://*/**", lambda r:r.abort())
     errors = []
     p.on("pageerror", lambda e: errors.append(str(e)))
     token = p.request.post(BASE+"/api/auth/demo",data={"device_id":uuid4().hex}).json()["token"]

@@ -8,7 +8,7 @@ from voice import BASE, tone
 def check(browser):
     p = browser.new_page(viewport={"width": 375, "height": 720}, is_mobile=True, has_touch=True)
     p.set_default_timeout(7000)
-    p.route("https://**", lambda r: r.abort())
+    p.route("https://*/**", lambda r: r.abort())
     sound = tone(5)
     p.route("**/api/tts*", lambda r: r.fulfill(content_type="audio/wav", body=sound))
     uploads, errors = [], []

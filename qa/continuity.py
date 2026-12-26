@@ -6,7 +6,7 @@ from voice import BASE, onboard
 
 def onboarding(browser):
     p=browser.new_page(viewport={"width":320,"height":620},is_mobile=True,has_touch=True)
-    p.route("https://**", lambda r:r.abort())
+    p.route("https://*/**", lambda r:r.abort())
     p.set_default_timeout(6500)
     p.goto(BASE)
     p.locator(".age-screen").wait_for()
@@ -36,7 +36,7 @@ def onboarding(browser):
 
 def conversation(browser):
     p=browser.new_page(viewport={"width":375,"height":720},is_mobile=True,has_touch=True)
-    p.route("https://**",lambda r:r.abort())
+    p.route("https://*/**",lambda r:r.abort())
     p.route("**/api/tts*",lambda r:r.abort())
     p.set_default_timeout(7000)
     waiting=[]

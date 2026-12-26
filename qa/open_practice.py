@@ -8,7 +8,7 @@ from voice import BASE, onboard, tone
 def run(browser, style):
     p = browser.new_page(viewport={"width": 320, "height": 530}, is_mobile=True, has_touch=True)
     p.set_default_timeout(10000)
-    p.route("https://**", lambda r: r.abort())
+    p.route("https://*/**", lambda r: r.abort())
     p.route("**/api/tts*", lambda r: r.fulfill(body=tone(1), content_type="audio/wav"))
     errors = []
     p.on("pageerror", lambda error: errors.append(str(error)))

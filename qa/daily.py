@@ -16,7 +16,7 @@ def run(browser, language, mascot):
     strips = []
     page.on("request", lambda r: strips.append(r.url) if "-joints.webp" in r.url else None)
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.route("https://**", lambda r: r.abort())
+    page.route("https://*/**", lambda r: r.abort())
     page.route("**/api/tts*", lambda r: r.fulfill(status=503, body=""))
     token = page.request.post(BASE + "/api/auth/demo", data={"device_id": uuid4().hex}).json()["token"]
     auth = {"Authorization": "Bearer " + token}

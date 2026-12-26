@@ -14,7 +14,7 @@ def run(browser):
     requests, errors = [], []
     p.on("pageerror", lambda exc: errors.append(str(exc)))
     p.on("request", lambda r: requests.append(r.url) if "/music/" in r.url else None)
-    p.route("https://**", lambda r: r.abort())
+    p.route("https://*/**", lambda r: r.abort())
     p.route("https://telegram.org/js/telegram-web-app.js", lambda route: route.fulfill(
         content_type="application/javascript", body="""
         window.handlers = {};

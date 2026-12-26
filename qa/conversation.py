@@ -38,7 +38,7 @@ def run(browser, style):
     errors, posts, art = [], [], []
     p.on("pageerror", lambda e: errors.append(str(e)))
     p.on("request", lambda r: art.append(r.url) if "/journey/" in r.url else None)
-    p.route("https://**", lambda r:r.abort())
+    p.route("https://*/**", lambda r:r.abort())
     p.route("**/api/tts*",lambda r:r.fulfill(body=tone(1), content_type="audio/wav"))
     token = p.request.post(BASE + "/api/auth/demo", data={"device_id":uuid4().hex}).json()["token"]
     auth = {"Authorization":"Bearer " + token}

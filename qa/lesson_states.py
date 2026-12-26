@@ -11,7 +11,7 @@ def run(browser):
     p.set_default_timeout(6000)
     errors = []
     p.on("pageerror", lambda e: errors.append(str(e)))
-    p.route("https://**", lambda r: r.abort())
+    p.route("https://*/**", lambda r: r.abort())
     p.route("**/api/tts*", lambda r: r.fulfill(status=503, body=""))
     p.add_init_script('Object.defineProperty(window,"speechSynthesis",{value:undefined})')
     token = p.request.post(BASE + "/api/auth/demo", data={"device_id": uuid.uuid4().hex}).json()["token"]

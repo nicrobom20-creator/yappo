@@ -14,7 +14,7 @@ def run(browser):
     p.set_default_timeout(6500)
     errors = []
     p.on("pageerror", lambda exc: errors.append(str(exc)))
-    p.route("https://**", lambda r: r.abort())
+    p.route("https://*/**", lambda r: r.abort())
     p.route("**/api/tts*", lambda r: r.fulfill(status=503))
     p.add_init_script('localStorage.setItem("yappo_muted","1")')
     token = p.request.post(BASE + "/api/auth/demo", data={"device_id": uuid.uuid4().hex}).json()["token"]

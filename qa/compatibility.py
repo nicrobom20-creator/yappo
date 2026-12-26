@@ -12,7 +12,7 @@ def run(browser):
     p.set_default_timeout(10000)
     errors = []
     p.on("pageerror", lambda exc: errors.append(type(exc).__name__))
-    p.route("https://**", lambda r: r.abort())
+    p.route("https://*/**", lambda r: r.abort())
     p.route("**/api/tts*", lambda r: r.fulfill(status=503, body=""))
 
     def check_layout():

@@ -66,7 +66,7 @@ def run(browser):
     p = browser.new_page(viewport={"width": 375, "height": 780})
     errors = []
     p.on("pageerror", lambda e: errors.append(str(e)))
-    p.route("https://**", lambda r: r.abort())
+    p.route("https://*/**", lambda r: r.abort())
     p.route("**/api/tts*", lambda r: r.fulfill(content_type="audio/wav", body=tone(1)))
     token = p.request.post(BASE + "/api/auth/demo", data={"device_id": uuid.uuid4().hex}).json()["token"]
     data = dict(language="en", mascot="parrot", daily_goal=10, timezone="UTC", consent_voice=True,

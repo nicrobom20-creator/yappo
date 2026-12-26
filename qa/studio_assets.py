@@ -17,7 +17,7 @@ def check(browser):
     assert len(manifest) == 30
 
     p = browser.new_page()
-    p.route("https://**", lambda r: r.abort())
+    p.route("https://*/**", lambda r: r.abort())
     p.goto(BASE + "/ready")
     art = sorted((project / "frontend/public/art").glob("*-720.webp"))
     assert len(art) == 28

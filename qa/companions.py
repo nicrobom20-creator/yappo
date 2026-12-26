@@ -14,7 +14,7 @@ def run(browser):
     errors = []
     p.set_default_timeout(10000)
     p.on("pageerror", lambda e: errors.append(str(e)))
-    p.route("https://**", lambda r: r.abort())
+    p.route("https://*/**", lambda r: r.abort())
     sound = tone(1)
     p.route("**/api/tts*", lambda r: r.fulfill(content_type="audio/wav", body=sound))
     token = p.request.post(BASE + "/api/auth/demo", data={"device_id": uuid.uuid4().hex}).json()["token"]

@@ -13,7 +13,7 @@ def exercise(browser, mode):
     context = browser.new_context(viewport={"width": 360, "height": 740}, has_touch=True, is_mobile=True)
     p = context.new_page()
     p.set_default_timeout(7000)
-    p.route("https://**", lambda r: r.abort())
+    p.route("https://*/**", lambda r: r.abort())
     p.route("**/api/tts*", lambda r: r.fulfill(status=503, body=""))
     p.add_init_script('Object.defineProperty(window,"speechSynthesis",{value:undefined})')
     errors = []

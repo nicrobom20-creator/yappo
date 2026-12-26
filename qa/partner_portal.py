@@ -20,7 +20,7 @@ def test_portal(browser, telegram):
         page.add_init_script("localStorage.setItem('yappo_partner_token','fixture')")
     errors, requests, analytics = [], [], []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
-    page.route("https://**", lambda r: r.abort())
+    page.route("https://*/**", lambda r: r.abort())
     profile = dict(
         channel="Длинное название " * 7, audience=72500, offer=OFFER, status="active",
         balances=dict(available="12999.99", paid="110000.20", held="230.18", debt="0"),
@@ -142,7 +142,7 @@ def test_bot_entry(browser):
       if (location.pathname === '/partners/telegram')
         window.Telegram = { WebApp:{ initData:'signed-fixture', ready(){} } };
     """)
-    page.route("https://**", lambda r: r.abort())
+    page.route("https://*/**", lambda r: r.abort())
     events = []
     def endpoint(route):
         req = route.request

@@ -13,7 +13,7 @@ def check(browser):
     p.set_default_timeout(12000)
     errors, requests = [], []
     p.on("pageerror", lambda e: errors.append(str(e)))
-    p.route("https://**", lambda r: r.abort())
+    p.route("https://*/**", lambda r: r.abort())
     email = uuid.uuid4().hex + "@example.com"
     password = uuid.uuid4().hex
     auth = p.request.post(BASE + "/api/auth/register", data={"email": email, "password": password}).json()

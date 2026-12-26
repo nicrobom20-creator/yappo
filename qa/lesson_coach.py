@@ -15,7 +15,7 @@ def run(browser):
     p.set_default_timeout(6000)
     errors, requests = [], []
     p.on("pageerror", lambda exc: errors.append(str(exc)))
-    p.route("https://**", lambda r: r.abort())
+    p.route("https://*/**", lambda r: r.abort())
     token = p.request.post(BASE + "/api/auth/demo", data={"device_id": uuid.uuid4().hex}).json()["token"]
     data = dict(language="en", mascot="parrot", daily_goal=10, timezone="UTC", consent_voice=True,
                 age_band="teen", consent_terms=True)

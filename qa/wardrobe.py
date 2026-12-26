@@ -15,7 +15,7 @@ def run(browser, style):
     p.set_default_timeout(10000)
     errors, writes = [], []
     p.on("pageerror", lambda exc: errors.append(str(exc)))
-    p.route("https://**", lambda r: r.abort())
+    p.route("https://*/**", lambda r: r.abort())
 
     def prevent_write(route):
         writes.append(route.request.url)

@@ -7,7 +7,7 @@ from voice import BASE, onboard
 def run(browser, style):
     p = browser.new_page(viewport={"width":390, "height":844}, has_touch=True, is_mobile=True)
     p.set_default_timeout(6500)
-    p.route("https://**", lambda r:r.abort())
+    p.route("https://*/**", lambda r:r.abort())
     p.route("**/api/tts*",lambda r:r.abort())
     onboard(p)
     p.add_init_script(f'localStorage.setItem("yappo_style","{style}")')

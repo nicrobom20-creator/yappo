@@ -24,7 +24,7 @@ def run(browser, code, mascot, city, name):
     errors, writes = [], []
     p.on("pageerror", lambda exc: errors.append(str(exc)))
     p.on("request", lambda r: writes.append(r.url) if "/api/shop/" in r.url and r.method == "POST" else None)
-    p.route("https://**", lambda r: r.abort())
+    p.route("https://*/**", lambda r: r.abort())
     p.route("**/api/tts*", lambda r: r.fulfill(status=503, body=""))
     token = p.request.post(BASE + "/api/auth/demo", data={"device_id": uuid4().hex}).json()["token"]
     auth = {"Authorization": "Bearer " + token}

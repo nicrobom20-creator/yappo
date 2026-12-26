@@ -14,7 +14,7 @@ def run(browser, style):
     p.on("pageerror", lambda e: errors.append(str(e)))
     p.on("request", lambda r: views.append(r.url) if "/views-" in r.url else None)
     p.on("request", lambda r: posts.append(r.url) if r.method == "POST" else None)
-    p.route("https://**", lambda r:r.abort())
+    p.route("https://*/**", lambda r:r.abort())
     p.route("**/api/tts*",lambda r:r.abort())
     onboard(p)
     p.add_init_script(f'localStorage.setItem("yappo_style","{style}")')

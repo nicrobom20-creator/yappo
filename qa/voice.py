@@ -39,7 +39,7 @@ def exercise(browser):
     errors, uploads, calls = [], [], []
     p.on("pageerror", lambda e: errors.append(str(e)))
     p.on("request", lambda r: calls.append(r.url) if r.url.endswith("/api/call") else None)
-    p.route("https://**", lambda r: r.abort())
+    p.route("https://*/**", lambda r: r.abort())
     p.route("**/api/tts*", lambda r: r.fulfill(content_type="audio/wav", body=tone(1)))
     onboard(p)
     p.add_init_script("""
@@ -169,7 +169,7 @@ def interruptions(browser):
     p.set_default_timeout(6000)
     errors = []
     p.on("pageerror", lambda e: errors.append(str(e)))
-    p.route("https://**", lambda r: r.abort())
+    p.route("https://*/**", lambda r: r.abort())
     onboard(p)
     p.add_init_script("""
         const listeners = {};
@@ -183,7 +183,7 @@ def interruptions(browser):
           [...(listeners[kind] || [])].forEach(fn => fn());
         };
         window.probe = {tracks:[], spoken:[], uploads:0, cancels:0, resumes:0, prompts:0,
-                        watchers:() => listeners.deactivated.size};
+                        watchers:() => listeners.deactivated?.size ?? 0};
         const synth = new EventTarget();
         synth.getVoices = () => probe.loaded ? [{lang:"en-US", localService:true, name:"Local"}] : [];
         synth.speak = u => {
@@ -234,6 +234,7 @@ def interruptions(browser):
     latency = p.evaluate("probe.spoken[0]")
     assert 300 < latency < 1600 and p.evaluate("probe.cancels === 1"), latency
     idle = p.evaluate("probe.watchers()")
+    assert idle > 0, "Telegram deactivation listener missing"
     mic = p.get_by_label("Сказать вслух")
     stop = p.get_by_label("Остановить запись")
     status = p.get_by_role("status").first

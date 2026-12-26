@@ -11,7 +11,7 @@ from voice import BASE, tone
 def check(browser, style):
     p=browser.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
     p.set_default_timeout(10000)
-    p.route("https://**",lambda r:r.abort())
+    p.route("https://*/**",lambda r:r.abort())
     p.route("**/api/tts*",lambda r:r.fulfill(content_type="audio/wav",body=tone(1)))
     sent, loaded, errors = [], [], []
     p.on("pageerror",lambda e: errors.append(str(e)))

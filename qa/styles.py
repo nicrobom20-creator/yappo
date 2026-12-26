@@ -11,7 +11,7 @@ def run(browser):
     p.set_default_timeout(7000)
     errors, requests = [], []
     p.on("pageerror", lambda exc: errors.append(str(exc)))
-    p.route("https://**", lambda r: r.abort())
+    p.route("https://*/**", lambda r: r.abort())
     p.route("**/api/tts*",lambda r: (requests.append(r.request.url), r.fulfill(body=tone(1), content_type="audio/wav"))[-1])
     p.add_init_script('localStorage.setItem("yappo_muted","1")')
 
