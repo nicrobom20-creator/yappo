@@ -18,12 +18,14 @@ def run(browser):
     assert p.request.post(BASE+"/api/onboarding",data=data,headers={"Authorization":"Bearer "+token}).ok
     p.add_init_script(f'localStorage.setItem("yappo_token", "{token}")')
     p.add_init_script("""
+        localStorage.setItem("yappo_speaker","male");
         const get=window.fetch.bind(window);
         window.testStream={};
         const stream=testStream;
         window.fetch=async (url,options)=>{
           if(!url.startsWith("/api/tts")) return get(url,options);
           stream.method=options.method;
+          stream.voice=JSON.parse(options.body).voice;
           stream.url=url;
           const part=await get("/music/night-walk.mp3",{headers:{Range:"bytes=0-65535"}});
           const bytes=new Uint8Array(await part.arrayBuffer()).slice(0,65536);
@@ -41,7 +43,7 @@ def run(browser):
     p.goto(BASE+"/call?scene=practice-gate")
     assert p.evaluate("MediaSource.isTypeSupported('audio/mpeg')")
     expect(p.locator(".rig-speaking")).to_be_visible(timeout=9000)
-    assert p.evaluate("testStream.url==='/api/tts?stream=1' && testStream.method==='POST' && !testStream.cancelled")
+    assert p.evaluate("testStream.url==='/api/tts?stream=1' && testStream.method==='POST' && testStream.voice==='male' && !testStream.cancelled")
     p.get_by_text("Остановить голос",exact=False).click()
     p.wait_for_function("testStream.cancelled")
     expect(p.locator(".rig-speaking")).to_have_count(0)

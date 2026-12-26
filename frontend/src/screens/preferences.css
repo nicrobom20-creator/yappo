@@ -29,7 +29,7 @@
 .prefs-friends button[aria-pressed=true] { color:var(--tint); border-color:currentColor; }
 .prefs-friends button > div:last-child { font-size:13px; }
 .preferences #language { scroll-margin-block-start:calc(65px + env(safe-area-inset-top)); }
-.minimal .preferences :is(.onb-time-opt,.music-settings,.voice-pick button:not([aria-pressed=true]),.style-pick button:not([aria-pressed=true])) {
+.minimal .preferences :is(.onb-time-opt,.music-settings,.voice-pick button:not([aria-pressed]),.style-pick button:not([aria-pressed=true])) {
   color:inherit; background:var(--raised); border-color:var(--edge); box-shadow:none;
 }
 .minimal .preferences .onb-time-opt.choice-on { border-color:var(--tint); }

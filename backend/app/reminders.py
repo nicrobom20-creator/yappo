@@ -1,30 +1,10 @@
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import date, datetime
+from html import escape
 from zoneinfo import ZoneInfo
 
-from app.content import MASCOTS
-
-REMINDER_LINES = {
-    "parrot": (
-        "Эй, это Яппо! Крылья уже размял, а тебя сегодня ещё не было. "
-        "Цель — {goal} минут. Открой испытание: город станет ближе с одной фразы."
-    ),
-    "bunny": (
-        "Мими на связи. Мне любопытно, какое слово ты скажешь сегодня первым. "
-        "Мы ещё не занимались, а цель — {goal} минут. Заглянешь?"
-    ),
-    "bear": (
-        "Бруно уже на тропе. Новый город сам не откроется, а сегодняшние {goal} минут "
-        "ещё впереди. Надень рюкзак — и пойдём."
-    ),
-    "fox": (
-        "Рыжик шепчет: карта без тебя скучает. Сегодня ещё ни шага, а цель — {goal} минут. "
-        "Поймаем одну фразу?"
-    ),
-    "cat": (
-        "Нора отложила книгу. Тихий факт: серия пропадёт, если пропустить день. "
-        "Нам хватит {goal} минут. Я подожду на первой странице."
-    ),
-}
+from app.content import LANGUAGES, MASCOTS
+from app.course_workshop import DECISIONS, DIALOGUES, TOPICS, daily_topic_index
 
 
 def is_reminder_due(
@@ -98,35 +78,45 @@ def streak_is_at_risk(
     return moment.astimezone(tz).hour >= 19
 
 
-def streak_ping_text(streak: int) -> str:
-    word = "день" if streak % 10 == 1 and streak % 100 != 11 else "дня" if streak % 10 in {2, 3, 4} and streak % 100 not in {12, 13, 14} else "дней"
-    return f"Серия {streak} {word} оборвётся к полуночи, если сегодня не зайти. Один короткий урок её удержит."
-
-
-def parrot_daily_text(streak: int, today) -> str:
-    """One playful line for the day. The date picks it, so a retry stays the same."""
-    n = max(0, int(streak or 0))
-    if n <= 0:
-        streak_line = "Серия ещё не началась — сегодня её легко открыть."
-    else:
-        word = "день" if n % 10 == 1 and n % 100 != 11 else "дня" if n % 10 in {2, 3, 4} and n % 100 not in {12, 13, 14} else "дней"
-        streak_line = f"Серия {n} {word}. Жалко ронять из-за пары минут."
-    line = PARROT_DAILY[today.toordinal() % len(PARROT_DAILY)]
-    return f"Яппо: {line} {streak_line}"
-
-
-PARROT_DAILY = (
-    "Я уже на подоконнике и делаю вид, что не жду.",
-    "Крыло размял. Осталось два слова, не подвиг.",
-    "Если зайти сейчас, город не успеет соскучиться.",
-    "Я тут придумал шутку. Она работает, только если ты зайдёшь.",
-    "Никакой зубрёжки. Одна живая фраза, и я отстаю.",
-    "Час пик у Оливера. Без тебя он несёт не тот напиток.",
-    "Я могу подождать. Серия — нет, она обидчивая.",
-)
+@dataclass(frozen=True)
+class StudyNote:
+    html: str
+    button: str
+    path: str
 
 
 def reminder_text(mascot: str, goal: int) -> str:
-    template = REMINDER_LINES.get(mascot) or REMINDER_LINES["parrot"]
     name = MASCOTS.get(mascot, MASCOTS["parrot"])["name"]
-    return template.format(goal=goal, name=name)
+    return f"{name} приглашает на занятие. Твоя цель на день — {goal} мин."
+
+
+def study_note(user, today: date, *, evening: bool, review: bool) -> StudyNote:
+    """Preview authored material only. Private notes never go to the lock screen."""
+    language = user.language
+    if language not in DIALOGUES or language not in LANGUAGES:
+        return StudyNote(escape(reminder_text(user.mascot, user.daily_goal)), "Открыть Yappo", "")
+    if evening:
+        from app.engagement import rescue_steps
+
+        lesson = rescue_steps(language, day=today.isoformat(), user_id=user.id)
+        first = lesson["steps"][0]
+        return StudyNote(
+            f"<b>Два диалога · {lesson['minutes']} мин</b>\n"
+            f"<blockquote>{escape(first['context'])}</blockquote>\n"
+            f"Твоя реплика — «{escape(first['prompt'])}»",
+            "Начать диалог", "/rescue",
+        )
+    if review:
+        return StudyNote(
+            "<b>Время повторить</b>\nВспомни, что значат знакомые фразы. Отметь те, которые уже знаешь.",
+            "Открыть карточки", "/mistakes",
+        )
+    index = daily_topic_index(today)
+    slug, title, *_ = TOPICS[index]
+    opening = DIALOGUES[language][index][0]
+    task = DECISIONS[slug][0]
+    return StudyNote(
+        f"<b>{escape(LANGUAGES[language]['name'])} · {escape(title)}</b>\n"
+        f"<blockquote>{escape(opening)}</blockquote>\n{escape(task)}",
+        "Начать практику", "/daily",
+    )

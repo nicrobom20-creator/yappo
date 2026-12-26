@@ -1,3 +1,9 @@
+// A quiet room can let us follow soft syllables down to about -58 dBFS.
+// The stronger onset gate stays in place until adjacent readings establish
+// a lower noise level. A single dropout cannot enable the sensitive gate.
+const SOFT_GATE = .00125;
+const DEFAULT_GATE = .004;
+
 // Amplitude is not a pronunciation score. Only end an utterance after sustained
 // sound and a pause. Keep manual stop available even without a Web Audio meter.
 export function voiceActivity(pauseMs: number, fluentPauseMs = pauseMs) {
@@ -11,6 +17,7 @@ export function voiceActivity(pauseMs: number, fluentPauseMs = pauseMs) {
   let hesitated = false;
   const recent: number[] = [];
   let floor = 0;
+  let room = Infinity;
   return (ms: number, rms: number | undefined) => {
     // Suspended audio contexts and timer throttling do not count as silence.
     if (rms === undefined || (previous !== undefined && ms - previous > 250)) {
@@ -21,9 +28,11 @@ export function voiceActivity(pauseMs: number, fluentPauseMs = pauseMs) {
       hesitated = false;
       recent.length = 0;
       floor = 0;
+      room = Infinity;
     }
     previous = ms;
     if (rms === undefined) return false;
+    if (recent.length) room = Math.min(room, Math.max(rms, priorLevel));
     // Ignore isolated clicks when estimating the speaker's loudness. A quick
     // decay would make room noise look like a new word during the pause.
     reference = Math.max(reference * .99, Math.min(.13, priorLevel, rms));
@@ -40,10 +49,17 @@ export function voiceActivity(pauseMs: number, fluentPauseMs = pauseMs) {
         lastSound = Math.min(lastSound ?? ms, ms - 300);
       }
     }
-    const threshold = Math.max(.004, reference * .16, Math.min(reference * .55, floor));
+    // A loud first word can be much louder than the rest of the sentence.
+    // Measure the background separately from the loudest word.
+    const threshold = Math.max(SOFT_GATE, Math.min(DEFAULT_GATE, room * 2.5), Math.min(reference * .55, floor));
     if (rms >= threshold) {
       if (lastSound !== undefined) {
         const gap = ms - lastSound;
+        if (confirmed && gap >= 150 && rms < reference * .44) {
+          // A new, quieter word after a pause is not the previous word's hum.
+          reference = floor = 0;
+          recent.length = 0;
+        }
         if (confirmed && gap >= 350) hesitated = true;
         if (gap <= 100) voicedMs += gap;
       }

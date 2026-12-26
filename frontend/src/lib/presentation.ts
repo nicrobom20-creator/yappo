@@ -30,5 +30,6 @@ function preference<T extends string>(key: string, values: readonly T[], fallbac
 
 export const appearance = preference("yappo_style", ["world","minimal"] as const, "world");
 export const englishVoice = preference("yappo_english_voice", ["en-GB","en-US"] as const, "en-GB");
+export const speaker = preference("yappo_speaker", ["auto","female","male"] as const, "auto");
 export const speechPace = preference("yappo_speech_pace", ["0.9","1","1.1"] as const, "1");
 export const useMinimal = () => appearance.useValue() === "minimal";

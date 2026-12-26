@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { haptic } from "../api";
-import { appearance, englishVoice, speechPace } from "../lib/presentation";
+import { appearance, englishVoice, speaker, speechPace } from "../lib/presentation";
 import { speakAloud, stopSpeech, testMicrophone, type Capture } from "../lib/speech";
 import { Check, Microphone, SpeakerHigh } from "./icons";
 
@@ -31,6 +31,7 @@ const samples: Record<string,string> = {
 
 export function VoicePicker({ language, allowTest }: { language: string; allowTest: boolean }) {
   const voice = englishVoice.useValue();
+  const selected = speaker.useValue();
   const pace = speechPace.useValue();
   const [status,setStatus] = useState<"idle" | "loading" | "playing" | "failed">("idle");
   const [testing, setTesting] = useState(false);
@@ -48,11 +49,17 @@ export function VoicePicker({ language, allowTest }: { language: string; allowTe
     setStatus("loading");
     await speakAloud(samples[language] || samples.en, language, 1, () => {
       if (id === request.current) { played = true; setStatus("playing"); }
-    });
+    }, "preview");
     if (id === request.current) setStatus(played ? "idle" : "failed");
   }
   return <section className="voice-pick">
     <h2>Озвучка</h2>
+    <div role="group" aria-label="Голос Яппо" className="speaker-choice">
+      {(["auto","female","male"] as const).map(option =>
+        <button key={option} type="button" aria-pressed={selected === option}
+          onClick={() => { stop(); speaker.set(option); }}>
+          {({auto:"Авто",female:"Женский",male:"Мужской"})[option]}</button>)}
+    </div>
     {language === "en" && <div role="group" aria-label="Английский голос">
       {(["en-GB","en-US"] as const).map(tag =>
         <button key={tag} type="button" aria-pressed={tag === voice}
@@ -67,6 +74,11 @@ export function VoicePicker({ language, allowTest }: { language: string; allowTe
     <button className="voice-sample" disabled={testing} type="button" onClick={() => void listen()}>
       <SpeakerHigh size={19} weight="fill" />{({idle:"Послушать пример", loading:"Загружаю…", playing:"Остановить", failed:"Повторить попытку"})[status]}
     </button>
+    <p className="speaker-hint" role="status">
+      {status === "failed" ? "Не удалось загрузить пример. Проверь соединение и попробуй ещё раз."
+        : selected === "auto" ? "Для быстрого ответа Яппо может использовать голос устройства."
+        : "Если выбранный голос задержится, реплику прочитает устройство."}
+    </p>
     {allowTest && <MicCheck onChange={setTesting} onStart={stop} />}
   </section>;
 }
@@ -115,7 +127,7 @@ function MicCheck({ onChange, onStart }: { onChange: (value: boolean) => void; o
     setNote("Включаю микрофон…");
     const capture = testMicrophone((ms, value) => {
       setLevel(value);
-      setNote(`Скажите пару слов · ${Math.ceil((5000 - Math.min(5000,ms))/1000)} с`);
+      setNote(`Скажи пару слов · ${Math.ceil((5000 - Math.min(5000,ms))/1000)} с`);
     });
     active.current = capture;
     try {
@@ -123,7 +135,7 @@ function MicCheck({ onChange, onStart }: { onChange: (value: boolean) => void; o
       if (active.current !== capture) return;
       url.current = URL.createObjectURL(blob);
       setSample(url.current);
-      setNote("Прослушайте запись. Если слышно плохо, поднесите микрофон ближе.");
+      setNote("Послушай запись. Если голос тихий, поднеси микрофон ближе.");
     } catch (error) {
       if (active.current !== capture) return;
       setNote(error instanceof Error ? error.message : "Запись не удалась");
@@ -141,10 +153,10 @@ function MicCheck({ onChange, onStart }: { onChange: (value: boolean) => void; o
     <button type="button" className="voice-sample" onClick={() => busy ? reset() : void begin()}>
       <Microphone size={19} />{busy ? "Отменить запись" : sample ? "Записать заново" : "Проверить микрофон"}
     </button>
-    <p role="status">{note || "Пробная запись до 5 секунд. Остаётся на устройстве до выхода из настроек."}</p>
+    <p role="status">{note || "Пробная запись до 5 секунд. Сохраняется только на устройстве до закрытия настроек."}</p>
     {busy && level != null && <meter aria-label="Уровень микрофона" value={level} min={0} max={1}/>}
     {sample && <>
-      <audio controls controlsList="nodownload" src={sample} onError={() => setNote("Этот формат не воспроизводится в вашем браузере.")}/>
+      <audio controls controlsList="nodownload" src={sample} onError={() => setNote("Браузер не поддерживает этот формат.")}/>
       <button type="button" onClick={reset}>Удалить запись</button>
     </>}
   </section>;

@@ -1,5 +1,5 @@
 import { callAudio } from "./callAudio";
-import { englishVoice, speechPace } from "./presentation";
+import { englishVoice, speaker, speechPace } from "./presentation";
 import { voiceActivity } from "./voiceActivity";
 import { lessonVoice } from "./lessonVoice";
 import { ApiError, showNotice } from "../api";
@@ -31,9 +31,13 @@ function voiceTag(lang: string) {
   return languageTag(lang) === "en-US" ? englishVoice.get() : languageTag(lang);
 }
 
+function speakerProfile() {
+  return speaker.get() === "male" ? "male" : "female";
+}
+
 function speechUrl(text: string, lang: string): string {
   const base = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
-  const query = new URLSearchParams({ text, lang: voiceTag(lang) });
+  const query = new URLSearchParams({ text, lang: voiceTag(lang), voice: speakerProfile(), v: "2" });
   return `${base}/api/tts?${query.toString()}`;
 }
 
@@ -328,9 +332,9 @@ async function playOnce(text: string, lang: string, rate: number, signal: AbortS
                         mode: VoiceMode, playing?: () => void): Promise<void> {
   const exercise = mode === "exercise";
   // Keep conversational text out of URLs, HTTP caches and the exercise cache.
-  const personal = mode === "call" || mode === "chat";
+  const personal = mode === "call" || mode === "chat" || mode === "preview";
   const url = personal ? "" : speechUrl(text,lang);
-  const clip = personal ? await callAudio(text, voiceTag(lang), signal)
+  const clip = personal ? await callAudio(text, voiceTag(lang), speakerProfile(), signal)
     : { media: await downloadVoice(url, signal, exercise), close: undefined };
   if (signal.aborted) return;
   const audio = sharedPlayer();
@@ -367,12 +371,15 @@ async function playOnce(text: string, lang: string, rate: number, signal: AbortS
 
 // The server handles retries. Bound time to first sound, never the length of a word.
 async function playVoice(text: string, lang: string, rate: number, signal: AbortSignal, mode: VoiceMode, playing?: () => void) {
-  const call = mode === "call" || mode === "chat";
+  const call = mode === "call" || mode === "chat" || mode === "preview";
   const network = new AbortController();
   const cancel = () => network.abort();
   let started = false;
   const synth = window.speechSynthesis;
-  const localWait = call ? 450 : 1250;
+  // Auto favours a quick reply. Explicit voice choices get a little longer
+  // before the installed device voice takes over.
+  const selected = speaker.get() !== "auto";
+  const localWait = selected ? 2000 : call ? 450 : 1250;
   const localDeadline = performance.now() + localWait;
   let local = voiceFor(lang, true);
   let timer = window.setTimeout(cancel, local ? localWait : 6500);
@@ -401,12 +408,13 @@ async function playVoice(text: string, lang: string, rate: number, signal: Abort
     synth?.removeEventListener?.("voiceschanged", voicesChanged);
     signal.removeEventListener("abort", cancel);
   }
-  if (!signal.aborted && !started) {
-    await speakDevice(text, lang, rate * .92, signal, playing, call || !!local);
+  // A sample must never pass a system fallback off as the selected voice.
+  if (!signal.aborted && !started && !(mode === "preview" && selected)) {
+    await speakDevice(text, lang, call ? rate : rate * .95, signal, playing, call || !!local);
   }
 }
 
-type VoiceMode = "call" | "chat" | "lesson" | "exercise";
+type VoiceMode = "call" | "chat" | "lesson" | "exercise" | "preview";
 export async function speakAloud(text: string, lang: string, rate = 1, playing?: () => void,
                                 mode: VoiceMode = "lesson"): Promise<"spoken" | "cancelled" | "unavailable"> {
   const clean = (text || "").trim();
@@ -428,7 +436,7 @@ export async function speakAloud(text: string, lang: string, rate = 1, playing?:
     await playVoice(clean, lang, playback, controller.signal, mode, () => {
       if (speechSession !== controller || controller.signal.aborted) return;
       played = true;
-      if (mode !== "call") lessonVoice(controller.signal);
+      if (mode !== "call" && mode !== "preview") lessonVoice(controller.signal);
       playing?.();
     });
   } catch {
@@ -449,6 +457,7 @@ export async function speakAloud(text: string, lang: string, rate = 1, playing?:
 const RECORD_MS = 10000;
 // Allow the encoder to capture the end of the last syllable after a stop tap.
 const STOP_TAIL_MS = 90;
+const SILENT_RMS = .0005;
 
 export function inTelegram(): boolean {
   const app = window.Telegram?.WebApp;
@@ -578,7 +587,7 @@ function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal, c
           if (!stopping) return lost();
           const out = new Blob(chunks, { type: rec?.mimeType || chunks[0]?.type || mime || "audio/webm" });
           if (out.size < 200) finish("Запись слишком короткая. Скажи ещё раз.");
-          else if (meter.trusted() && samples >= 6 && loudest < .0005) finish("Не слышу голос. Поднеси телефон ближе и скажи ещё раз.");
+          else if (meter.trusted() && samples >= 6 && loudest < SILENT_RMS) finish("Не слышу голос. Поднеси телефон ближе и скажи ещё раз.");
           else finish(out);
         };
         try { rec.start(250); }
@@ -599,7 +608,9 @@ function recordClip(onTick: Tick, processing: () => void, signal: AbortSignal, c
       tick = window.setInterval(() => {
         const elapsed = performance.now() - started;
         const level = meter.trusted() ? meter.level() : undefined;
-        if (level !== undefined && level < .002) quietSince ??= elapsed;
+        // A soft final consonant can be below .002. Only skip the encoder
+        // tail on a manual stop when the signal is effectively silent.
+        if (level !== undefined && level < SILENT_RMS) quietSince ??= elapsed;
         else quietSince = undefined;
         if (level !== undefined) {
           samples++;

@@ -2,9 +2,11 @@
 
 import asyncio
 import logging
+from datetime import datetime, timezone
+from html import escape, unescape
 
 from aiogram import Bot, Dispatcher, F, Router
-from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import (
     BotCommand,
@@ -19,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app import db
-from app.reminders import is_reminder_due, local_today, parrot_daily_text
+from app.reminders import StudyNote, is_reminder_due, local_today, study_note
 from app.services import DEMO_ID_BASE, ServiceError, admin_stats, get_or_create_user, render_stats
 from app.stars import apply_stars_success, create_stars_invoice, raw_update, stars_prices, validate_stars_pre_checkout
 
@@ -58,6 +60,8 @@ def menu_button(url: str):
 SUPPORT_URL = "https://t.me/vraelstudio"
 PUBLIC_COMMANDS = [
     BotCommand(command="start", description="Открыть Yappo"),
+    BotCommand(command="help", description="Помощь и команды"),
+    BotCommand(command="how", description="Как всё устроено"),
     BotCommand(command="premium", description="Оплатить Premium"),
     BotCommand(command="pricing", description="Тарифы"),
     BotCommand(command="reminders", description="Напоминания"),
@@ -68,7 +72,6 @@ PUBLIC_COMMANDS = [
     BotCommand(command="support", description="Поддержка"),
     BotCommand(command="partner", description="Партнёрская программа"),
     BotCommand(command="promo", description="Ввести промокод"),
-    BotCommand(command="help", description="Как пользоваться"),
 ]
 BOT_DESCRIPTION = "Язык в Telegram. Сцены, испытания и разговор. Поддержка @vraelstudio"
 
@@ -145,47 +148,36 @@ HOW_IT_WORKS = (
 )
 
 
-def start_keyboard() -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    url = get_settings().webapp_url.strip()
-    if url.startswith("https://"):
-        rows.append([InlineKeyboardButton(text="🦊 Открыть Yappo", web_app=WebAppInfo(url=url))])
-    elif url.startswith("http://"):
-        rows.append([InlineKeyboardButton(text="🦊 Открыть Yappo", url=url)])
-    rows.append([InlineKeyboardButton(text="📖 Как всё устроено", callback_data=HOW_CB)])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+def _app_button(text: str, path: str = "") -> InlineKeyboardButton | None:
+    base = get_settings().webapp_url.strip()
+    url = base.rstrip("/") + path if path else base
+    if base.startswith("https://"):
+        # aiogram 3.17 passes newer Bot API button fields through unchanged.
+        return InlineKeyboardButton(text=text, web_app=WebAppInfo(url=url), style="primary")
+    if base.startswith("http://"):
+        return InlineKeyboardButton(text=text, url=url)
+    return None
 
 
-def info_keyboard() -> InlineKeyboardMarkup:
-    base = _public_base()
-    rows: list[list[InlineKeyboardButton]] = []
-    url = get_settings().webapp_url.strip()
-    if url.startswith("https://"):
-        rows.append([InlineKeyboardButton(text="Открыть Yappo", web_app=WebAppInfo(url=url))])
-    elif url.startswith("http://"):
-        rows.append([InlineKeyboardButton(text="Открыть Yappo", url=url)])
-    rows.extend(_payment_rows())
-    if base.startswith("http"):
-        rows.append([InlineKeyboardButton(text="Тарифы", url=f"{base}/pricing")])
-        rows.append([InlineKeyboardButton(text="Политика конфиденциальности", url=f"{base}/privacy")])
-        rows.append([InlineKeyboardButton(text="Пользовательское соглашение", url=f"{base}/terms")])
-    rows.append([InlineKeyboardButton(text="Поддержка", url=SUPPORT_URL)])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+def open_keyboard(text: str = "Открыть Yappo", path: str = "") -> InlineKeyboardMarkup | None:
+    button = _app_button(text, path)
+    return InlineKeyboardMarkup(inline_keyboard=[[button]]) if button else None
 
 
-def open_keyboard() -> InlineKeyboardMarkup | None:
-    keyboard = info_keyboard()
-    return keyboard if keyboard.inline_keyboard else None
+def _link_keyboard(text: str, url: str) -> InlineKeyboardMarkup | None:
+    if not url.startswith(("https://", "http://")):
+        return None
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=text, url=url)]])
 
 
-def premium_keyboard() -> InlineKeyboardMarkup:
+def premium_keyboard() -> InlineKeyboardMarkup | None:
     """Opens the Mini App on the Premium checkout."""
     url = get_settings().webapp_url.strip().rstrip("/")
     if url.startswith("https://"):
         return InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="Продлить Premium", web_app=WebAppInfo(url=f"{url}/premium")),
         ]])
-    return info_keyboard()
+    return open_keyboard()
 
 
 def _real_chat(telegram_id: int | None) -> bool:
@@ -230,13 +222,80 @@ def _session() -> Session:
     return db.SessionLocal()
 
 
-@router.message(CommandStart())
+async def _learner_reply(message: Message, text: str, keyboard: InlineKeyboardMarkup | None,
+                         *, html: bool = False) -> None:
+    """Retry only an explicit Telegram rejection, never an ambiguous network timeout."""
+    try:
+        await message.answer(text, reply_markup=keyboard, parse_mode="HTML" if html else None)
+    except TelegramBadRequest:
+        if keyboard is None and not html:
+            raise
+        logger.warning("learner message rejected, retrying without formatting or buttons")
+        if html:
+            for tag in ("<b>", "</b>", "<blockquote>", "</blockquote>"):
+                text = text.replace(tag, "")
+            text = unescape(text)
+        await message.answer(text + "\n\nОткрыть Yappo можно через меню бота.", parse_mode=None)
+
+
+def _start_note(user) -> StudyNote:
+    if user is not None and user.onboarded and user.language:
+        today = local_today(user.timezone, datetime.now(timezone.utc))
+        return study_note(user, today, evening=False, review=False)
+    return StudyNote(
+        "<blockquote>For here or to go?</blockquote>\n"
+        "В кафе так спрашивают «Здесь или с собой?»\n"
+        "Если берёшь с собой, ответь <b>To go, please.</b>\n\n"
+        "В Yappo можно тренироваться на шести языках голосом или текстом.",
+        "Открыть Yappo", "",
+    )
+
+
+def _load_start_note(telegram_id: int, username: str, first_name: str) -> StudyNote:
+    # The worker owns its session. A slow wake of Postgres must not freeze the bot.
+    with _session() as session:
+        user, _ = get_or_create_user(session, telegram_id, username, first_name)
+        session.commit()
+        return _start_note(user)
+
+
+async def _welcome(message: Message, note: StudyNote, *, joined: bool = False) -> None:
+    name = " ".join((message.from_user.first_name or "").split())[:64]
+    greeting = f"Привет, {escape(name)}!" if name else "Привет!"
+    text = f"<b>{greeting} Я Яппо.</b>\n\n{note.html}"
+    if joined:
+        text += "\n\nПриглашение принято. Бонусный опыт уже начислен."
+    await _learner_reply(message, text, open_keyboard(note.button, note.path), html=True)
+
+
+@router.message(CommandStart(ignore_case=True))
 async def cmd_start(message: Message, command: CommandObject) -> None:
-    if (command.args or "").strip() == "partner":
-        await cmd_partner(message, command)
-        return
     if message.from_user is None:
         return
+    payload = (command.args or "").strip()
+    if message.chat.type != "private":
+        if payload.startswith(("pverify_", "preset_", "pn_")):
+            return
+        username = get_settings().bot_username.strip().lstrip("@") or "YappoLang_Bot"
+        await _learner_reply(message, "Открой Yappo в личном чате с ботом.",
+                             _link_keyboard("Перейти в Yappo", f"https://t.me/{username}"))
+        return
+    if payload == "partner":
+        await cmd_partner(message, command)
+        return
+    if not payload:
+        sender = message.from_user
+        try:
+            note = await asyncio.wait_for(asyncio.to_thread(
+                _load_start_note, sender.id, sender.username or "", sender.first_name or "",
+            ), timeout=1.2)
+        except Exception as error:
+            logger.warning("start profile unavailable (%s)", type(error).__name__)
+            note = _start_note(None)
+        await _welcome(message, note)
+        return
+
+    # Links with attribution, contact verification and checkout require a committed profile.
     session = _session()
     try:
         user, joined = get_or_create_user(
@@ -247,9 +306,6 @@ async def cmd_start(message: Message, command: CommandObject) -> None:
             command.args or "",
         )
         session.commit()
-        payload = (command.args or "").strip()
-        if payload.startswith(("pverify_", "preset_", "pn_")) and message.chat.type != "private":
-            return
         if payload.startswith("pn_"):
             from app.partners import bind_notify_chat
 
@@ -273,21 +329,6 @@ async def cmd_start(message: Message, command: CommandObject) -> None:
             )
             await message.answer("Нажмите кнопку и отправьте номер, который указали в кабинете.", reply_markup=keyboard)
             return
-        from app.analytics import CAMPAIGNS
-
-        if payload in CAMPAIGNS:
-            url = get_settings().webapp_url.strip()
-            keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="Начать занятие", web_app=WebAppInfo(url=url))
-            ]]) if url.startswith("https://") else open_keyboard()
-            await message.answer(
-                "☕ For here or to go?\n"
-                "В кофейне так спрашивают, останешься ты или возьмёшь заказ с собой.\n\n"
-                "С собой — To go, please.\nЗдесь — For here, please.\n\n"
-                "В Yappo можно потренироваться в коротких разговорах. Начни с выбора языка.",
-                reply_markup=keyboard,
-            )
-            return
         if payload in {"paid", "fail"}:
             from app.services import sync_checkout
 
@@ -304,17 +345,10 @@ async def cmd_start(message: Message, command: CommandObject) -> None:
                 text = "Открой Yappo, чтобы проверить Premium."
             await message.answer(text, reply_markup=premium_keyboard())
             return
-        name = user.first_name
-        greeting = f"Привет, {name}!" if name else "Привет!"
-        text = (
-            f"{greeting} Я Yappo.\n\n"
-            "Открой приложение, выбери язык и начни с короткого диалога. "
-            "Для знакомства с возможностями нажми «Как всё устроено».\n\n"
-            "Тарифы и способы оплаты — в /premium."
-        )
-        if joined:
-            text += "\n\nПриглашение принято. Бонусный опыт уже начислен."
-        await message.answer(text, reply_markup=start_keyboard())
+        from app.analytics import CAMPAIGNS
+
+        note = _start_note(None if payload in CAMPAIGNS else user)
+        await _welcome(message, note, joined=joined)
     finally:
         session.close()
 
@@ -341,6 +375,7 @@ async def partner_contact(message: Message) -> None:
 async def cmd_help(message: Message) -> None:
     await message.answer(
         "Yappo учит язык маленькими шагами.\n"
+        "/how — как всё устроено\n"
         "/start — открыть приложение\n"
         "/promo КОД — применить промокод\n"
         "/premium — способы оплаты Premium\n"
@@ -354,15 +389,20 @@ async def cmd_help(message: Message) -> None:
         "/support — поддержка @vraelstudio\n"
         "Напоминание придёт в выбранное время, если за день не было занятия.\n"
         "Ссылку для друга найдёшь в приложении, в разделе «Друзья».",
-        reply_markup=info_keyboard(),
+        reply_markup=open_keyboard(),
     )
+
+
+@router.message(Command("how"))
+async def cmd_how(message: Message) -> None:
+    await _learner_reply(message, HOW_IT_WORKS, open_keyboard())
 
 
 @router.callback_query(F.data == HOW_CB)
 async def how_it_works_click(query: CallbackQuery) -> None:
     await query.answer()
     if query.message is not None:
-        await query.message.answer(HOW_IT_WORKS, reply_markup=start_keyboard())
+        await cmd_how(query.message)
 
 
 def pricing_text() -> str:
@@ -425,7 +465,10 @@ async def stars_invoice_click(query: CallbackQuery) -> None:
 
 @router.message(Command("privacy"))
 async def cmd_privacy(message: Message) -> None:
-    await message.answer("Политика конфиденциальности.", reply_markup=info_keyboard())
+    await message.answer(
+        "Как Yappo хранит и использует данные.",
+        reply_markup=_link_keyboard("Открыть политику", f"{_public_base()}/privacy"),
+    )
 
 
 def terms_text() -> str:
@@ -446,7 +489,9 @@ def terms_text() -> str:
 
 @router.message(Command("terms"))
 async def cmd_terms(message: Message) -> None:
-    await message.answer(terms_text(), reply_markup=info_keyboard())
+    await message.answer(
+        terms_text(), reply_markup=_link_keyboard("Открыть соглашение", f"{_public_base()}/terms"),
+    )
 
 
 PAYSUPPORT_TEXT = (
@@ -460,7 +505,7 @@ PAYSUPPORT_TEXT = (
 
 @router.message(Command("paysupport"))
 async def cmd_paysupport(message: Message) -> None:
-    await message.answer(PAYSUPPORT_TEXT, reply_markup=info_keyboard())
+    await message.answer(PAYSUPPORT_TEXT, reply_markup=_link_keyboard("Написать в поддержку", SUPPORT_URL))
 
 
 @router.message(Command("reminders"))
@@ -505,7 +550,7 @@ async def cmd_subscription(message: Message) -> None:
             InlineKeyboardButton(text="Открыть подписку", web_app=WebAppInfo(url=f"{url}/subscription")),
         ]])
     else:
-        keyboard = info_keyboard()
+        keyboard = open_keyboard()
     await message.answer(text, reply_markup=keyboard)
 
 
@@ -607,7 +652,7 @@ async def cmd_partner(message: Message, command: CommandObject) -> None:
 
 @router.message(Command("support"))
 async def cmd_support(message: Message) -> None:
-    await message.answer("Поддержка: @vraelstudio", reply_markup=info_keyboard())
+    await message.answer("Поддержка Yappo · @vraelstudio", reply_markup=_link_keyboard("Написать в поддержку", SUPPORT_URL))
 
 
 @router.message(Command("stats"))
@@ -624,118 +669,96 @@ async def cmd_stats(message: Message) -> None:
 
 
 async def dispatch_reminders(bot: Bot, session: Session, now=None) -> list[int]:
-    """One parrot note per user per local day.
+    """One study invitation at the learner's chosen time, including after a restart."""
+    from datetime import timedelta
 
-    Runs on the process loop, including the first tick after a Render wake, so a
-    missed 19:00 still goes out later the same day. Empty study time means 19:00.
-    """
-    from datetime import datetime, timezone
+    from sqlalchemy import select, update
 
-    from sqlalchemy import select
+    from app.clock import naive_utc
+    from app.engagement import in_rescue_window
+    from app.models import Mistake, User
 
-    from app.models import User
-
-    moment = now or datetime.now(timezone.utc)
-    users = session.scalars(select(User).where(User.onboarded.is_(True))).all()
+    eligible = (
+        User.onboarded.is_(True), User.reminders_on.is_not(False),
+        User.telegram_id > 0, User.telegram_id < DEMO_ID_BASE,
+    )
+    users = session.scalars(select(User).where(*eligible)).all()
     sent: list[int] = []
     for user in users:
-        if not user.telegram_id or user.telegram_id <= 0 or user.telegram_id >= DEMO_ID_BASE:
+        moment = now or datetime.now(timezone.utc)
+        today = local_today(user.timezone, moment)
+        # A previous release may have sent a separate evening or review note today.
+        if any(day and day >= today for day in (user.last_reminder_date, user.streak_ping_date, user.mistake_ping)):
             continue
-        if user.reminders_on is False:
-            continue
-        when = (user.reminder_time or "").strip() or "19:00"
         if not is_reminder_due(
-            reminder_time=when,
-            timezone=user.timezone or "Europe/Moscow",
+            reminder_time=(user.reminder_time or "").strip() or "19:00",
+            timezone=user.timezone,
             last_study_date=user.last_study_date,
             last_reminder_date=user.last_reminder_date,
             now=moment,
         ):
             continue
-        today = local_today(user.timezone or "Europe/Moscow", moment)
-        text = parrot_daily_text(user.streak or 0, today)
+
+        evening = in_rescue_window(user, moment)
+        # Alternate flashcards with new material, even if a card stays unanswered.
+        review = False
+        if not evening and (not user.mistake_ping or today - user.mistake_ping >= timedelta(days=3)):
+            review = session.scalar(select(Mistake.id).where(
+                Mistake.user_id == user.id, Mistake.misses > 0,
+                Mistake.due_at.is_(None) | (Mistake.due_at <= naive_utc(moment)),
+            ).limit(1)) is not None
+        note = study_note(user, today, evening=evening, review=review)
+        keyboard = open_keyboard(note.button, note.path)
+        if keyboard is None:
+            continue
+
+        # Reserve the local day before contacting Telegram. An overlapping worker
+        # must not send a second notification or hold a DB lock during the request.
+        values = {"last_reminder_date": today}
+        if note.path == "/rescue":
+            values["streak_ping_date"] = today
+        elif note.path == "/mistakes":
+            values["mistake_ping"] = today
+        unchanged = (
+            User.id == user.id, *eligible,
+            User.telegram_id == user.telegram_id, User.timezone == user.timezone,
+            User.reminder_time == user.reminder_time, User.language == user.language,
+            User.last_study_date == user.last_study_date,
+        )
+        claimed = session.execute(update(User).where(
+            *unchanged, User.last_reminder_date == user.last_reminder_date,
+            User.mistake_ping == user.mistake_ping, User.streak_ping_date == user.streak_ping_date,
+        ).values(**values).execution_options(synchronize_session="fetch"))
+        session.commit()
+        if claimed.rowcount != 1:
+            continue
+
+        async def send():
+            await bot.send_message(user.telegram_id, note.html, parse_mode="HTML", reply_markup=keyboard)
+
         try:
-            await bot.send_message(user.telegram_id, text, reply_markup=open_keyboard())
-        except TelegramRetryAfter as error:
-            await asyncio.sleep(float(getattr(error, "retry_after", 1)) + 0.2)
             try:
-                await bot.send_message(user.telegram_id, text, reply_markup=open_keyboard())
-            except Exception:
-                logger.exception("reminder retry failed for %s", user.id)
-                continue
+                await send()
+            except TelegramRetryAfter as error:
+                await asyncio.sleep(float(error.retry_after) + 0.2)
+                if local_today(user.timezone, now or datetime.now(timezone.utc)) != today:
+                    continue
+                still_due = session.scalar(select(User.id).where(*unchanged, User.last_reminder_date == today))
+                session.commit()
+                if still_due is None:
+                    continue
+                await send()
         except TelegramForbiddenError:
-            logger.info("reminder blocked telegram_id=%s", user.telegram_id)
-            user.last_reminder_date = today
+            logger.info("study reminder blocked")
             continue
-        except Exception:
-            logger.exception("reminder failed for %s", user.id)
+        except Exception as error:
+            # Delivery may already have succeeded on a timeout. Keep the day's
+            # reservation instead of resending the same message on every poll.
+            logger.warning("study reminder failed (%s)", type(error).__name__)
             continue
-        user.last_reminder_date = today
         sent.append(user.telegram_id)
         await asyncio.sleep(0.05)
-    session.commit()
     return sent
-
-
-async def dispatch_care(bot: Bot, session: Session, now=None) -> list[int]:
-    """Streak rescue and the daily «Повторим 5 слов?» note. /reminders off skips both."""
-    from datetime import datetime, timezone
-
-    from sqlalchemy import func, select
-
-    from app.engagement import in_rescue_window
-    from app.models import Mistake, User
-    from app.reminders import streak_ping_text
-
-    moment = now or datetime.now(timezone.utc)
-    users = session.scalars(select(User).where(User.onboarded.is_(True))).all()
-    sent: list[int] = []
-    for user in users:
-        if not user.telegram_id or user.telegram_id <= 0 or user.telegram_id >= DEMO_ID_BASE:
-            continue
-        if user.reminders_on is False:
-            continue
-        today = local_today(user.timezone or "Europe/Moscow", moment)
-        if in_rescue_window(user, moment) and user.streak_ping_date != today:
-            text = streak_ping_text(int(user.streak or 0))
-            if await _send_care(bot, user, text):
-                user.streak_ping_date = today
-                sent.append(int(user.telegram_id))
-        local = moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
-        try:
-            from zoneinfo import ZoneInfo
-
-            hour = local.astimezone(ZoneInfo(user.timezone or "Europe/Moscow")).hour
-        except Exception:
-            hour = 0
-        if hour >= 18 and user.mistake_ping != today:
-            count = session.scalar(
-                select(func.count()).select_from(Mistake).where(Mistake.user_id == user.id, Mistake.misses > 0)
-            ) or 0
-            if int(count) > 0 and await _send_care(bot, user, "Повторим 5 слов? Яппо отложил то, что сегодня не село."):
-                user.mistake_ping = today
-                sent.append(int(user.telegram_id))
-    session.commit()
-    return sent
-
-
-async def _send_care(bot: Bot, user, text: str) -> bool:
-    try:
-        await bot.send_message(user.telegram_id, text, reply_markup=open_keyboard())
-    except TelegramRetryAfter as error:
-        await asyncio.sleep(float(getattr(error, "retry_after", 1)) + 0.2)
-        try:
-            await bot.send_message(user.telegram_id, text, reply_markup=open_keyboard())
-        except Exception:
-            logger.exception("care retry failed for %s", user.id)
-            return False
-    except TelegramForbiddenError:
-        return False
-    except Exception:
-        logger.exception("care failed for %s", user.id)
-        return False
-    await asyncio.sleep(0.05)
-    return True
 
 
 def _payment_extra(message: Message) -> dict:
@@ -798,11 +821,20 @@ async def on_stars_paid(message: Message) -> None:
         session.close()
 
 FALLBACK_TEXT = (
-    "Нажми «Открыть Yappo», чтобы продолжить урок или поговорить со спутником. "
-    "Список команд доступен в /help."
+    "Открой Yappo, чтобы начать урок или поговорить на свободную тему. "
+    "Как всё устроено — /how. Все команды — /help."
 )
+
+
+@router.message(F.chat.type == "private", F.voice | F.audio)
+async def on_voice_message(message: Message) -> None:
+    await _learner_reply(
+        message,
+        "Я не прослушивал эту запись. Открой «Разговор» и нажми «Микрофон», чтобы сказать фразу.",
+        open_keyboard("Открыть разговор", "/chat"),
+    )
 
 
 @router.message(F.text, F.chat.type == "private")
 async def on_fallback_text(message: Message) -> None:
-    await message.answer(FALLBACK_TEXT, reply_markup=start_keyboard())
+    await _learner_reply(message, FALLBACK_TEXT, open_keyboard())

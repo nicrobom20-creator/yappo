@@ -177,13 +177,14 @@ def test_authored_call_translations():
 
 
 def test_voice_post_is_private_and_streamed(client, monkeypatch):
-    async def stream(text, lang):
+    async def stream(text, lang, profile):
+        assert profile == "male"
         assert "test@example.com" not in text
         yield b"first"
         yield b"second"
 
     monkeypatch.setattr(tts,"call_audio",stream)
-    body = {"text":"I am test@example.com","lang":"en-GB"}
+    body = {"text":"I am test@example.com","lang":"en-GB","voice":"male"}
     assert client.post("/api/tts",json=body).status_code == 401
     response = client.post("/api/tts",json=body,headers=auth())
     assert response.content == b"firstsecond"

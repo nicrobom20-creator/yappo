@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from app.content import MASCOTS
@@ -89,8 +89,10 @@ class _Bot:
     def __init__(self):
         self.sent = []
 
-    async def send_message(self, chat_id, text, reply_markup=None):
-        self.sent.append((chat_id, text))
+    async def send_message(self, chat_id, text, reply_markup=None, parse_mode=None):
+        assert parse_mode == "HTML"
+        assert len(reply_markup.inline_keyboard) == len(reply_markup.inline_keyboard[0]) == 1
+        self.sent.append((chat_id, text, reply_markup.inline_keyboard[0][0]))
 
 
 def _user(session, telegram_id, **extra):
@@ -122,18 +124,16 @@ def test_scheduler_sends_once_and_skips_studied_users(session):
     bot = _Bot()
     first = asyncio.run(dispatch_reminders(bot, session, moment))
     assert first == [due.telegram_id]
-    assert "Яппо" in bot.sent[0][1]
-    assert "ерия" in bot.sent[0][1]
+    assert "Французский" in bot.sent[0][1]
+    assert "Серия" not in bot.sent[0][1]
+    assert bot.sent[0][2].text == "Начать практику"
     second = asyncio.run(dispatch_reminders(bot, session, moment))
     assert second == []
     assert len(bot.sent) == 1
 
 
 def test_empty_study_time_falls_back_to_nineteen_and_can_be_turned_off(session):
-    from datetime import date
-
     from app.bot import dispatch_reminders
-    from app.reminders import parrot_daily_text
 
     moment = datetime(2026, 6, 1, 16, 5, tzinfo=timezone.utc)  # 19:05 Moscow, after the fallback
     early = datetime(2026, 6, 1, 15, 40, tzinfo=timezone.utc)  # 18:40 Moscow
@@ -142,9 +142,141 @@ def test_empty_study_time_falls_back_to_nineteen_and_can_be_turned_off(session):
     assert asyncio.run(dispatch_reminders(bot, session, early)) == []
     sent = asyncio.run(dispatch_reminders(bot, session, moment))
     assert sent == [user.telegram_id]
-    assert "Яппо" in bot.sent[0][1]
+    assert "Французский" in bot.sent[0][1]
     user.reminders_on = False
     user.last_reminder_date = None
     session.commit()
     assert asyncio.run(dispatch_reminders(_Bot(), session, moment)) == []
-    assert parrot_daily_text(2, date(2026, 6, 1)) != parrot_daily_text(2, date(2026, 6, 2))
+
+
+def test_invitation_uses_real_daily_context_for_each_language():
+    from html import unescape
+    from types import SimpleNamespace
+    from app.content import LANGUAGES
+    from app.course_workshop import TOPICS
+    from app.daily import daily_tasks
+    from app.reminders import study_note
+
+    for language, data in LANGUAGES.items():
+        topics = set()
+        for day in range(len(TOPICS)):
+            today = date(2026, 12, 26) + timedelta(days=day)
+            user = SimpleNamespace(language=language)
+            note = study_note(user, today, evening=False, review=False)
+            dialog = daily_tasks(language, today)[2]
+            assert note.path == "/daily"
+            assert data["name"] in note.html
+            assert f"<blockquote>{dialog['context']}</blockquote>" in unescape(note.html)
+            assert dialog["answer"] not in unescape(note.html)
+            assert len(note.html) < 160
+            assert not any(word in note.html for word in ("жалко", "пропадёт", "обидчивая", "Stars", "Premium"))
+            topics.add(note.html)
+        assert len(topics) == len(TOPICS)
+
+
+def test_one_native_action_even_with_payments_enabled(session, monkeypatch):
+    from app.bot import dispatch_reminders
+    from app.config import get_settings
+    from app.engagement import note_mistake
+
+    base = "https://example.test/mini"
+    monkeypatch.setattr(get_settings(), "webapp_url", base + "/")
+    monkeypatch.setattr(get_settings(), "rollypay_api_key", "test-only")
+    monkeypatch.setattr(get_settings(), "rollypay_test", False)
+    assert get_settings().rollypay_enabled
+    user = _user(session, 509, reminder_time="20:00", streak=5)
+    note_mistake(session, user, "private phrase", "личная запись")
+    bot = _Bot()
+    moment = _aware(2026, 12, 26, 17, 0)
+    assert asyncio.run(dispatch_reminders(bot, session, moment - timedelta(minutes=5))) == []
+    assert asyncio.run(dispatch_reminders(bot, session, moment)) == [509]
+    assert asyncio.run(dispatch_reminders(bot, session, moment + timedelta(hours=2))) == []
+    assert len(bot.sent) == 1
+    _, text, button = bot.sent[0]
+    assert "private" not in text and "5 слов" not in text and "личная запись" not in text
+    assert button.web_app.url == base + "/mistakes"
+    assert button.text == "Открыть карточки" and button.callback_data is None
+    assert user.mistake_ping == user.last_reminder_date == moment.date()
+    assert asyncio.run(dispatch_reminders(bot, session, moment + timedelta(days=1))) == [509]
+    assert bot.sent[-1][2].web_app.url == base + "/daily"
+    assert bot.sent[-1][2].model_dump(exclude_none=True)["style"] == "primary"
+
+
+def test_legacy_notices_and_completed_lessons_also_suppress_review(session):
+    from app.bot import dispatch_reminders
+    from app.engagement import note_mistake
+
+    moment = _aware(2026, 12, 26, 18, 30)
+    for i, marker in enumerate(("streak_ping_date", "mistake_ping", "last_study_date")):
+        user = _user(session, 610 + i, **{marker: moment.date()})
+        note_mistake(session, user, "Please", "Пожалуйста")
+    assert asyncio.run(dispatch_reminders(_Bot(), session, moment)) == []
+
+
+def test_overlapping_sender_cannot_duplicate_message_on_timeout(session):
+    from app import db
+    from app.bot import dispatch_reminders
+
+    moment = _aware(2026, 12, 26, 17, 0)
+    user = _user(session, 622)
+
+    class UncertainBot(_Bot):
+        async def send_message(self, *args, **kwargs):
+            await super().send_message(*args, **kwargs)
+            raise TimeoutError()
+
+    bot = UncertainBot()
+    with db.SessionLocal() as other:
+        stale = other.get(User, user.id)
+        other.commit()
+        assert asyncio.run(dispatch_reminders(bot, session, moment)) == []
+        # The second worker already read yesterday's state before the reservation.
+        assert stale.last_reminder_date is None
+        assert asyncio.run(dispatch_reminders(bot, other, moment)) == []
+    assert asyncio.run(dispatch_reminders(bot, session, moment)) == []
+    assert user.last_reminder_date == moment.date()
+    assert len(bot.sent) == 1
+
+
+def test_rate_limit_retry_keeps_the_same_action(session, monkeypatch):
+    from aiogram.exceptions import TelegramRetryAfter
+    from aiogram.methods import SendMessage
+    from app.bot import dispatch_reminders
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "webapp_url", "https://example.test/")
+    _user(session, 623)
+
+    class Limited(_Bot):
+        async def send_message(self, *args, **kwargs):
+            await super().send_message(*args, **kwargs)
+            if len(self.sent) == 1:
+                raise TelegramRetryAfter(method=SendMessage(chat_id=623, text="retry"),
+                                         message="limited", retry_after=0)
+
+    bot = Limited()
+    assert asyncio.run(dispatch_reminders(bot, session, _aware(2026, 12, 26, 17, 0))) == [623]
+    assert len(bot.sent) == 2 and bot.sent[0] == bot.sent[1]
+    assert bot.sent[1][2].web_app.url == "https://example.test/daily"
+
+
+def test_rate_limit_respects_opt_out_before_retry(session):
+    from aiogram.exceptions import TelegramRetryAfter
+    from aiogram.methods import SendMessage
+    from app import db
+    from app.bot import dispatch_reminders
+
+    user = _user(session, 624)
+
+    class OptOut(_Bot):
+        async def send_message(self, *args, **kwargs):
+            await super().send_message(*args, **kwargs)
+            with db.SessionLocal() as other:
+                other.get(User, user.id).reminders_on = False
+                other.commit()
+            raise TelegramRetryAfter(method=SendMessage(chat_id=624, text="retry"),
+                                     message="limited", retry_after=0)
+
+    bot = OptOut()
+    assert asyncio.run(dispatch_reminders(bot, session, _aware(2026, 12, 26, 17, 0))) == []
+    assert len(bot.sent) == 1

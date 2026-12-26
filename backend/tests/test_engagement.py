@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.bot import dispatch_care
+from app.bot import dispatch_reminders
 from app.engagement import (
     buy_shield,
     claim_gift,
@@ -193,8 +193,10 @@ def test_care_messages_respect_reminders_off(session):
         def __init__(self):
             self.sent = []
 
-        async def send_message(self, chat_id, text, reply_markup=None):
-            self.sent.append((chat_id, text))
+        async def send_message(self, chat_id, text, reply_markup=None, parse_mode=None):
+            assert parse_mode == "HTML"
+            assert len(reply_markup.inline_keyboard) == len(reply_markup.inline_keyboard[0]) == 1
+            self.sent.append((chat_id, text, reply_markup.inline_keyboard[0][0]))
 
     moment = datetime(2026, 12, 14, 18, 30, tzinfo=timezone.utc)  # 21:30 Moscow
     quiet = _user(session, 9110, streak=5, reminders_on=False)
@@ -204,11 +206,16 @@ def test_care_messages_respect_reminders_off(session):
     session.commit()
     note_mistake(session, loud, "I'd like a tea", "мне чай")
     bot = Bot()
-    sent = asyncio.run(dispatch_care(bot, session, moment))
+    sent = asyncio.run(dispatch_reminders(bot, session, moment))
     assert quiet.telegram_id not in sent
-    assert loud.telegram_id in sent
-    assert any("Повторим 5 слов" in text for _, text in bot.sent)
-    assert any("оборв" in text for _, text in bot.sent)
+    assert sent == [loud.telegram_id]
+    assert len(bot.sent) == 1
+    _, text, button = bot.sent[0]
+    assert "Два диалога" in text and "оборв" not in text
+    assert (button.web_app.url if button.web_app else button.url).endswith("/rescue")
+    assert loud.streak_ping_date == loud.last_reminder_date == moment.date()
+    assert loud.mistake_ping is None
+    assert asyncio.run(dispatch_reminders(bot, session, moment)) == []
 
 
 def test_subscription_labels_use_real_prices(session):

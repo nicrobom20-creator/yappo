@@ -84,7 +84,8 @@ from app.services import (
     spend_hint,
     _apply_profile,
 )
-from app.speech import audio_mime, transcribe
+from app.speech import audio_mime, speech_language, transcribe
+from app.tts import VoiceProfile
 from app.locking import locked_row
 
 logger = logging.getLogger("yappo")
@@ -164,6 +165,7 @@ class TripIn(BaseModel):
 
 
 class CallAudioIn(BaseModel):
+    voice: VoiceProfile = "female"
     text: str = Field(min_length=1, max_length=400)
     lang: str = Field(default="en", max_length=16)
 
@@ -339,8 +341,9 @@ def staff_user(
 async def _configure_bot(app: FastAPI) -> None:
     """Set up delivery separately from optional menu and description updates."""
     settings = get_settings()
-    from app.bot import BOT_DESCRIPTION, PUBLIC_COMMANDS, get_bot, menu_button
+    from app.bot import BOT_DESCRIPTION, PUBLIC_COMMANDS, get_bot, get_dispatcher, menu_button
 
+    app.state.webhook_verified = False
     try:
         bot = get_bot()
     except Exception as exc:
@@ -353,15 +356,25 @@ async def _configure_bot(app: FastAPI) -> None:
         if not token:
             logger.error("telegram webhook left unset: APP_SECRET is missing")
             return
+        # Telegram retains the previous subscription when allowed_updates is omitted.
+        # Always include messages, callbacks and Stars pre-checkout events.
+        required = get_dispatcher().resolve_used_update_types()
+        expected_name = settings.bot_username.strip().lstrip("@").lower()
         for delay in (0, 3, 10, 30):
             try:
                 await asyncio.sleep(delay)
-                await bot.set_webhook(url, secret_token=token)
+                identity = await bot.me()
+                if expected_name and (identity.username or "").lower() != expected_name:
+                    logger.error("learner bot username does not match configuration")
+                    return
+                await bot.set_webhook(url, secret_token=token, allowed_updates=required, drop_pending_updates=False)
                 info = await bot.get_webhook_info()
-                if info.url == url:
+                # Telegram may omit the field for its standard set of updates.
+                if info.url == url and (not info.allowed_updates or set(required) <= set(info.allowed_updates)):
                     app.state.webhook_verified = True
-                    logger.info("telegram webhook verified")
+                    logger.info("telegram webhook and learner update types verified")
                     break
+                logger.warning("learner webhook URL or subscription did not match")
             except Exception as exc:
                 logger.warning("webhook setup failed (%s)", type(exc).__name__)
     try:
@@ -383,6 +396,9 @@ async def _configure_admin_bot() -> None:
     global _admin_poll
     settings = get_settings()
     if not settings.admin_bot_token or __import__("os").environ.get("YAPPO_TESTING"):
+        return
+    if settings.admin_bot_token.strip().split(":")[0] == settings.bot_token.strip().split(":")[0]:
+        logger.error("admin bot setup skipped because it would replace the learner webhook")
         return
     try:
         from app.admin_bot import ADMIN_COMMANDS, get_admin_bot, get_admin_dispatcher
@@ -426,9 +442,6 @@ async def _reminder_loop(stop: asyncio.Event) -> None:
             session = database.SessionLocal()
             try:
                 await dispatch_reminders(get_bot(), session)
-                from app.bot import dispatch_care
-
-                await dispatch_care(get_bot(), session)
             except Exception:
                 logger.exception("reminder loop")
             finally:
@@ -519,7 +532,7 @@ async def lifespan(app: FastAPI):
     if settings.partners_bot_token and not testing:
         tasks.append(asyncio.create_task(partners_bot.configure(app, settings)))
     if settings.bot_token and not testing:
-        tasks.extend([asyncio.create_task(_reminder_loop(stop)), asyncio.create_task(_configure_bot(app))])
+        tasks.extend([asyncio.create_task(_configure_bot(app)), asyncio.create_task(_reminder_loop(stop))])
     if not testing:
         tasks.extend([asyncio.create_task(_configure_admin_bot()), asyncio.create_task(_payment_loop(stop)),
                       asyncio.create_task(_premium_reminder_loop(stop))])
@@ -618,11 +631,11 @@ def create_app() -> FastAPI:
         for key in (f"tts-new:{ip}", f"tts-new-user:{user.id}"):
             if not ratelimit.limiter.allow(key, ratelimit.TTS_NEW_PER_MINUTE, 60):
                 raise ratelimit.too_many(ratelimit.TOO_MANY_TTS)
-        return StreamingResponse(call_audio(clean, body.lang), media_type="audio/mpeg",
+        return StreamingResponse(call_audio(clean, body.lang, body.voice), media_type="audio/mpeg",
                                  headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"})
 
     @app.get("/api/tts")
-    async def tts_audio(request: Request, text: str = "", lang: str = "en"):
+    async def tts_audio(request: Request, text: str = "", lang: str = "en", voice: VoiceProfile = "female"):
         from app import ratelimit
         from app.tts import audio_ready, ensure_audio
 
@@ -635,7 +648,7 @@ def create_app() -> FastAPI:
         clean = " ".join((text or "").split())
         if not clean:
             raise HTTPException(status_code=400, detail="Пустая фраза")
-        if not audio_ready(clean, lang):
+        if not audio_ready(clean, lang, voice):
             if not ratelimit.limiter.allow(f"tts-new:{ip}", ratelimit.TTS_NEW_PER_MINUTE, 60):
                 raise ratelimit.too_many(ratelimit.TOO_MANY_TTS)
             if user_id is not None and not ratelimit.limiter.allow(
@@ -643,7 +656,7 @@ def create_app() -> FastAPI:
             ):
                 raise ratelimit.too_many(ratelimit.TOO_MANY_TTS)
         try:
-            path = await ensure_audio(clean, lang)
+            path = await ensure_audio(clean, lang, voice)
         except Exception as error:
             logger.info("tts unavailable: %s", type(error).__name__)
             raise HTTPException(status_code=503, detail="Озвучка недоступна") from error
@@ -1094,9 +1107,10 @@ def create_app() -> FastAPI:
         if len(raw) < 200 or len(raw) > 4_000_000:
             raise HTTPException(status_code=400, detail="Запись слишком короткая или длинная")
         try:
-            mime = audio_mime(audio.content_type or "", audio.filename or "")
+            mime = audio_mime(audio.content_type or "", audio.filename or "", raw)
             filename = "phrase." + mime.split("/")[-1]
-            text = await asyncio.wait_for(transcribe(raw, filename, mime, lang[:16]), timeout=9 if mode == "call" else 12)
+            tag = lang[:16] if speech_language(lang[:16]) else language
+            text = await asyncio.wait_for(transcribe(raw, filename, mime, tag), timeout=9 if mode == "call" else 12)
         except asyncio.TimeoutError:
             raise HTTPException(504, "Распознавание заняло слишком много времени. Ответь текстом.")
         except ServiceError as error:

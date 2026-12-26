@@ -134,3 +134,51 @@ def test_interrupted_listener_does_not_cancel_another(tmp_path, monkeypatch):
     asyncio.run(exercise())
     assert calls == ["Same scene"]
     assert not list(tmp_path.glob("*.part"))
+
+
+def test_speaker_choices_are_allowlisted_and_cached_separately(client, tmp_path, monkeypatch):
+    from app import tts
+
+    monkeypatch.setenv("TTS_DIR", str(tmp_path))
+    for tag in ("en-GB", "en-US", "fr", "es", "de", "it", "zh", "ru"):
+        assert voice_for(tag, "male") != voice_for(tag, "female")
+        assert voice_for(tag, "male").startswith(tag[:2] + "-")
+        assert tts.file_for("same", tag, "male") != tts.file_for("same", tag, "female")
+    assert voice_for("en_GB", "male") == "en-GB-RyanNeural"
+    assert voice_for("cmn", "male") == voice_for("zh", "male")
+
+    calls = []
+
+    async def synthesize(text, voice, path):
+        calls.append(voice)
+        path.write_bytes(voice.encode() * 32)
+
+    monkeypatch.setattr(tts, "synthesize", synthesize)
+    params = {"text": "Good morning", "lang": "en-GB"}
+    default = client.get("/api/tts", params=params)
+    alternate = client.get("/api/tts", params={**params, "voice": "male"})
+    assert default.is_success and alternate.is_success and alternate.content != default.content
+    assert client.get("/api/tts", params={**params, "voice": "female"}).content == default.content
+    assert client.get("/api/tts", params={**params, "voice": "arbitrary"}).status_code == 422
+    assert calls == ["en-GB-SoniaNeural", "en-GB-RyanNeural"]
+
+
+def test_private_dialogue_uses_conversational_pace(monkeypatch):
+    from app import tts
+
+    events = []
+
+    class Voice:
+        def __init__(self, text, voice, rate):
+            events.append((voice, rate))
+
+        async def stream(self):
+            yield {"type": "audio", "data": b"test"}
+
+    monkeypatch.setattr("edge_tts.Communicate", Voice)
+
+    async def read():
+        return [chunk async for chunk in tts.call_audio("Bonjour", "fr", "male")]
+
+    assert asyncio.run(read()) == [b"test"]
+    assert events == [("fr-FR-HenriNeural", "+0%")]

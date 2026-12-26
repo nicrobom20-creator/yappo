@@ -87,6 +87,9 @@ def test_speech_accepts_both_modes_and_reports_timeouts(client, monkeypatch):
     r = client.post("/api/speech", files=files, data={"lang":"en-US", "mode":"call"})
     assert r.status_code == 504
     assert calls == [(400, "audio/webm", "en-US")]*3
+    for data in ({}, {"lang": "not-a-language"}):
+        assert client.post("/api/speech", files=files, data=data).is_success
+        assert calls[-1] == (400, "audio/webm", "en")
     assert client.get("/api/me").json()["usage"]["call_seconds"] == 0
 
 

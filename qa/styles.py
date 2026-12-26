@@ -12,7 +12,7 @@ def run(browser):
     errors, requests = [], []
     p.on("pageerror", lambda exc: errors.append(str(exc)))
     p.route("https://*/**", lambda r: r.abort())
-    p.route("**/api/tts*",lambda r: (requests.append(r.request.url), r.fulfill(body=tone(1), content_type="audio/wav"))[-1])
+    p.route("**/api/tts*",lambda r: (requests.append(r.request), r.fulfill(body=tone(1), content_type="audio/wav"))[-1])
     p.add_init_script('localStorage.setItem("yappo_muted","1")')
 
     def hit(label):
@@ -63,11 +63,35 @@ def run(browser):
     hit("1,1×")
     hit("Послушать пример")
     p.wait_for_function("() => document.querySelector('.voice-sample').innerText.includes('Остановить')")
-    assert "lang=en-US" in requests[-1]
+    assert requests[-1].method == "POST" and requests[-1].post_data_json["lang"] == "en-US"
+    assert requests[-1].post_data_json["voice"] == "female"
+    hit("Мужской")
     hit("Британский")
     hit("Послушать пример")
     p.wait_for_function("() => document.querySelector('.voice-sample').innerText.includes('Остановить')")
-    assert "lang=en-GB" in requests[-1]
+    assert requests[-1].method == "POST" and requests[-1].post_data_json["lang"] == "en-GB"
+    assert requests[-1].post_data_json["voice"] == "male"
+    assert requests[-1].url.endswith("/api/tts?stream=1")
+    p.reload()
+    expect(p.get_by_role("button", name="Мужской", exact=True)).to_have_attribute("aria-pressed","true")
+    p.set_viewport_size({"width":320,"height":530})
+    p.wait_for_function("() => innerWidth === 320")
+    p.evaluate("document.fonts.ready")
+    assert p.locator(".speaker-choice button").evaluate_all(
+        "bs=>bs.length===3 && bs.every(b=>b.scrollWidth<=b.clientWidth && b.offsetHeight>=44)")
+    # A default device voice must never masquerade as the chosen preview.
+    p.evaluate("""() => {
+        window.systemReads=0;
+        Object.defineProperty(window,"speechSynthesis",{value:{
+            getVoices:()=>[{lang:"en-GB",localService:true}],
+            speak:()=>window.systemReads++, cancel(){}
+        }});
+    }""")
+    p.route("**/api/tts*",lambda r:r.fulfill(status=503,body=""),times=1)
+    hit("Послушать пример")
+    expect(p.get_by_text("Повторить попытку",exact=True)).to_be_visible()
+    assert p.evaluate("systemReads") == 0
+    p.set_viewport_size({"width":390,"height":844})
     steps = [
         dict(type="vocab", word="Hello",translation="Здравствуйте", example="Hello!"),
         dict(type="gap", prompt="My name ____ Anna.",ru="Меня зовут Анна.",options=["is","are","am","be"],answer=0),

@@ -1,9 +1,9 @@
 // MediaSource can start playing before the last MP3 frame arrives. WebViews
 // without the MPEG parser use the same private POST and play a complete Blob.
-export async function callAudio(text: string, lang: string, signal: AbortSignal) {
+export async function callAudio(text: string, lang: string, voice: "female" | "male", signal: AbortSignal) {
   const base = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
   const response = await fetch(base + "/api/tts?stream=1", {
-    method: "POST", signal, body: JSON.stringify({ text, lang }), cache: "no-store",
+    method: "POST", signal, body: JSON.stringify({ text, lang, voice }), cache: "no-store",
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + localStorage.getItem("yappo_token") }
   });
   if (!response.ok) throw new Error("audio");

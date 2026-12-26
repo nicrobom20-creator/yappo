@@ -36,16 +36,21 @@ def check(browser):
           osc.connect(gain); gain.connect(dest);
           const now = ctx.currentTime;
           gain.gain.value = 0;
-          for (const [t,v] of [[.12,.013],[.5,0],[1,.013],[1.45,0]])
+          // A prominent first syllable, half-second pause and a much softer
+          // second syllable. The old gate stopped before the second one ended.
+          for (const [t,v] of [[.12,.075],[.5,0],[1,.003],[1.85,0]])
             gain.gain.setValueAtTime(v,now+t);
-          osc.start(); osc.stop(now + 1.45);
+          osc.start(); osc.stop(now + 1.85);
           window.track = dest.stream.getAudioTracks()[0];
           window.started = performance.now();
           return dest.stream;
         };
         const send = window.fetch;
         window.fetch = (...args) => {
-          if (String(args[0]).endsWith('/api/speech')) window.uploadAt = performance.now();
+          if (String(args[0]).endsWith('/api/speech')) {
+            if (!window.uploadAt) window.firstClip = args[1].body.get('audio');
+            window.uploadAt = performance.now();
+          }
           return send(...args);
         };
     """)
@@ -60,7 +65,16 @@ def check(browser):
     p.wait_for_function("() => document.querySelector('.mic-level')?.style.transform !== 'scale(1)' && !!document.querySelector('.mic-level')")
     expect(p.locator('[role=status]').filter(has_text="Good morning")).to_be_visible()
     duration = p.evaluate("window.uploadAt - window.started")
-    assert 2180 <= duration < 4200, duration
+    assert 2550 <= duration < 4400, duration
+    # Inspect the actual encoded signal in the last 200 ms of the second
+    # syllable. The mock transcript by itself cannot detect a cut-off clip.
+    tail = p.evaluate("""async () => {
+        const ctx = new OfflineAudioContext(1,1,16000);
+        const clip = await ctx.decodeAudioData(await firstClip.arrayBuffer());
+        const data = clip.getChannelData(0).slice(1.6*clip.sampleRate, 1.8*clip.sampleRate);
+        return Math.sqrt(data.reduce((s,n)=>s+n*n,0) / data.length);
+    }""")
+    assert tail and tail > .0008, tail
     assert len(uploads) == 1 and uploads[0] > 600 and p.evaluate('track.readyState === "ended"')
     assert not errors, errors
     print("PASS interrupt TTS, soft signal, pause, auto-stop, release, upload after", round(duration), "ms")

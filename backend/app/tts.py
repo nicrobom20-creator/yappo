@@ -5,11 +5,14 @@ import hashlib
 import logging
 import os
 from pathlib import Path
+from typing import Literal
 
 logger = logging.getLogger("yappo.tts")
 
-# Learner pace is baked into the file. The slow button plays the same file at 0.75x.
-LEARNER_RATE = "-12%"
+# Keep lessons slightly slower than conversations. Slow replay is controlled by the player.
+LEARNER_RATE = "-5%"
+DIALOGUE_RATE = "+0%"
+VoiceProfile = Literal["female", "male"]
 
 VOICES = {
     "en": "en-US-JennyNeural",
@@ -22,14 +25,26 @@ VOICES = {
 }
 
 
-def voice_for(lang: str) -> str:
+MALE_VOICES = {
+    "en": "en-US-GuyNeural",
+    "fr": "fr-FR-HenriNeural",
+    "es": "es-ES-AlvaroNeural",
+    "de": "de-DE-ConradNeural",
+    "zh": "zh-CN-YunxiNeural",
+    "it": "it-IT-DiegoNeural",
+    "ru": "ru-RU-DmitryNeural",
+}
+
+
+def voice_for(lang: str, profile: VoiceProfile = "female") -> str:
     raw = (lang or "en").strip().lower().replace("_", "-")
     if raw == "en-gb":
-        return "en-GB-SoniaNeural"
+        return "en-GB-RyanNeural" if profile == "male" else "en-GB-SoniaNeural"
     prefix = raw.split("-", 1)[0]
     if prefix == "cmn":
         prefix = "zh"
-    return VOICES.get(prefix, VOICES["en"])
+    choices = MALE_VOICES if profile == "male" else VOICES
+    return choices.get(prefix, choices["en"])
 
 
 def _writable(path: Path) -> bool:
@@ -57,8 +72,8 @@ def cache_dir() -> Path:
     return local
 
 
-def file_for(text: str, lang: str) -> Path:
-    voice = voice_for(lang)
+def file_for(text: str, lang: str, profile: VoiceProfile = "female") -> Path:
+    voice = voice_for(lang, profile)
     digest = hashlib.sha256(f"{voice}\n{LEARNER_RATE}\n{text.strip()}".encode()).hexdigest()[:24]
     return cache_dir() / f"{digest}.mp3"
 
@@ -119,13 +134,13 @@ def evict_cache(folder: Path | None = None, keep: Path | None = None) -> None:
         total -= size
 
 
-def audio_ready(text: str, lang: str) -> bool:
+def audio_ready(text: str, lang: str, profile: VoiceProfile = "female") -> bool:
     clean = " ".join((text or "").split())
     if not clean:
         return False
     if len(clean) > 280:
         clean = clean[:280]
-    return _ready(file_for(clean, lang))
+    return _ready(file_for(clean, lang, profile))
 
 
 async def _build(path: Path, text: str, voice: str) -> Path:
@@ -170,13 +185,13 @@ def _finished(key: str, task: asyncio.Task) -> None:
         task.exception()  # All waiting clients might already have disconnected.
 
 
-async def ensure_audio(text: str, lang: str) -> Path:
+async def ensure_audio(text: str, lang: str, profile: VoiceProfile = "female") -> Path:
     clean = " ".join((text or "").split())
     if not clean:
         raise ValueError("empty")
     if len(clean) > 280:
         clean = clean[:280]
-    path = file_for(clean, lang)
+    path = file_for(clean, lang, profile)
     if _ready(path):
         note_use(path)
         return path
@@ -187,18 +202,18 @@ async def ensure_audio(text: str, lang: str) -> Path:
             return path
         task = _inflight.get(key)
         if task is None:
-            task = asyncio.create_task(_cached_build(path, clean, voice_for(lang)))
+            task = asyncio.create_task(_cached_build(path, clean, voice_for(lang, profile)))
             _inflight[key] = task
             task.add_done_callback(lambda finished: _finished(key, finished))
     # A user switching scenes must not cancel another learner's audio.
     return await asyncio.shield(task)
 
 
-async def call_audio(text: str, lang: str):
+async def call_audio(text: str, lang: str, profile: VoiceProfile = "female"):
     """Private, non-persistent stream. No transcript in URLs, files or exception logs."""
     import edge_tts
 
-    voice = edge_tts.Communicate(text, voice_for(lang), rate=LEARNER_RATE)
+    voice = edge_tts.Communicate(text, voice_for(lang, profile), rate=DIALOGUE_RATE)
     try:
         async with asyncio.timeout(12):
             async for event in voice.stream():

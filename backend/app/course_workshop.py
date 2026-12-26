@@ -13,6 +13,12 @@ TOPICS = [
     ("weekend", "Выходной", "Предложи прогулку и договорись о месте", "Хочешь прогуляться?", "Встретимся у парка?"),
 ]
 
+
+def daily_topic_index(day) -> int:
+    """The practice and its Telegram invitation use the same local calendar day."""
+    return day.toordinal() % len(TOPICS)
+
+
 # Opening, learner turn, reply, follow-up, closing, teaching note.
 DIALOGUES = {
     "it": [
@@ -98,7 +104,7 @@ PASSPORT = {
 # are also usable without audio in the server-graded comprehension check.
 # Goals for both turns, line to read, decision, options, feedback.
 DECISIONS = {
-    "gate": ("Найди выход № 5.", "Теперь уточни время посадки.", "closing",
+    "gate": ("Спроси, где выход № 5.", "Теперь уточни время посадки.", "closing",
              "Сейчас 14:10. Когда начнётся посадка?", ("В 14:30", "В 14:20", "В 14:50"),
              "Посадка через двадцать минут. Прибавь их к 14:10."),
     "room": ("Узнай, входит ли завтрак в цену.", "Уточни, до какого часа подают завтрак.", "closing",

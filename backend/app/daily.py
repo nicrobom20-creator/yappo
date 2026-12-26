@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.clock import naive_utc
-from app.course_workshop import DIALOGUES, TOPICS
+from app.course_workshop import DIALOGUES, TOPICS, daily_topic_index
 from app.locking import locked_row
 from app.models import DailyPractice, StudyCheck, UsageDay, User, XpEvent
 from app.phrase_bank import BANK
@@ -36,7 +36,7 @@ def daily_tasks(language: str, today) -> list[dict]:
         item = bank[(day * 2 + offset) % len(bank)]
         pool = [row["say"] for row in bank if row["ru"] != item["ru"]]
         choice(item["ru"], item["say"], pool, item.get("hint", ""))
-    index = day % len(TOPICS)
+    index = daily_topic_index(today)
     slug, title, _, question, follow_up = TOPICS[index]
     scripts = DIALOGUES[language]
     opening, model, reply, follow, closing, note = scripts[index]
@@ -122,7 +122,7 @@ def daily_payload(user, now: datetime | None = None, *, session: Session | None 
             task.pop(field, None)
         SystemRandom().shuffle(task.get("options") or task["parts"])
     return dict(minutes=2, counts_toward_streak=True, uses_free_limit=False, tasks=tasks,
-                language=user.language, topic=TOPICS[today.toordinal() % len(TOPICS)][1])
+                language=user.language, topic=TOPICS[daily_topic_index(today)][1])
 
 
 def finish_daily(session: Session, user, answers: dict | None, now: datetime | None = None) -> dict:
@@ -166,5 +166,5 @@ def finish_daily(session: Session, user, answers: dict | None, now: datetime | N
     session.commit()
     return dict(correct=correct, total=len(tasks), xp=gained, counted_for_streak=passed or already is not None,
                 lessons_today=lessons or 0, used_free_lesson=False, review=review,
-                next_topic=TOPICS[(today.toordinal() + 1) % len(TOPICS)][1],
+                next_topic=TOPICS[daily_topic_index(today + timedelta(days=1))][1],
                 scene=tasks[-1]["scene"], user=serialize_user(session, user, now_n))

@@ -189,14 +189,30 @@ def test_release_status_requires_verified_webhook(client, monkeypatch):
     from unittest.mock import AsyncMock
     from app import main, bot
     settings = SimpleNamespace(public_base_url="https://example.test", webapp_url="https://example.test",
-                               bot_mode="webhook", app_secret="test-secret")
+                               bot_mode="webhook", app_secret="test-secret", bot_username="@YappoLang_Bot")
     monkeypatch.setattr(main, "get_settings", lambda: settings)
     fake = AsyncMock()
-    fake.get_webhook_info.return_value = SimpleNamespace(url="https://example.test/webhooks/telegram")
+    fake.me.return_value = SimpleNamespace(username="yappolang_bot")
+    fake.get_webhook_info.return_value = SimpleNamespace(url="https://example.test/webhooks/telegram",
+                                                        allowed_updates=None)
     fake.set_my_commands.side_effect = RuntimeError("menu unavailable")
     monkeypatch.setattr(bot, "get_bot", lambda: fake)
     monkeypatch.setenv("RENDER_GIT_COMMIT", "a" * 40)
     assert not client.get("/ready").json()["webhook_verified"]
     asyncio.run(main._configure_bot(client.app))
     fake.set_webhook.assert_awaited_once()
+    args = fake.set_webhook.await_args.kwargs
+    assert set(args["allowed_updates"]) >= {"message", "callback_query", "pre_checkout_query"}
+    assert args["drop_pending_updates"] is False
     assert client.get("/ready").json() == {"ok": True, "release": "a" * 12, "webhook_verified": True}
+
+    fake.get_webhook_info.return_value.allowed_updates = ["callback_query", "pre_checkout_query"]
+    monkeypatch.setattr(main.asyncio, "sleep", AsyncMock())
+    asyncio.run(main._configure_bot(client.app))
+    assert not client.get("/ready").json()["webhook_verified"]
+
+    fake.set_webhook.reset_mock()
+    fake.me.return_value = SimpleNamespace(username="another_bot")
+    asyncio.run(main._configure_bot(client.app))
+    fake.set_webhook.assert_not_awaited()
+    assert not client.get("/ready").json()["webhook_verified"]

@@ -238,14 +238,15 @@ def test_menu_button_and_start_keyboard_require_https(monkeypatch):
     assert menu_button("http://localhost:5173") is None
     keyboard = open_keyboard()
     labels = [button.text for row in keyboard.inline_keyboard for button in row]
-    assert labels[0] == "Открыть Yappo"
-    assert "Тарифы" in labels
-    assert "Политика конфиденциальности" in labels
-    assert "Пользовательское соглашение" in labels
-    assert "Поддержка" in labels
-    assert any("Stars" in label for label in labels)
-    assert all("СБП" not in label for label in labels)
-    assert keyboard.inline_keyboard[0][0].web_app is not None
+    assert labels == ["Открыть Yappo"]
+    assert keyboard.inline_keyboard[0][0].web_app.url == button.web_app.url
+    from app.bot import PUBLIC_COMMANDS, offer_keyboard
+
+    commands = {c.command for c in PUBLIC_COMMANDS}
+    assert {"pricing", "privacy", "terms", "support", "premium", "paysupport"} <= commands
+    offers = [btn.text for row in offer_keyboard().inline_keyboard for btn in row]
+    assert any("Stars" in label for label in offers)
+    assert all("СБП" not in label for label in offers)
     from app.bot import pricing_text
 
     text = pricing_text()

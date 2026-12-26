@@ -35,3 +35,14 @@ assert.equal(end(ms => ms <= 600 ? .04 : .013), 1550);
 assert.equal(end(ms => ms <= 600 ? .04 : ms < 1350 ? .013 : ms < 1750 ? .04 : .013), 2650);
 assert.equal(end(ms => ms <= 600 ? .04 : ms % 100 ? .018 : .009), undefined);
 assert.equal(end(ms => ms <= 600 ? .04 : ms < 800 ? undefined : .013), undefined);
+
+// Quiet voices on a low-gain phone need a lower gate after a quiet lead-in.
+assert.equal(end(ms => ms < 150 || ms > 650 ? .0003 : .0018), 1600);
+assert.equal(end(ms => ms <= 700 ? .0022 : .0002), undefined); // steady low hum
+assert.equal(end(ms => ms === 350 ? 0 : ms <= 700 ? .0022 : 0), undefined); // one dropout
+assert.equal(end(ms => ms < 150 ? .0003 : ms < 750 ? undefined : ms <= 1400 ? .0022 : 0), undefined);
+// A quieter continuation must survive both a pause and the earlier peak.
+const trailing = (ms: number) => ms <= 650 ? .08 : ms < 1100 || ms > 2200 ? .00025 : .0021;
+assert.equal(end(trailing), 3150);
+assert.equal(callEnd(trailing), 3050);
+assert.equal(end(ms => ms <= 500 ? .08 : ms < 700 || ms > 2200 ? .0004 : ms % 100 ? .0022 : .0046), 3150);
