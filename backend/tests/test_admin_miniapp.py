@@ -129,6 +129,36 @@ def test_publish_uses_the_admin_bot_and_is_logged(client, monkeypatch):
     assert denied.json()["detail"] == "Нет доступа"
 
 
+def test_only_owner_can_read_application_and_only_password_status(client, monkeypatch):
+    from app.db import SessionLocal
+    from app.models import Admin, Partner
+
+    cfg = get_settings()
+    monkeypatch.setattr(cfg, "owner_telegram_id", 551155)
+    monkeypatch.setattr(cfg, "admin_bot_token", ADMIN)
+    with SessionLocal() as db:
+        db.add(Admin(telegram_id=551156))
+        author = User(telegram_id=551157, referral_code="applicant")
+        db.add(author)
+        db.flush()
+        db.add(Partner(user_id=author.id, channel="English", email="private@example.test",
+                       password_hash="never-return-this", status="pending"))
+        db.commit()
+
+    def partner_queue(tg):
+        auth = client.post("/api/auth/admin", json={"init_data": signed_init(user_id=tg, token=ADMIN)})
+        assert auth.is_success
+        return client.get("/api/admin/partners", headers={"Authorization": "Bearer " + auth.json()["token"]})
+
+    staff = partner_queue(551156)
+    assert staff.status_code == 403 and "private@example.test" not in staff.text
+    owner = partner_queue(551155)
+    assert owner.is_success
+    row, = owner.json()["partners"]
+    assert row["password_set"] is True and row["email"] == "private@example.test"
+    assert "password_hash" not in owner.text and "never-return-this" not in owner.text
+
+
 def test_mail_check_limited_to_owner_and_only_configured_sender(client, monkeypatch):
     from app import partner_mail
     from app.models import Admin, AuditEntry
@@ -155,7 +185,8 @@ def test_mail_check_limited_to_owner_and_only_configured_sender(client, monkeypa
     assert client.get(path, headers=helper).status_code == 403
     assert client.post(path + "/test", headers=helper).status_code == 403
     info = client.get(path, headers=owner)
-    assert info.json() == {"configured": True, "provider": "Gmail API", "mask": "p•••@example.test"}
+    assert info.json() == {"configured": True, "provider": "Gmail API", "mask": "p•••@example.test",
+                           "verification_enabled": False}
     assert not out
     for _ in range(3):
         assert client.post(path + "/test", headers=owner, json={"to": "other@example.test"}).is_success

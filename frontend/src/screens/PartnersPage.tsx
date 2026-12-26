@@ -233,7 +233,8 @@ export function PartnersPage() {
         : page === "payouts" ? <Payouts profile={profile} update={mergePayout} onFlash={flash} />
         : page === "promo" ? telegram ? <p>Промокоды доступны при входе по почте или телефону.</p> : <PromoCodes onFlash={flash} />
         : <Dashboard dash={profile} update={setProfile} telegram={telegram} onFlash={flash} />}
-      {!verify && telegram && active && profile.email && !profile.email_verified && profile.smtp && page === "dashboard" &&
+      {!verify && telegram && active && contact?.email_verification_required !== false &&
+        profile.email && !profile.email_verified && profile.smtp && page === "dashboard" &&
         <details><summary>Подтвердить почту для восстановления доступа</summary>{verification}</details>}
       <footer><span>Yappo · Партнёрам</span><a href="https://t.me/vraelstudio">Поддержка <ArrowUpRightIcon /></a></footer>
     </main>}

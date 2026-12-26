@@ -6,7 +6,8 @@ type Snapshot = {
   summary: { active: number; pending: number; revenue: string; owed: string; held: string; payout_requests: number };
   rules: { share: string; hold_days: number; min_payout: string; stars_fee_rate: string; rollypay_fee_rate: string };
   partners: {
-    email: string; email_verified: boolean; email_verification_required?: boolean; channel_url: string; application_number: number; promotion: string;
+    email: string; email_verified: boolean; email_verification_required?: boolean; password_set?: boolean;
+    channel_url: string; application_number: number; promotion: string;
     applicant: string; contact_telegram_id?: number | null; public_id: string; telegram_id: number | null; submitted_at: string;
     id: number; channel: string; username: string; audience: number; audience_tier?: string; tier?: string; status: string; frozen: boolean;
     fraud_note: string; signups: number; purchases: number; revenue: string; owed: string; held: string; method: string; mask: string;
@@ -159,6 +160,7 @@ export function AdminPartners({ notify }: { notify: (message: string) => void })
               {row.contact_telegram_id && <p>Телефон подтверждён · Telegram ID контакта {row.contact_telegram_id}</p>}
               <p>{row.public_id}</p>
               {row.email && <><p><bdi>{row.email}</bdi></p><p>{row.email_verified ? "Почта подтверждена" : row.email_verification_required ? "Ждём код из письма. После проверки можно одобрить заявку." : "Почта не подтверждена"}</p></>}
+              {typeof row.password_set === "boolean" && <p>{row.password_set ? "Пароль задан" : "Пароль не задан"}</p>}
               <strong>Как планирует продвигать Yappo</strong>
               <p><bdi>{row.promotion || "Не указано"}</bdi></p>
             </details>

@@ -396,9 +396,10 @@ async def _configure_bot(app: FastAPI) -> None:
 _admin_poll: asyncio.Task | None = None
 
 
-async def _configure_admin_bot() -> None:
+async def _configure_admin_bot(app: FastAPI) -> None:
     """Private admin bot. Webhook when the public URL is https, otherwise polling."""
     global _admin_poll
+    app.state.admin_webhook_verified = False
     settings = get_settings()
     if not settings.admin_bot_token or __import__("os").environ.get("YAPPO_TESTING"):
         return
@@ -425,6 +426,7 @@ async def _configure_admin_bot() -> None:
                     await bot.set_webhook(url, secret_token=token, allowed_updates=required, drop_pending_updates=False)
                     info = await bot.get_webhook_info()
                     if info.url == url and (not info.allowed_updates or set(required) <= set(info.allowed_updates)):
+                        app.state.admin_webhook_verified = True
                         logger.info("admin webhook and update types verified")
                         break
                     logger.warning("admin webhook URL or subscription did not match")
@@ -553,6 +555,7 @@ async def lifespan(app: FastAPI):
     tasks = []
     testing = __import__("os").environ.get("YAPPO_TESTING")
     app.state.webhook_verified = False
+    app.state.admin_webhook_verified = False
     app.state.partners_username = None
     app.state.partners_menu_verified = False
     app.state.partners_bot = None
@@ -561,7 +564,7 @@ async def lifespan(app: FastAPI):
     if settings.bot_token and not testing:
         tasks.extend([asyncio.create_task(_configure_bot(app)), asyncio.create_task(_reminder_loop(stop))])
     if not testing:
-        tasks.extend([asyncio.create_task(_configure_admin_bot()), asyncio.create_task(_payment_loop(stop)),
+        tasks.extend([asyncio.create_task(_configure_admin_bot(app)), asyncio.create_task(_payment_loop(stop)),
                       asyncio.create_task(_premium_reminder_loop(stop))])
     try:
         async with voice_pool() as client:
@@ -643,7 +646,9 @@ def create_app() -> FastAPI:
             raise HTTPException(503, "Клиент ещё не собран")
         revision = os.getenv("RENDER_GIT_COMMIT", "")
         return {"ok": True, "release": revision[:12] if re.fullmatch(r"[a-f0-9]{40}", revision) else "",
-                "webhook_verified": getattr(app.state, "webhook_verified", False)}
+                "webhook_verified": getattr(app.state, "webhook_verified", False),
+                "admin_webhook_verified": getattr(app.state, "admin_webhook_verified", False),
+                "partner_email_verification_required": settings.partner_require_verified_email}
 
     def allow_private_voice(request: Request, user_id: int) -> bool:
         from app import ratelimit
@@ -2098,7 +2103,7 @@ def create_app() -> FastAPI:
     @app.get("/api/admin/mail")
     def admin_mail(_owner: Access = Depends(owner_only)):
         from app.partner_mail import mail_status
-        return mail_status()
+        return {**mail_status(), "verification_enabled": get_settings().partner_require_verified_email}
 
     @app.post("/api/admin/mail/test")
     def admin_mail_test(owner: Access = Depends(owner_only), session: Session = Depends(get_session)):

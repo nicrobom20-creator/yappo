@@ -44,7 +44,7 @@ export function Money({stats, owner, people}: {stats: Stats; owner: boolean; peo
 }
 
 function Sender({onTest}: {onTest: () => void}) {
-  const box = useRead<{configured: boolean; provider: string; mask: string}>("/api/admin/mail");
+  const box = useRead<{configured: boolean; provider: string; mask: string; verification_enabled: boolean}>("/api/admin/mail");
   const [busy, lock] = useState(false);
   const [result, set] = useState("");
   async function send() {
@@ -61,6 +61,7 @@ function Sender({onTest}: {onTest: () => void}) {
     <h2>Почта партнёров</h2>
     {box.state}
     {box.data && <div className="adm-entry">
+      {box.data.verification_enabled === false && <small>Заявки сразу поступают на проверку. Код из письма не требуется.</small>}
       {box.data.configured ? <>
         <strong>{box.data.provider} · {box.data.mask}</strong>
         <small>Тест придёт только на адрес отправителя.</small>
@@ -70,7 +71,7 @@ function Sender({onTest}: {onTest: () => void}) {
         {result && <p role="status">{result}</p>}
       </> : <>
         <strong>Отправитель не настроен</strong>
-        <small>Добавьте настройки Gmail API на сервере. Новые партнёры пока не смогут подтвердить почту.</small>
+        {box.data.verification_enabled && <small>Настройте отправителя, чтобы партнёры могли получить код.</small>}
       </>}
     </div>}
   </section>;

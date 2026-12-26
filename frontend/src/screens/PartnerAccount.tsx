@@ -10,10 +10,16 @@ import { Orbit } from "../partners/Orbit";
 import { MailDelivery, message, Offer, partnerApi, Profile } from "../partners/api";
 import { TelegramWidget } from "../partners/Landing";
 
+// Only infer the old verification policy for servers that omit the flag.
+function emailVerification(profile: Profile) {
+  return profile.email_verification_required ??
+    Boolean(profile.email && !profile.email_verified && profile.smtp !== false);
+}
+
 export function needsVerify(profile: Profile | null, telegram: boolean) {
   if (!profile) return false;
   if (profile.email_verification_required) return true;
-  const email = Boolean(profile.email && !profile.email_verified && profile.smtp !== false);
+  const email = emailVerification(profile);
   // Existing Telegram accounts keep access. Phone confirmation is for legacy web logins only.
   if (telegram) return profile.status === "pending" && profile.has_credentials && email;
   return email || Boolean(profile.phone && !profile.phone_verified);
@@ -157,6 +163,8 @@ export function AuthPanel({ mode, offer, note, onNote, onDone }: {
   const [busy, setBusy] = useState(false);
   const [resetSent, setResetSent] = useState(false);
   const [phoneLink, setPhoneLink] = useState("");
+  const emailUnavailable = mode === "forgot" && !resetSent && offer?.smtp === false;
+  const blockEmailRequest = mode === "forgot" && !resetSent && login.includes("@") && (!offer || emailUnavailable);
 
   if (mode === "register") return <div>
     {note && <p role="alert">{note}</p>}
@@ -169,7 +177,7 @@ export function AuthPanel({ mode, offer, note, onNote, onDone }: {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || blockEmailRequest) return;
     const password = new FormData(event.currentTarget).get("password");
     setBusy(true);
     onNote("");
@@ -183,7 +191,8 @@ export function AuthPanel({ mode, offer, note, onNote, onDone }: {
         const data = await partnerApi<{ need: string; link?: string }>("/api/partners/password/forgot", { method: "POST", body: JSON.stringify({ login }) });
         setResetSent(true);
         setPhoneLink(data.link || "");
-        onNote(data.need === "phone" ? "Откройте бота и отправьте номер. Код придёт в Telegram." : "Если кабинет есть, код уже ушёл на почту.");
+        onNote(data.need === "phone" ? "Откройте бота и отправьте номер. Код придёт в Telegram."
+          : "Если для этого адреса доступно восстановление, проверьте входящие и спам.");
         return;
       }
       await partnerApi("/api/partners/password/reset", { method: "POST", body: JSON.stringify({ login, code, password }) });
@@ -202,8 +211,19 @@ export function AuthPanel({ mode, offer, note, onNote, onDone }: {
     <h1>{mode === "login" ? "Вход в кабинет" : "Новый пароль"}</h1>
     <label className="p-control">Почта или телефон
       <input className="p-field" placeholder="Почта или телефон" value={login} required
-        onChange={event => setLogin(event.target.value)} autoComplete="username" autoCapitalize="none" />
+        onChange={event => {
+          setLogin(event.target.value);
+          if (resetSent) {
+            setResetSent(false);
+            setCode("");
+            setPhoneLink("");
+            onNote("");
+          }
+        }} autoComplete="username" autoCapitalize="none" />
     </label>
+    {emailUnavailable && <p className="p-muted" role="status">Восстановление по почте временно недоступно.
+      {" "}Если к кабинету привязан телефон, введите его номер. Для восстановления по почте
+      {" "}<a href="https://t.me/vraelstudio">напишите в поддержку</a>.</p>}
     {(mode === "login" || resetSent) && <PasswordField current={mode === "login"} label={mode === "login" ? "Пароль" : "Новый пароль"} />}
     {mode === "forgot" && resetSent && (
       <input className="p-field" aria-label="Код из письма или Telegram" required autoComplete="one-time-code"
@@ -211,7 +231,7 @@ export function AuthPanel({ mode, offer, note, onNote, onDone }: {
     )}
     {phoneLink && <p><a className="p-tg" href={phoneLink}>Открыть бота и отправить номер</a></p>}
     {note && <p role="status" className="p-muted">{note}</p>}
-    <button disabled={busy} className="p-btn" type="submit">{mode === "login" ? "Войти" : resetSent ? "Сохранить пароль" : "Прислать код"}</button>
+    <button disabled={busy || blockEmailRequest} className="p-btn" type="submit">{mode === "login" ? "Войти" : resetSent ? "Сохранить пароль" : "Прислать код"}</button>
     <p className="p-muted">{mode === "login"
       ? <><Link to="/partners/forgot">Забыли пароль?</Link> · <Link to="/partners/register">Регистрация</Link></>
       : <Link to="/partners/login">Вернуться ко входу</Link>}</p>
@@ -225,8 +245,7 @@ export function VerifyBox({ profile, link, onVerified, onLink }: {
   onVerified: () => void;
   onLink: (value: string) => void;
 }) {
-  const email = Boolean(profile.email_verification_required ||
-    (profile.email && !profile.email_verified && profile.smtp !== false));
+  const email = emailVerification(profile);
   const [code, setCode] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const locked = useRef(false);

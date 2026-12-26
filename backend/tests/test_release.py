@@ -204,7 +204,10 @@ def test_release_status_requires_verified_webhook(client, monkeypatch):
     args = fake.set_webhook.await_args.kwargs
     assert set(args["allowed_updates"]) >= {"message", "callback_query", "pre_checkout_query"}
     assert args["drop_pending_updates"] is False
-    assert client.get("/ready").json() == {"ok": True, "release": "a" * 12, "webhook_verified": True}
+    assert client.get("/ready").json() == {
+        "ok": True, "release": "a" * 12, "webhook_verified": True,
+        "admin_webhook_verified": False, "partner_email_verification_required": False,
+    }
 
     fake.get_webhook_info.return_value.allowed_updates = ["callback_query", "pre_checkout_query"]
     monkeypatch.setattr(main.asyncio, "sleep", AsyncMock())

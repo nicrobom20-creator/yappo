@@ -22,6 +22,7 @@ NEW_PASSWORD = "Another-Night-42"
 
 @pytest.fixture
 def messages(monkeypatch):
+    monkeypatch.setattr(get_settings(), "partner_require_verified_email", True)
     codes = iter(f"{i:06}" for i in range(20))
     mail, notices = [], []
     monkeypatch.setattr(partner_auth, "_new_code", lambda: next(codes))
@@ -245,3 +246,66 @@ def test_only_verified_applications_reach_owner_and_allow_approval(client, messa
         assert "Почта · подтверждена" in text and "pa:ok" in str(keyboard)
         partners.review_partner(session, partner.id, approve=True, actor=801, expected_version=1)
         assert session.query(PartnerLink).count() == 1
+
+
+@pytest.mark.parametrize("endpoint", ["/register", "/apply"])
+def test_direct_review_by_default_with_or_without_a_mail_provider(client, monkeypatch, endpoint):
+    from app.partner_review import render_application
+    from app.models import PartnerLink
+
+    assert get_settings().partner_require_verified_email is False
+    monkeypatch.setattr(partner_auth, "smtp_configured", lambda: endpoint == "/apply")
+    monkeypatch.setattr(partner_auth, "_new_code", lambda: pytest.fail("No code should be generated"))
+    monkeypatch.setattr(partner_auth, "send_email", lambda *_: pytest.fail("No email should be sent"))
+    reviews = []
+    monkeypatch.setattr(partners, "notify_application", lambda row, user, repeat=False:
+                        reviews.append((row.id, row.application_number, repeat)))
+    auth = _telegram() if endpoint == "/apply" else _form(client)
+    result = client.post(ROOT + endpoint, headers=auth, json=FORM)
+    assert result.is_success and result.json()["need"] == "review"
+    assert result.json()["email_verification_required"] is False
+    if endpoint == "/register":
+        auth = {"x-csrf-token": result.json()["csrf"]}
+    me = client.get(ROOT + "/me", headers=auth).json()
+    assert me["status"] == "pending" and me["email"] == FORM["email"].lower()
+    assert not me["email_verified"] and not me["email_verification_required"] and not me["resend_after"]
+    assert client.post(ROOT + "/resend", headers=auth).json() == {"ok": True}
+    assert client.post(ROOT + "/verify-email", headers=auth, json={"code": "123456"}).status_code == 400
+    assert client.post(ROOT + "/apply", headers=auth, json=FORM).is_success
+    assert len(reviews) == 1
+    with db.SessionLocal() as session:
+        p = session.scalar(select(Partner))
+        assert not p.code_hash and not p.code_expires and not p.require_verified_email
+        assert p.password_hash and p.password_hash != FORM["password"]
+        msg, keys = render_application(p, session.get(User, p.user_id))
+        assert "не подтверждена" in msg and "pa:ok" in str(keys) and FORM["password"] not in msg
+        snapshot = partners.admin_snapshot(session)
+        assert not snapshot["partners"][0]["email_verification_required"]
+        assert snapshot["partners"][0]["password_set"] is True and "Пароль задан" in msg
+        for value in (FORM["password"], p.password_hash, "password_hash"):
+            assert value not in str((msg, keys, snapshot, result.json(), me))
+        assert not session.scalar(select(PartnerLink.id))
+        partners.review_partner(session, p.id, approve=False, actor=801, expected_version=1)
+    assert client.post(ROOT + "/apply", headers=auth, json={"channel": "Second channel"}).is_success
+    assert reviews == [(p.id, 1, False), (p.id, 2, True)]
+    with db.SessionLocal() as session:
+        partners.review_partner(session, p.id, approve=True, actor=801, expected_version=2)
+        assert session.query(PartnerLink).count() == 1
+    assert client.post(ROOT + "/password/forgot", headers=_form(client), json={"login": FORM["email"]}).is_success
+    login = client.post(ROOT + "/login", headers=_form(client),
+                        json={"login": FORM["email"], "password": FORM["password"]})
+    assert login.is_success
+    assert client.get(ROOT + "/me").json()["status"] == "active"
+
+
+def test_pausing_verification_unblocks_a_pending_application_without_marking_it_verified(client, messages, monkeypatch):
+    auth = _telegram()
+    assert client.post(ROOT + "/apply", headers=auth, json=FORM).json()["email_verification_required"]
+    monkeypatch.setattr(get_settings(), "partner_require_verified_email", False)
+    me = client.get(ROOT + "/me", headers=auth).json()
+    assert not me["email_verified"] and not me["email_verification_required"] and not me["resend_after"]
+    with db.SessionLocal() as session:
+        item = partners.admin_snapshot(session)["partners"][0]
+        assert not item["email_verification_required"]
+        row = partners.review_partner(session, item["id"], approve=True, actor=801)
+        assert row.status == "active" and not row.email_verified

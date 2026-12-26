@@ -7,9 +7,9 @@ not, the local list still applies and registration continues.
 
 import hashlib
 import logging
+import math
 import re
 import secrets
-import math
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -181,9 +181,16 @@ def resend_after(partner: Partner) -> int:
     return max(0, min(RESEND_SECONDS, math.ceil((sent - naive_utc()).total_seconds() + RESEND_SECONDS)))
 
 
+def email_verification_required(partner: Partner) -> bool:
+    # Pausing the policy also unblocks pending applications. Re-enabling it
+    # never imposes a code on an account registered without one.
+    return bool(get_settings().partner_require_verified_email and partner.require_verified_email
+                and partner.status == "pending" and not partner.email_verified)
+
+
 def verification_state(partner: Partner) -> dict:
-    return {"email_verification_required": bool(partner.require_verified_email and not partner.email_verified),
-            "resend_after": resend_after(partner)}
+    required = email_verification_required(partner)
+    return {"email_verification_required": required, "resend_after": resend_after(partner) if required else 0}
 
 
 def _shadow_user(session: Session, name: str) -> User:
@@ -291,6 +298,7 @@ def submit_application(session: Session, user: User | None, *, channel: str, aud
             _fail(403, "Для новой заявки зарегистрируйте кабинет по почте или откройте бота в Telegram")
 
     # Run the password checks and hashing before obtaining database locks.
+    code = None
     set_credentials = existing is None or not has_credentials(existing)
     if set_credentials:
         email = normalize_email(email)
@@ -328,18 +336,21 @@ def submit_application(session: Session, user: User | None, *, channel: str, aud
             partner.email = email
             partner.password_hash = stored
             partner.email_verified = False
-            partner.require_verified_email = True
-            code = _arm_email_code(partner, "verify")
+            partner.require_verified_email = get_settings().partner_require_verified_email
+            if partner.require_verified_email:
+                code = _arm_email_code(partner, "verify")
+        elif not get_settings().partner_require_verified_email:
+            partner.require_verified_email = False
         session.commit()
     except IntegrityError:
         session.rollback()
         _fail(409, "Кабинет уже существует. Обновите страницу")
-    # Never solicit an approval for a new, unverified address. The owner can
-    # still see the pending entry in the private queue if the email is delayed.
-    if not partner.require_verified_email or partner.email_verified:
+    if not email_verification_required(partner):
         notify_application(partner, user, repeat=existing is not None)
-    delivery = _send_confirmation(session, partner, code) if set_credentials else {}
-    return partner, delivery
+        return partner, {"need": "review", **verification_state(partner)}
+    if code is not None:
+        return partner, _send_confirmation(session, partner, code)
+    return partner, verification_state(partner)
 
 
 def register_partner(session: Session, *, channel: str, password: str, email: str = "", phone: str = "",
@@ -353,17 +364,16 @@ def register_partner(session: Session, *, channel: str, password: str, email: st
 
 def confirm_email(session: Session, partner: Partner, code: str) -> None:
     partner = locked_row(session, Partner, Partner.id == partner.id)
-    if not partner or partner.contact_purpose not in ("", "verify") or not partner.email or partner.email_verified:
+    if (not partner or not email_verification_required(partner) or not partner.email
+            or partner.contact_purpose != "verify"):
         _fail(400, "Нет активного подтверждения почты")
     _check_code(session, partner, code)
     partner.email_verified = True
     partner.contact_purpose = ""
-    should_notify = partner.require_verified_email and partner.status == "pending"
     session.commit()
-    if should_notify:
-        from app.partners import notify_application
+    from app.partners import notify_application
 
-        notify_application(partner, session.get(User, partner.user_id), repeat=(partner.application_number or 1) > 1)
+    notify_application(partner, session.get(User, partner.user_id), repeat=(partner.application_number or 1) > 1)
 
 
 def _check_code(session: Session, partner: Partner, code: str) -> None:
@@ -462,7 +472,7 @@ def resend_verification(session: Session, partner: Partner) -> dict:
     partner = locked_row(session, Partner, Partner.id == partner.id)
     if not partner:
         _fail(401, "Войдите снова")
-    if partner.email and not partner.email_verified:
+    if email_verification_required(partner) and partner.email:
         wait = resend_after(partner)
         if wait:
             _fail(429, {"message": f"Новый код можно запросить через {wait} с", "resend_after": wait})
@@ -475,10 +485,10 @@ def resend_verification(session: Session, partner: Partner) -> dict:
 
 
 def _can_reset_by_email(session: Session, partner: Partner) -> bool:
-    # Preserve recovery for standalone website accounts. An address entered
-    # from Telegram cannot control the attached cabinet until confirmed.
-    return bool(partner.email_verified or session.scalar(select(User.id).where(
-        User.id == partner.user_id, User.telegram_id < 0, User.email.is_(None))))
+    # A sign-in identifier alone is not proof of control over a mailbox.
+    # Preserve recovery for older standalone web accounts only.
+    return bool(partner.email_verified or (not partner.application_number and session.scalar(select(User.id).where(
+        User.id == partner.user_id, User.telegram_id < 0, User.email.is_(None)))))
 
 
 def request_password_reset(session: Session, login: str) -> dict:

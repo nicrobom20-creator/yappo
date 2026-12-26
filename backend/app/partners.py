@@ -346,7 +346,9 @@ def review_partner(session: Session, partner_id: int, *, approve: bool, actor: i
         return partner
     if partner.status != "pending":
         _fail(409, "Заявка уже рассмотрена. Обнови список.")
-    if approve and partner.require_verified_email and not partner.email_verified:
+    from app.partner_auth import email_verification_required
+
+    if approve and email_verification_required(partner):
         _fail(409, "Сначала заявитель должен подтвердить почту кодом. Затем обновите данные.")
     partner.status = decision
     partner.reviewed_at = naive_utc(now)

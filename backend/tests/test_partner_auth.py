@@ -36,6 +36,8 @@ def test_password_hash_uses_bcrypt_cost_12():
 
 
 def test_register_email_and_confirm_code(session, monkeypatch):
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "partner_require_verified_email", True)
     sent = {}
 
     def fake_mail(to, subject, body):

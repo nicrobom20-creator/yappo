@@ -4,6 +4,7 @@ import re
 
 from app.ids import DEMO_ID_BASE
 from app.models import Partner, User
+from app.partner_auth import email_verification_required
 
 
 def _text(value: str, limit: int):
@@ -21,8 +22,9 @@ def application_facts(partner: Partner, user: User | None) -> dict:
         "application_number": partner.application_number or 0,
         "submitted_at": submitted.isoformat() if submitted else "",
         "email": _text(partner.email, 255),
+        "password_set": bool(partner.password_hash),
         "email_verified": bool(partner.email and partner.email_verified),
-        "email_verification_required": bool(partner.require_verified_email and not partner.email_verified),
+        "email_verification_required": email_verification_required(partner),
         "channel_url": channel_url,
         "promotion": _text(partner.promotion, 300),
         "username": _text(user.username, 64) if telegram else "",
@@ -73,6 +75,7 @@ def render_application(partner: Partner, user: User | None, *, repeat=False):
         lines.extend(["Почта · " + verified, "<code>" + escape(facts["email"]) + "</code>"])
     else:
         lines.append("Почта не указана")
+    lines.append("Пароль задан" if facts["password_set"] else "Пароль не задан")
     buttons = []
     if partner.status == "pending":
         buttons = [

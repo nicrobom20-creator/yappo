@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     # Used only when a RollyPay payment does not include its own fee.
     partner_rollypay_fee_rate: str = "0.10"
     partner_session_days: int = 14
+    partner_require_verified_email: bool = False
 
     smtp_host: str = ""
     smtp_port: int = 587

@@ -139,6 +139,11 @@ jobs:
                   return f"Render serves {revision}, expected {expected}"
               if not state.get("webhook_verified"):
                   return f"Render serves {revision}, Telegram webhook is not confirmed"
+              if state.get("admin_webhook_verified") is not True:
+                  return f"Render serves {revision}, admin Telegram webhook is not confirmed"
+              verification = state.get("partner_email_verification_required")
+              if not isinstance(verification, bool):
+                  return "Missing partner registration policy"
               public = json.loads(read("/api/public"))
               stars = json.loads(read("/api/payments/stars/prices"))
               if not isinstance(stars, dict) or public.get("stars") != stars:
@@ -158,6 +163,12 @@ jobs:
               asset = re.search(rb'src="(/assets/index-[\w-]+\.js)"', read("/"))
               if not asset or len(read(asset[1].decode())) <= 1024:
                   return "Mini App JavaScript failed to load"
+              if asset[1] not in read("/admin"):
+                  return "Admin panel did not serve the new Mini App client"
+              art = read("/admin-orbit.webp")
+              if art[:4] != b"RIFF" or art[8:12] != b"WEBP":
+                  return "Admin WebP missing"
+              print(f"::notice::Verified admin webhook and panel. Partner email code required={verification}")
               if asset[1] not in read("/partners") or asset[1] not in read("/partners/telegram"):
                   return "Partner site did not serve the new Mini App client"
               for image in ("core", "phase-0", "phase-1", "phase-2", "orbit-mark"):

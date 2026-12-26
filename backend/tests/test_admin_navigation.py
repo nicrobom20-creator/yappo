@@ -209,7 +209,9 @@ def test_admin_webhook_restores_callbacks_even_if_menu_fails(monkeypatch, caplog
     monkeypatch.setattr(admin_bot, "get_admin_bot", lambda: remote)
     monkeypatch.setattr(admin_bot, "menu_button", lambda: "panel")
     monkeypatch.setattr(main.asyncio, "sleep", AsyncMock())
-    asyncio.run(main._configure_admin_bot())
+    app = SimpleNamespace(state=SimpleNamespace())
+    asyncio.run(main._configure_admin_bot(app))
+    assert app.state.admin_webhook_verified is True
     assert remote.set_webhook.await_count == 2
     for call in remote.set_webhook.await_args_list:
         assert call.args == (webhook,)
@@ -219,7 +221,8 @@ def test_admin_webhook_restores_callbacks_even_if_menu_fails(monkeypatch, caplog
     remote.set_chat_menu_button.assert_awaited_once()
     assert "sensitive exception" not in caplog.text
     cfg.admin_bot_token = cfg.partners_bot_token
-    asyncio.run(main._configure_admin_bot())
+    asyncio.run(main._configure_admin_bot(app))
+    assert app.state.admin_webhook_verified is False
     assert remote.set_webhook.await_count == 2
 
 
