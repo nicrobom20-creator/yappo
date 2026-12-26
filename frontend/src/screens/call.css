@@ -142,6 +142,28 @@
   box-shadow:0 4px #bd4345,0 0 0 8px #ff62661c;
 }
 .voice-mic i { width:22px; height:22px; border-radius:5px; background:white; }
+.voice-mic.live-mic i { width:20px; height:24px; background:none; border-inline:7px solid currentColor; border-radius:2px; }
+.call-live-line {
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  min-height:48px; color:var(--voice-muted); font-size:13px;
+}
+.call-live-line span:first-child { display:flex; align-items:center; gap:7px; color:var(--voice-green); text-align:left; }
+.call-live-line span:first-child::before { content:""; flex:none; width:8px; height:8px; background:currentColor; border-radius:50%; }
+.call-live-line span[data-muted=true] { color:var(--voice-muted); }
+.call-live-line span:last-child { white-space:nowrap; }
+.call-modes { display:grid; gap:8px; margin:12px 0; }
+.call-modes button {
+  display:flex; gap:12px; align-items:center; min-height:54px; text-align:left;
+  color:inherit; font-size:16px; font-weight:600; padding:10px 14px;
+  border:1px solid var(--voice-edge); border-radius:15px; background:var(--voice-inset);
+}
+.call-modes button[aria-pressed=true] { border-color:var(--voice-green); color:var(--voice-green); }
+.call-modes button > svg { flex:none; }
+.call-modes button > svg:last-child { margin-left:auto; }
+.call-waves { display:flex; flex:none; width:21px; justify-content:space-between; align-items:center; }
+.call-waves i { width:2.5px; height:8px; border-radius:3px; background:currentColor; }
+.call-waves i:nth-child(even) { height:14px; }
+.call-waves i:nth-child(3) { height:22px; }
 .voice-count,.voice-cancel { display:grid; place-items:center; min-height:44px; width:100%; }
 .voice-count { display:flex; align-items:center; justify-content:center; gap:10px; font-size:12px; line-height:1.25; color:var(--voice-muted); }
 .voice-count button { flex:none; min-height:44px; padding:0 6px; color:var(--voice-accent); font-size:14px; font-weight:650; }

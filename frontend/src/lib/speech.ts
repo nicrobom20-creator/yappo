@@ -71,7 +71,7 @@ export function primeLessonAudio() {
 
 let sharedCtx: AudioContext | null = null;
 
-function sharedAudio(): AudioContext | null {
+export function sharedAudio(): AudioContext | null {
   const Ctx = window.AudioContext || window.webkitAudioContext;
   if (!Ctx) return null;
   // iOS can run out of Web Audio contexts. MediaRecorder still works then.
@@ -169,7 +169,7 @@ function openMic(cancelled: () => boolean): Promise<MediaStream> {
   });
 }
 
-function voiceInactive() {
+export function voiceInactive() {
   const app = window.Telegram?.WebApp;
   return document.hidden || Boolean(app && "isActive" in app && app.isActive === false);
 }
@@ -502,13 +502,13 @@ export function clock(ms: number): string {
 }
 
 export type Capture<T = string> = { cancel: () => void; stop: () => void; result: Promise<T> };
-type TurnContext = { scene: string; history: { role: "user" | "assistant"; text: string }[] };
+export type TurnContext = { scene: string; history: { role: "user" | "assistant"; text: string }[] };
 export type VoiceReply = Pick<ChatResult, "reply" | "correction" | "hint_ru" | "source">
   & { translation?: string; study?: { front: string; back: string }; call_seconds: number; call_limit: number | null };
 export type RecordingResult = { text: string; turn?: VoiceReply; error?: ApiError; audio?: ReplyAudio };
 type Tick = (ms: number, level?: number) => void;
 
-function micError(error: unknown) {
+export function micError(error: unknown) {
   const name = error instanceof DOMException ? error.name : "";
   if (name === "NotReadableError" || name === "AbortError") return "Микрофон занят. Закрой другие звонки и попробуй снова.";
   if (name === "NotFoundError") return "Микрофон не найден. Проверь подключение.";
@@ -680,7 +680,7 @@ export function testMicrophone(tick: Tick): Capture<Blob> {
   return { stop: clip.stop, cancel, result };
 }
 
-async function uploadClip(blob: Blob, lang: string, controller: AbortController, turn?: TurnContext): Promise<RecordingResult> {
+export async function uploadClip(blob: Blob, lang: string, controller: AbortController, turn?: TurnContext): Promise<RecordingResult> {
   const { signal } = controller;
   if (signal.aborted || voiceInactive()) throw new Error("abort");
   const body = new FormData();

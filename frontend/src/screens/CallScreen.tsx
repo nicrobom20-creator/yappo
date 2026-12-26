@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, api, haptic } from "../api";
-import { ArrowLeft, CaretDown, Check, Keyboard, Lightbulb, Microphone, PhoneDisconnect, SpeakerHigh, GearSix, X } from "../components/icons";
+import { ArrowLeft, CaretDown, Check, Keyboard, Lightbulb, Microphone, PhoneDisconnect, Play, SpeakerHigh, GearSix, X } from "../components/icons";
 import { CallFace } from "../components/CallFace";
 import { CityAir } from "../components/CityAir";
 import { VoicePicker } from "../components/Presentation";
 import { practiceTopics, usePracticeSession, useThread } from "../lib/conversation";
+import { continuousCall, type ContinuousState } from "../lib/continuousCall";
 import { CallMic, clock, onVoiceInterruption, speakAloud, startCallCapture, stopSpeech, type Capture, type RecordingResult, type VoiceReply } from "../lib/speech";
 import { useApp } from "../state";
 import type { Scene, User } from "../types";
@@ -24,6 +25,12 @@ type CallResult = VoiceReply & { user: User };
 type Panel = "settings" | "scenes" | "summary" | "handsfree";
 type Phase = "idle" | "opening" | "recording" | "processing" | "reply";
 const chatFailed = "Ответ из переписки не получен.";
+const liveStatus: Record<ContinuousState, string> = {
+  opening:"Включаю микрофон…", ready:"Микрофон включён. Можешь говорить",
+  speaking:"Слушаю…", waiting:"Готовлю ответ. Можешь продолжить",
+  queued:"Сначала отвечу на предыдущую фразу", paused:"Микрофон на паузе",
+  repeat:"Не разобрал. Повтори, я слушаю",
+};
 
 export function CallScreen() {
   const { user, setUser, notify } = useApp();
@@ -66,8 +73,18 @@ export function CallScreen() {
   const [handsFree, setHandsFree] = useState(false);
   const [deviceVoice, setDeviceVoice] = useState(false);
   const [resumeAfter, setResumeAfter] = useState<number>();
+  const continuous = useRef<ReturnType<typeof continuousCall>>();
+  const [continuousState, setContinuousState] = useState<ContinuousState>();
+  const [continuousChoice, setContinuousChoice] = useState(false);
+
+  function closeContinuous() {
+    continuous.current?.close();
+    continuous.current = undefined;
+    setContinuousState(undefined);
+  }
 
   function releaseMic() {
+    closeContinuous();
     callMic.current?.close();
     callMic.current = undefined;
     setHandsFree(false);
@@ -75,6 +92,7 @@ export function CallScreen() {
 
   function silence() {
     playback.current++;
+    continuous.current?.output(false);
     stopSpeech();
     setTalking(false);
   }
@@ -93,10 +111,12 @@ export function CallScreen() {
     const result = await speakAloud(text, language, rate, device => {
       if (id !== playback.current) return;
       sounded = true;
+      continuous.current?.output(true);
       setDeviceVoice(device);
       setTalking(true);
     }, "call", reply);
     if (id !== playback.current) return;
+    continuous.current?.output(false);
     setTalking(false);
     setUnavailable(!sounded);
     setNote("");
@@ -120,10 +140,11 @@ export function CallScreen() {
   }, [resumeAfter]);
 
   useEffect(() => {
-    if (callMic.current && !user?.consent_voice) cancelTurn();
+    if ((callMic.current || continuous.current) && !user?.consent_voice) cancelTurn();
   }, [user?.consent_voice]);
 
   useEffect(() => {
+    if (continuous.current) cancelTurn();
     if (!scene) return;
     session.lastScene = scene.id;
     // A reply may still be on its way from the text tab. Resume only once it
@@ -184,6 +205,8 @@ export function CallScreen() {
       liveCapture.current = null;
       callMic.current?.close();
       callMic.current = undefined;
+      continuous.current?.close();
+      continuous.current = undefined;
       playback.current++;
       stopSpeech();
     };
@@ -243,7 +266,8 @@ export function CallScreen() {
   const { call_limit, call_seconds } = user.usage;
   const left = call_limit == null ? null : Math.max(0, Math.ceil((call_limit - (call_seconds || 0)) / 12));
   const disabled = !scene || left === 0 || exhausted || !!state.busy;
-  const busy = phase !== "idle" || !!state.busy;
+  const continuousOn = !!continuousState;
+  const busy = phase !== "idle" || !!state.busy || continuousOn;
   const capturing = phase !== "idle" && phase !== "reply";
   const last = lines.at(-1);
   const said = lines.at(-2);
@@ -269,7 +293,7 @@ export function CallScreen() {
     finally { setSaving(false); }
   }
 
-  function showTurn(heard: string, result: VoiceReply, typed = false, audio?: RecordingResult["audio"]) {
+  function showTurn(heard: string, result: VoiceReply, typed = false, audio?: RecordingResult["audio"], audible = true) {
     setTranslation(false);
     setTurns(previous => [...previous.slice(-19), result]);
     thread.append(heard, result, "call");
@@ -277,7 +301,7 @@ export function CallScreen() {
     setNote("");
     if (typed) thread.change({callDraft:state.otherDraft || "", otherDraft:undefined});
     if (result.call_limit !== null && result.call_seconds >= result.call_limit) releaseMic();
-    void play(result.reply, 1, audio, !typed);
+    if (audible) void play(result.reply, 1, audio, !typed);
   }
 
   function turnFailed(error: unknown) {
@@ -296,7 +320,7 @@ export function CallScreen() {
 
   async function replyTo(text: string, spoken = false) {
     const heard = text.trim();
-    if (!heard || disabled || request.current || liveCapture.current) return;
+    if (!heard || disabled || request.current || liveCapture.current || continuous.current) return;
     silence();
     const controller = new AbortController();
     request.current = controller;
@@ -323,6 +347,51 @@ export function CallScreen() {
         setPhase("idle");
       }
     }
+  }
+
+  function startContinuous() {
+    if (!scene || busy || disabled || !user?.consent_voice || continuous.current || document.hidden) return;
+    silence();
+    setNote("");
+    setCaption("");
+    setSamples([]);
+    setLevel(undefined);
+    setUnavailable(false);
+    setContinuousState("opening");
+    const active = continuousCall({
+      language,
+      context: () => ({scene:scene.id, history:thread.read().messages}),
+      status: status => {
+        setContinuousState(status);
+        if (status === "speaking") setSamples([]);
+      },
+      meter: value => {
+        setLevel(value);
+        setSamples(previous => [...previous.slice(-40),value]);
+      },
+      interrupt: () => { silence(); setNote(""); },
+      result: ({text, turn, audio, error}, audible) => {
+        if (continuous.current !== active) { audio?.cancel(); return; }
+        if (error || !turn) {
+          keepTranscript(text);
+          if (error) return turnFailed(error);
+          releaseMic();
+          setNote("Нет ответа. Фразу можно отправить текстом.");
+          return;
+        }
+        const {call_limit,call_seconds} = turn;
+        setUser(current => current?.id === user.id ?
+          {...current, usage:{...current.usage,call_limit,call_seconds}} : current);
+        showTurn(text, turn, false, audio, audible);
+      },
+      failed: message => {
+        if (continuous.current !== active) return;
+        cancelTurn();
+        setNote(message);
+      },
+    });
+    continuous.current = active;
+    void active.start();
   }
 
   async function talk(continuation = false) {
@@ -433,7 +502,8 @@ export function CallScreen() {
     }
   }
 
-  const live = phase === "recording";
+  const live = phase === "recording" || continuousState === "speaking";
+  const paused = continuousState === "paused";
   const micLabel = live ? "Остановить запись" : !scene ? (loadError ? "Обновить" : "Загрузка")
     : !user.consent_voice ? "Включить голос" : "Сказать вслух";
   const blocked = left === 0 || exhausted;
@@ -450,12 +520,27 @@ export function CallScreen() {
           <button type="button" aria-label="Продолжить разговор" disabled={permissionBusy} onClick={() => dialog.current?.close()}><X size={21}/></button>
         </div>
         {panel === "handsfree" && <>
-          <p>Говори, когда появится «Слушаю». После ответа Яппо микрофон включится снова. Одну фразу можно говорить до 10 секунд.</p>
-          <p>Пока Яппо говорит, запись выключена. Чтобы перебить его, нажми «Говорить». Если замолчишь или свернёшь Telegram, режим отключится.</p>
+          <div className="call-modes" role="group" aria-label="Как разговаривать">
+            <button type="button" aria-pressed={!continuousChoice} onClick={() => setContinuousChoice(false)}>
+              <Microphone size={21}/><span>По очереди</span>{!continuousChoice && <Check size={19}/>}
+            </button>
+            <button type="button" aria-pressed={continuousChoice} onClick={() => setContinuousChoice(true)}>
+              <span className="call-waves" aria-hidden="true"><i/><i/><i/><i/><i/></span>
+              <span>Непрерывный разговор</span>{continuousChoice && <Check size={19}/>}
+            </button>
+          </div>
+          {continuousChoice ? <>
+            <p>Говори сразу, даже когда Яппо отвечает. Он замолчит и выслушает тебя. С наушниками меньше эха.</p>
+            <p>Микрофон остаётся включённым. На распознавание уходят отдельные фразы до 20 секунд. Пауза отключает микрофон. Через минуту тишины или при сворачивании приложения режим завершится.</p>
+          </> : <>
+            <p>Говори, когда появится «Слушаю». После ответа Яппо микрофон включится снова. На одну фразу есть 10 секунд.</p>
+            <p>Пока Яппо говорит, запись выключена. Чтобы перебить его, нажми «Говорить». Если замолчишь или свернёшь Telegram, режим отключится.</p>
+          </>}
           <button type="button" className="voice-accept" disabled={busy || disabled || !user.consent_voice}
             onClick={() => {
-              if (callMic.current) return;
+              if (callMic.current || continuous.current) return;
               dialog.current?.close();
+              if (continuousChoice) return startContinuous();
               callMic.current = new CallMic();
               setHandsFree(true);
               void talk();
@@ -534,7 +619,7 @@ export function CallScreen() {
           <h1><button type="button" disabled={busy || !scene} aria-pressed={!!scene} aria-haspopup="dialog"
             onClick={() => openPanel("scenes")}>{scene?.title || "Разговор"}{scene && <CaretDown size={16}/>}</button></h1>
         </div>
-        <button aria-label="Настройки голоса" disabled={busy} onClick={() => openPanel("settings")}><GearSix size={21}/></button>
+        <button aria-label="Настройки голоса" disabled={busy && !continuousOn} onClick={() => openPanel("settings")}><GearSix size={21}/></button>
       </header>
 
       <section className="voice-conversation" aria-label="Реплика">
@@ -571,7 +656,9 @@ export function CallScreen() {
             {Array.from({ length: 41 }, (_, i) =>
               <i key={i} style={{height: 3 + 19 * (samples[samples.length - 41 + i] || 0)}}/>)}
           </div>}
-          <div role="status">{state.busy ? "Жду ответ из переписки…" : talking
+          <div role="status">{continuousState ? (talking
+            ? <button onClick={() => { silence(); setNote(""); }}><span className="voice-stop" aria-hidden="true"/>Можно перебить голосом</button>
+            : liveStatus[continuousState]) : state.busy ? "Жду ответ из переписки…" : talking
             ? <button onClick={cancelTurn}><span className="voice-stop" aria-hidden="true"/>Остановить голос{deviceVoice && " · голос устройства"}</button>
             : note || (blocked ? "Ответы на сегодня закончились" : user.consent_voice && "Нажми и говори до 10 секунд")}
             {!busy && !talking && note === chatFailed && <button onClick={leaveScene}>К черновику в чате</button>}
@@ -587,7 +674,12 @@ export function CallScreen() {
           <button type="button" className="voice-help" disabled={!scene} aria-expanded={hint} onClick={() => setHint(!hint)}>
             <Lightbulb size={24} weight={hint ? "fill" : "bold"}/>Подсказка
           </button>
-          <button type="button" className="voice-mic" aria-label={micLabel} aria-pressed={live}
+          {continuousOn ? <button type="button" className="voice-mic live-mic" disabled={continuousState === "opening"}
+            aria-label={paused ? "Возобновить микрофон" : "Поставить микрофон на паузу"}
+            onClick={() => continuous.current?.pause(!paused)}>
+            <span>{paused ? <Play weight="fill" size={27}/> : <i/>}</span>
+            {paused ? "Продолжить" : continuousState === "opening" ? "Доступ…" : "Пауза"}
+          </button> : <button type="button" className="voice-mic" aria-label={micLabel} aria-pressed={live}
             disabled={blocked || (!scene && !loadError) || (busy && !live)}
             onClick={() => {
               if (!scene) setReload(n => n + 1);
@@ -596,10 +688,11 @@ export function CallScreen() {
             }}>
             <span>{live ? <i/> : <Microphone size={31}/>}</span>
             {live ? "Отправить" : !scene ? micLabel : !user.consent_voice ? "Включить" : phase === "opening" ? "Доступ…" : busy ? "Жду ответ" : "Говорить"}
-          </button>
+          </button>}
           <button type="button" className="voice-end" onClick={finish}><PhoneDisconnect weight="fill" size={25}/>Завершить<span className="sr-only"> разговор</span></button>
         </div>
-        {handsFree ? <button type="button" className="voice-cancel" onClick={cancelTurn}>Выключить режим без нажатий</button>
+        {continuousOn ? <button type="button" className="voice-cancel" onClick={cancelTurn}>Выключить непрерывный разговор</button>
+          : handsFree ? <button type="button" className="voice-cancel" onClick={cancelTurn}>Выключить режим без нажатий</button>
           : capturing ? <button className="voice-cancel" onClick={() => liveCapture.current?.cancel()}>
           {phase === "processing" ? "Остановить ожидание" : "Отменить запись"}</button>
           : phase === "reply" ? <button className="voice-cancel" onClick={() => {
@@ -611,7 +704,9 @@ export function CallScreen() {
             {user.consent_voice && !disabled && <button type="button" aria-haspopup="dialog"
               onClick={() => openPanel("handsfree")}>Без нажатий</button>}
           </div>}
-        <form className="voice-text" onSubmit={event => {
+        {continuousOn ? <div className="call-live-line"><span data-muted={paused}>{paused ? "На паузе" : "Непрерывный разговор"}</span>
+          <span>{left == null ? "Без лимита" : `Осталось · ${left}`}</span></div>
+        : <form className="voice-text" onSubmit={event => {
           event.preventDefault();
           typing.current?.blur();
           void replyTo(draft);
@@ -621,7 +716,7 @@ export function CallScreen() {
             maxLength={400} disabled={busy || disabled || handsFree} autoCapitalize="none" autoCorrect="off" spellCheck={false}
             enterKeyHint="send" onChange={event => thread.change({callDraft:event.target.value})} />
           <button type="submit" disabled={!draft.trim() || busy || disabled || handsFree}>Ответить</button>
-        </form>
+        </form>}
       </section>
     </main>
   );
