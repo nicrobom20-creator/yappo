@@ -167,14 +167,22 @@ def test_docs_open_only_when_the_flag_is_on(tmp_path, monkeypatch):
     from app.main import create_app
 
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path}/docs.db")
+    static = tmp_path / "static"
+    static.mkdir()
+    (static / "index.html").write_text("<main>Yappo</main>")
+    monkeypatch.setenv("STATIC_DIR", str(static))
     monkeypatch.setenv("EXPOSE_DOCS", "true")
     get_settings.cache_clear()
     database.reset_engine()
     with TestClient(create_app()) as exposed:
+        assert exposed.get("/docs").status_code == 200
         assert exposed.get("/openapi.json").status_code == 200
     monkeypatch.setenv("EXPOSE_DOCS", "false")
     get_settings.cache_clear()
     with TestClient(create_app()) as hidden:
+        assert hidden.get("/chat").text == "<main>Yappo</main>"
         assert hidden.get("/docs").status_code == 404
+        assert hidden.get("/redoc").status_code == 404
+        assert hidden.get("/docs/oauth2-redirect").status_code == 404
         assert hidden.get("/openapi.json").status_code == 404
     get_settings.cache_clear()

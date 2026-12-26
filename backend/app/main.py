@@ -2219,8 +2219,11 @@ def create_app() -> FastAPI:
 
         asset_suffixes = {".riv", ".webp", ".png", ".jpg", ".jpeg", ".js", ".css", ".svg", ".map", ".json", ".woff", ".woff2"}
 
-        @app.api_route("/{full_path:path}", methods=["GET", "HEAD"])
+        @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
         def spa(full_path: str):
+            # Disabled FastAPI documentation routes must not resolve to the Mini App.
+            if full_path.split("/", 1)[0] in {"docs", "redoc", "openapi.json"}:
+                raise HTTPException(status_code=404, detail="Not found")
             candidate = (root / full_path).resolve()
             if candidate.is_file() and (candidate == root or root in candidate.parents):
                 cache = "no-cache"

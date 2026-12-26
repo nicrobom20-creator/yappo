@@ -122,8 +122,9 @@ def adapt(session: Session, user: User, node_id: str, original: list):
                     break
                 extra = None
     if extra:
-        # Avoid starting with a mistake or interrupting the final speaking challenge.
-        at = next((i for i in range(1, len(steps)) if steps[i-1]["type"] != "choice"
+        # A dialogue cue and the immediate follow-up (listening, speaking
+        # or completing a phrase) belong together. Review at a later break.
+        at = next((i for i in range(1, len(steps)) if steps[i-1]["type"] not in {"choice", "talk"}
                    and steps[i]["type"] != "choice"), len(steps))
         steps.insert(at, extra)
     if support and steps != original:

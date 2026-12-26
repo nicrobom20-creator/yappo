@@ -53,9 +53,12 @@ def test_personal_choice_uses_first_missed_card_and_matching_hint(client):
     for _ in range(3):
         data = client.get(url).json()
         assert data["adaptation"]["mode"] == "review"
+        assert [s["type"] for s in data["steps"][:2]] == ["talk", "listen"]
+        assert data["steps"][1]["tts"] == "Water, please."
         assert client.get(url + "/formats").json()["formats"] == [s["type"] for s in data["steps"]]
         index, item = next((i, s) for i, s in enumerate(data["steps"]) if
                            s.get("prompt") == f"Как сказать «{meaning}»?")
+        assert index >= 2
         assert item["options"][item["answer"]] == word
         assert item["explain"] == missed["explanation"]
         assert "_needs_review" not in str(item)

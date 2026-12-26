@@ -60,6 +60,13 @@ test("consecutive errors keep original server hint indices and at most two space
   assert.equal(scheduleRecall(scheduleRecall(lessonCards([tea, gap]), 0, 0), 1, 1).length, 3);
 });
 
+test("a missed card returns after the listening task attached to a dialogue", () => {
+  const steps: Step[] = [gap, { type: "talk" }, listen, tea];
+  const plan = scheduleRecall(lessonCards(steps), 0, 2);
+  assert.deepEqual(plan.map(c => c.source), [0, 1, 2, 0, 3]);
+  assert.equal(plan[3].recall, true);
+});
+
 test("the turn between a dialogue cue and spoken reply cannot be interrupted", () => {
   const steps: Step[] = [gap, { type: "talk" }, { type: "speak" }, listen];
   const plan = scheduleRecall(lessonCards(steps), 0, 2);

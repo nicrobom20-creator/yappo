@@ -33,7 +33,8 @@ export function scheduleRecall(cards: LessonCard[], index: number, picked: numbe
   let at = index + 2;
   const spoken = (card: LessonCard) => card.step.type === "talk" || card.step.type === "speak";
   while (at < cards.length && (cards[at].recall || cards[at - 1].recall ||
-         (spoken(cards[at - 1]) && spoken(cards[at])))) at++;
+         cards[at - 1].step.type === "talk" ||
+         (cards[at - 1].step.type === "speak" && spoken(cards[at])))) at++;
   if (cards[at - 1].recall) return cards;
 
   const order = random() < .5 ? [picked, answer] : [answer, picked];
