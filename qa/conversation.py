@@ -104,8 +104,11 @@ def run(browser, style):
     field = p.get_by_label("Твой ответ")
     mic.wait_for()
     expect(p.locator(".topic")).to_contain_text("Свободная тема")
+    p.evaluate("document.fonts.ready")
     for w,h in [(390,844),(430,932),(360,640),(320,530)]:
         p.set_viewport_size({"width":w,"height":h})
+        p.wait_for_function("""([w,h]) => innerWidth === w && innerHeight === h &&
+            Math.abs(document.querySelector('.dialogue').offsetHeight - h) <= 1""", arg=[w,h])
         for item in [".compose button",".dictate",".dial",".dialogue-tools button"]:
             visible(item)
     mic.click()

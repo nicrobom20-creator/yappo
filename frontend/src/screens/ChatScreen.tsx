@@ -79,7 +79,13 @@ function Dialogue({ user, scene, scenes, choose }: {user: User; scene: Scene; sc
       if (!root.current || !viewport || viewport.scale > 1.05) return;
       const keyboard = window.innerHeight - viewport.height > 100 || (viewport.height < 440 && document.activeElement === input.current);
       root.current.classList.toggle("keyboard-up", keyboard);
-      root.current.style.setProperty("--visible", viewport.height + "px");
+      // Keep ordinary resizes in CSS. WebViews can paint a shorter screen
+      // before delivering the resize event, leaving a pixel height stale.
+      if (viewport.height < window.innerHeight - 1 || !CSS.supports("height", "100dvh")) {
+        root.current.style.setProperty("--visible", viewport.height + "px");
+      } else {
+        root.current.style.removeProperty("--visible");
+      }
       root.current.style.setProperty("--inset", (keyboard ? viewport.offsetTop : 0) + "px");
     }
     fit();

@@ -162,7 +162,13 @@ export function CallScreen() {
       const overlay = window.innerHeight - viewport.height > 100;
       node.classList.toggle("voice-overlay", overlay);
       node.style.setProperty("--voice-top", (overlay ? Math.max(0, viewport.offsetTop) : 0) + "px");
-      node.style.setProperty("--voice-height", viewport.height + "px");
+      // Only pin a pixel height when the visual viewport is smaller than
+      // the layout viewport or dynamic viewport units are unavailable.
+      if (viewport.height < window.innerHeight - 1 || !CSS.supports("height", "100dvh")) {
+        node.style.setProperty("--voice-height", viewport.height + "px");
+      } else {
+        node.style.removeProperty("--voice-height");
+      }
       node.classList.toggle("voice-compact", viewport.height < 485);
     }
     resize();
