@@ -2,9 +2,9 @@
 import os
 from pathlib import Path
 from shutil import which
-from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
+from demo_session import demo_token
 from voice import BASE
 
 
@@ -14,7 +14,7 @@ def run(browser, style, language):
     errors, paid, turns = [], [], []
     p.on("pageerror", lambda e: errors.append(str(e)))
     p.route("https://*/**", lambda r: r.abort())
-    token = p.request.post(BASE + "/api/auth/demo", data={"device_id": uuid4().hex}).json()["token"]
+    token = demo_token(BASE)
     headers = {"Authorization": "Bearer " + token}
     data = dict(language=language, mascot="parrot", daily_goal=10, timezone="UTC", consent_voice=False,
                 age_band="teen", consent_terms=True)

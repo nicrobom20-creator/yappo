@@ -47,6 +47,50 @@ def run(browser):
     p.get_by_text("Остановить голос",exact=False).click()
     p.wait_for_function("testStream.cancelled")
     expect(p.locator(".rig-speaking")).to_have_count(0)
+    # Real MediaRecorder. Split inside a UTF-8 character, then deliver JSON
+    # and MP3 in the same packet. No second POST for speech synthesis.
+    p.evaluate("""() => {
+      window.Telegram = {WebApp:{platform:"ios"}};
+      const get = window.fetch;
+      window.probe={requests:[], cancelled:false};
+      window.fetch=async (url, opts={})=>{
+        if(!url.startsWith('/api/')) return get(url,opts);
+        probe.requests.push(url);
+        if(url!=='/api/speech') return get(url,opts);
+        probe.voice=opts.body.get('reply_voice');
+        probe.accent=opts.body.get('reply_accent');
+        probe.accept=opts.headers.get('Accept');
+        const bytes=new Uint8Array(await (await get("/music/night-walk.mp3",
+          {headers:{Range:"bytes=0-65535"}})).arrayBuffer()).slice(0,65536);
+        const meta=new TextEncoder().encode(JSON.stringify({text:"Привет!",
+          turn:{reply:"Hi there!",call_seconds:12,call_limit:180,source:"demo"}})+"\\n");
+        const cut=meta.findIndex(byte=>byte>=128)+1;
+        const both=new Uint8Array(meta.length-cut+bytes.length);
+        both.set(meta.slice(cut));
+        both.set(bytes,meta.length-cut);
+        return new Response(new ReadableStream({
+          start(c){ c.enqueue(meta.slice(0,cut)); c.enqueue(both); },
+          cancel(){ probe.cancelled=true; }
+        }), {headers:{"Content-Type":"application/x-yappo-turn"}});
+      };
+      navigator.mediaDevices.getUserMedia=async ()=>{
+        const ctx=new AudioContext(), dest=ctx.createMediaStreamDestination();
+        const wave=ctx.createOscillator();
+        wave.connect(dest);
+        await ctx.resume();
+        wave.start(); wave.stop(ctx.currentTime+.55);
+        return dest.stream;
+      };
+    }""")
+    p.get_by_label("Сказать вслух").click()
+    expect(p.get_by_text("Ты · Привет!",exact=True)).to_be_visible(timeout=9000)
+    expect(p.locator(".rig-speaking")).to_be_visible()
+    assert p.evaluate("""probe.requests.filter(x=>/^\\/api\\/(speech|call|tts)/.test(x)).join()==='/api/speech'
+      && probe.voice==='male' && probe.accent==='en-GB' && probe.accept.includes("application/x-yappo-turn")""")
+    p.get_by_text("Остановить голос",exact=False).click()
+    p.wait_for_function("probe.cancelled")
+    p.evaluate("window.Telegram = undefined")
+    print("PASS one upload, UTF-8 boundary, streamed reply and cancellation",flush=True)
     # For Web Speech-capable browsers, provisional text stays on device.
     p.evaluate("""() => {
       Object.defineProperty(window,"SpeechRecognition",{value:class {

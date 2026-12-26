@@ -6,7 +6,7 @@ import { CallFace } from "../components/CallFace";
 import { CityAir } from "../components/CityAir";
 import { VoicePicker } from "../components/Presentation";
 import { practiceTopics, usePracticeSession, useThread } from "../lib/conversation";
-import { clock, onVoiceInterruption, speakAloud, startCallCapture, stopSpeech, type Capture, type RecordingResult, type VoiceReply } from "../lib/speech";
+import { CallMic, clock, onVoiceInterruption, speakAloud, startCallCapture, stopSpeech, type Capture, type RecordingResult, type VoiceReply } from "../lib/speech";
 import { useApp } from "../state";
 import type { Scene, User } from "../types";
 import "./call.css";
@@ -21,7 +21,7 @@ const topicStarters: Record<string, [string, string]> = {
 };
 
 type CallResult = VoiceReply & { user: User };
-type Panel = "settings" | "scenes" | "summary";
+type Panel = "settings" | "scenes" | "summary" | "handsfree";
 type Phase = "idle" | "opening" | "recording" | "processing" | "reply";
 const chatFailed = "Ответ из переписки не получен.";
 
@@ -62,6 +62,16 @@ export function CallScreen() {
   const request = useRef<AbortController | null>(null);
   const playback = useRef(0);
   const language = user?.language || "en";
+  const callMic = useRef<CallMic>();
+  const [handsFree, setHandsFree] = useState(false);
+  const [deviceVoice, setDeviceVoice] = useState(false);
+  const [resumeAfter, setResumeAfter] = useState<number>();
+
+  function releaseMic() {
+    callMic.current?.close();
+    callMic.current = undefined;
+    setHandsFree(false);
+  }
 
   function silence() {
     playback.current++;
@@ -69,23 +79,49 @@ export function CallScreen() {
     setTalking(false);
   }
 
-  async function play(text: string, rate = 1) {
-    if (document.hidden || liveCapture.current) return;
+  async function play(text: string, rate = 1, reply?: RecordingResult["audio"], continueCall = false) {
+    if (document.hidden || liveCapture.current) {
+      reply?.cancel();
+      return;
+    }
+    if (!continueCall && callMic.current) releaseMic();
     silence();
     const id = playback.current;
     let sounded = false;
     setUnavailable(false);
     setNote("Загружаю озвучку…");
-    await speakAloud(text, language, rate, () => {
+    const result = await speakAloud(text, language, rate, device => {
       if (id !== playback.current) return;
       sounded = true;
+      setDeviceVoice(device);
       setTalking(true);
-    }, "call");
+    }, "call", reply);
     if (id !== playback.current) return;
     setTalking(false);
     setUnavailable(!sounded);
     setNote("");
+    if (continueCall && callMic.current) {
+      if (result === "spoken") setResumeAfter(id);
+      else releaseMic();
+    }
   }
+
+  // Wait for the committed transcript and latest quota before listening again.
+  // Only an actual answer can continue an explicitly started conversation.
+  useEffect(() => {
+    if (resumeAfter !== playback.current || !callMic.current) return;
+    const usage = user?.usage;
+    if (panel || document.hidden || !user?.consent_voice || !scene || state.busy ||
+        (usage?.call_limit != null && usage.call_limit <= (usage.call_seconds || 0))) {
+      releaseMic();
+      return;
+    }
+    void talk(true);
+  }, [resumeAfter]);
+
+  useEffect(() => {
+    if (callMic.current && !user?.consent_voice) cancelTurn();
+  }, [user?.consent_voice]);
 
   useEffect(() => {
     if (!scene) return;
@@ -108,6 +144,7 @@ export function CallScreen() {
   useEffect(() => {
     const controller = new AbortController();
     const leave = () => {
+      releaseMic();
       silence();
       if (request.current) {
         request.current.abort();
@@ -145,6 +182,8 @@ export function CallScreen() {
       request.current = null;
       liveCapture.current?.cancel();
       liveCapture.current = null;
+      callMic.current?.close();
+      callMic.current = undefined;
       playback.current++;
       stopSpeech();
     };
@@ -230,17 +269,19 @@ export function CallScreen() {
     finally { setSaving(false); }
   }
 
-  function showTurn(heard: string, result: VoiceReply, typed = false) {
+  function showTurn(heard: string, result: VoiceReply, typed = false, audio?: RecordingResult["audio"]) {
     setTranslation(false);
     setTurns(previous => [...previous.slice(-19), result]);
     thread.append(heard, result, "call");
     setHint(Boolean(thread.read().hint));
     setNote("");
     if (typed) thread.change({callDraft:state.otherDraft || "", otherDraft:undefined});
-    void play(result.reply);
+    if (result.call_limit !== null && result.call_seconds >= result.call_limit) releaseMic();
+    void play(result.reply, 1, audio, !typed);
   }
 
   function turnFailed(error: unknown) {
+    releaseMic();
     if (error instanceof ApiError && error.status === 429 && typeof error.detail === "object"
         && error.detail && "code" in error.detail && error.detail.code === "call") setExhausted(true);
     setNote(error instanceof ApiError ? error.message : "Ответ не получен. Проверь связь. Твоя фраза осталась в поле ввода.");
@@ -284,20 +325,23 @@ export function CallScreen() {
     }
   }
 
-  async function talk() {
+  async function talk(continuation = false) {
     if (liveCapture.current) {
       if (phase === "recording") liveCapture.current.stop();
       return;
     }
-    if (busy || disabled || !scene || !user?.consent_voice) return;
+    if (busy || disabled || !scene || !user?.consent_voice || document.hidden) {
+      releaseMic();
+      return;
+    }
     silence();
-    haptic("light");
+    if (!continuation) haptic("light");
     setCaption("");
     setSamples([]);
     setLevel(undefined);
     setPhase("opening");
-    setNote("Разреши доступ к микрофону, если появится запрос.");
-    const capture = startCallCapture(language, { scene: scene.id, history: lines }, (ms, amplitude) => {
+    setNote(continuation ? "Включаю микрофон…" : "Разреши доступ к микрофону, если появится запрос.");
+    const capture = startCallCapture(language, { scene: scene.id, history: thread.read().messages }, (ms, amplitude) => {
       setLevel(amplitude);
       if (amplitude != null) setSamples(previous => [...previous.slice(-40), amplitude]);
       setPhase("recording");
@@ -305,35 +349,41 @@ export function CallScreen() {
     }, () => {
       setPhase("processing");
       setNote("Распознаю речь и готовлю ответ…");
-    }, setCaption);
+    }, setCaption, callMic.current);
     liveCapture.current = capture;
     try {
-      const { text, turn, error } = await capture.result;
-      if (liveCapture.current !== capture) return;
+      const { text, turn, error, audio } = await capture.result;
+      if (liveCapture.current !== capture) { audio?.cancel(); return; }
       liveCapture.current = null;
       setPhase("idle");
       if (error) {
         keepTranscript(text);
         return turnFailed(error);
       }
-      if (!text.trim()) return setNote("Не разобрал. Скажи ещё раз.");
+      if (!text.trim()) {
+        releaseMic();
+        audio?.cancel();
+        return setNote("Не разобрал. Скажи ещё раз.");
+      }
       if (turn) {
         const { call_limit, call_seconds } = turn;
         setUser(current => current?.id === user.id ?
           { ...current, usage: { ...current.usage, call_limit, call_seconds } } : current);
-        return showTurn(text, turn);
+        return showTurn(text, turn, false, audio);
       }
       // Browser recognition and older servers only return the transcript.
       await replyTo(text, true);
     } catch (error) {
       if (liveCapture.current !== capture) return;
       liveCapture.current = null;
+      releaseMic();
       setPhase("idle");
       setNote(error instanceof Error && error.message !== "abort" ? error.message : "Запись отменена.");
     }
   }
 
   function cancelTurn() {
+    releaseMic();
     request.current?.abort();
     request.current = null;
     liveCapture.current?.cancel();
@@ -387,17 +437,30 @@ export function CallScreen() {
   const micLabel = live ? "Остановить запись" : !scene ? (loadError ? "Обновить" : "Загрузка")
     : !user.consent_voice ? "Включить голос" : "Сказать вслух";
   const blocked = left === 0 || exhausted;
-  const panelTitle = panel === "summary" ? "После разговора" : panel === "scenes" ? "Тема звонка" : "Настройки голоса";
+  const panelTitle = panel === "summary" ? "После разговора" : panel === "scenes" ? "Тема звонка"
+    : panel === "handsfree" ? "Без нажатий" : "Настройки голоса";
   return (
     <main className="journey-call voice-room" ref={room}>
       <CityAir/>
       {panel && <dialog ref={dialog} className={`pace-sheet voice-panel ${panel === "summary" ? "call-summary" : ""}`}
         aria-labelledby="voice-panel-title" onCancel={e => { if (permissionBusy) e.preventDefault(); }}
-        onClose={() => { if (panel !== "scenes") silence(); setPanel(undefined); }}>
+        onClose={() => { if (panel !== "scenes" && panel !== "handsfree") silence(); setPanel(undefined); }}>
         <div className="pace-title">
           <h2 id="voice-panel-title">{panelTitle}</h2>
           <button type="button" aria-label="Продолжить разговор" disabled={permissionBusy} onClick={() => dialog.current?.close()}><X size={21}/></button>
         </div>
+        {panel === "handsfree" && <>
+          <p>Говори, когда появится «Слушаю». После ответа Яппо микрофон включится снова. Одну фразу можно говорить до 10 секунд.</p>
+          <p>Пока Яппо говорит, запись выключена. Чтобы перебить его, нажми «Говорить». Если замолчишь или свернёшь Telegram, режим отключится.</p>
+          <button type="button" className="voice-accept" disabled={busy || disabled || !user.consent_voice}
+            onClick={() => {
+              if (callMic.current) return;
+              dialog.current?.close();
+              callMic.current = new CallMic();
+              setHandsFree(true);
+              void talk();
+            }}>Включить микрофон</button>
+        </>}
         {panel === "settings" && <>
           {!user.consent_voice && <>
             <p>Для распознавания речи запись может передаваться сервису обработки голоса. Разрешение можно отозвать здесь в любой момент.</p>
@@ -509,7 +572,7 @@ export function CallScreen() {
               <i key={i} style={{height: 3 + 19 * (samples[samples.length - 41 + i] || 0)}}/>)}
           </div>}
           <div role="status">{state.busy ? "Жду ответ из переписки…" : talking
-            ? <button onClick={() => { silence(); setNote(""); }}><span className="voice-stop" aria-hidden="true"/>Остановить голос</button>
+            ? <button onClick={cancelTurn}><span className="voice-stop" aria-hidden="true"/>Остановить голос{deviceVoice && " · голос устройства"}</button>
             : note || (blocked ? "Ответы на сегодня закончились" : user.consent_voice && "Нажми и говори до 10 секунд")}
             {!busy && !talking && note === chatFailed && <button onClick={leaveScene}>К черновику в чате</button>}
             {!busy && !talking && state.otherDraft && <button onClick={() => {
@@ -536,15 +599,18 @@ export function CallScreen() {
           </button>
           <button type="button" className="voice-end" onClick={finish}><PhoneDisconnect weight="fill" size={25}/>Завершить<span className="sr-only"> разговор</span></button>
         </div>
-        {capturing ? <button className="voice-cancel" onClick={() => liveCapture.current?.cancel()}>
+        {handsFree ? <button type="button" className="voice-cancel" onClick={cancelTurn}>Выключить режим без нажатий</button>
+          : capturing ? <button className="voice-cancel" onClick={() => liveCapture.current?.cancel()}>
           {phase === "processing" ? "Остановить ожидание" : "Отменить запись"}</button>
           : phase === "reply" ? <button className="voice-cancel" onClick={() => {
             cancelTurn();
             setNote("Ожидание остановлено. Фраза осталась в поле ввода.");
           }}>Остановить ожидание</button>
-          : <p className="voice-count">
-            {mode} · {blocked ? "Продолжим завтра" : left == null ? "Без лимита" : `Ответов сегодня осталось — ${left}`}
-          </p>}
+          : <div className="voice-count">
+            <span>{mode} · {blocked ? "Продолжим завтра" : left == null ? "Без лимита" : `Ответов сегодня осталось — ${left}`}</span>
+            {user.consent_voice && !disabled && <button type="button" aria-haspopup="dialog"
+              onClick={() => openPanel("handsfree")}>Без нажатий</button>}
+          </div>}
         <form className="voice-text" onSubmit={event => {
           event.preventDefault();
           typing.current?.blur();
@@ -552,9 +618,9 @@ export function CallScreen() {
         }}>
           <label htmlFor="call-line" aria-label="Или напиши"><Keyboard size={22}/></label>
           <input ref={typing} id="call-line" name="reply" aria-label="Написать ответ" placeholder={free && lines.length === 1 ? "Предложи тему…" : "Или напиши…"} value={draft}
-            maxLength={400} disabled={busy || disabled} autoCapitalize="none" autoCorrect="off" spellCheck={false}
+            maxLength={400} disabled={busy || disabled || handsFree} autoCapitalize="none" autoCorrect="off" spellCheck={false}
             enterKeyHint="send" onChange={event => thread.change({callDraft:event.target.value})} />
-          <button type="submit" disabled={!draft.trim() || busy || disabled}>Ответить</button>
+          <button type="submit" disabled={!draft.trim() || busy || disabled || handsFree}>Ответить</button>
         </form>
       </section>
     </main>

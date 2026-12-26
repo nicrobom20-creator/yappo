@@ -143,7 +143,9 @@
 }
 .voice-mic i { width:22px; height:22px; border-radius:5px; background:white; }
 .voice-count,.voice-cancel { display:grid; place-items:center; min-height:44px; width:100%; }
-.voice-count { font-size:12px; line-height:1.25; color:var(--voice-muted); }
+.voice-count { display:flex; align-items:center; justify-content:center; gap:10px; font-size:12px; line-height:1.25; color:var(--voice-muted); }
+.voice-count button { flex:none; min-height:44px; padding:0 6px; color:var(--voice-accent); font-size:14px; font-weight:650; }
+.voice-count span { text-wrap:balance; }
 .voice-cancel { color:#ffb8b2; font-size:15px; font-weight:600; }
 .voice-text {
   display:flex; width:100%; align-items:center; gap:8px;

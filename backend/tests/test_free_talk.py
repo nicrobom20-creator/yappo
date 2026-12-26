@@ -109,6 +109,10 @@ def test_live_conversation_preserves_context_but_never_forces_a_scene(offline, c
         assert not result["hint_ru"] and result["correction"] is None
         assert result.get("study") is None
     assert len(seen) == 2
+    chat_prompt, call_prompt = (item[0] for item in seen)
+    assert "Разговор по телефону" not in chat_prompt
+    assert "Разговор по телефону" in call_prompt and len(call_prompt) < len(chat_prompt)
+    assert all(field in call_prompt for field in ("translation", "correction", "hint_ru", "note_ru"))
     for prompt, prior, text in seen:
         assert "Тему выбирает ученик" in prompt and LANGUAGES["en"]["native"] in prompt
         assert all(part not in prompt for part in ("Опора сцены", "образец:", "Не выходи из сцены", "Saturn"))

@@ -3,12 +3,13 @@ import io
 import math
 import os
 import struct
-import uuid
 import wave
 from shutil import which
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from playwright.sync_api import sync_playwright, expect
+
+from demo_session import demo_token
 
 BASE = "http://127.0.0.1:3033"
 
@@ -24,7 +25,7 @@ def tone(seconds):
 
 
 def onboard(p):
-    token = p.request.post(BASE + "/api/auth/demo", data={"device_id": uuid.uuid4().hex}).json()["token"]
+    token = demo_token(BASE)
     auth = {"Authorization": "Bearer " + token}
     data = dict(language="en", mascot="parrot", daily_goal=10, timezone="UTC", consent_voice=True,
                 age_band="teen", consent_terms=True)

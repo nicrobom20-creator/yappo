@@ -260,6 +260,7 @@ def test_gemini_retries_an_overloaded_model_then_uses_the_fallback(monkeypatch):
     monkeypatch.setenv("GEMINI_STT_FALLBACK", "backup-model")
     get_settings.cache_clear()
     calls = []
+    waits = []
 
     class Response:
         def __init__(self, status, payload):
@@ -285,13 +286,14 @@ def test_gemini_retries_an_overloaded_model_then_uses_the_fallback(monkeypatch):
                 return Response(200, {"candidates": [{"content": {"parts": [{"text": '{"speech": true, "text": "Hello"}'}]}}]})
             return Response(503, {"error": {"status": "UNAVAILABLE"}})
 
-    async def no_sleep(_):
-        return None
+    async def no_sleep(seconds):
+        waits.append(seconds)
 
     monkeypatch.setattr(httpx, "AsyncClient", Client)
     monkeypatch.setattr(speech.asyncio, "sleep", no_sleep)
     assert asyncio.run(transcribe(b"123456", "phrase.webm", "audio/webm", "en-US")) == "Hello"
     assert calls == ["main-model", "main-model", "backup-model"]
+    assert waits == [0.6]
     get_settings.cache_clear()
 
 

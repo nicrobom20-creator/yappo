@@ -119,19 +119,43 @@ def test_gemini_discards_thinking_and_rejects_truncated_output():
         speech.clean_transcript('{"speech":true,"text":')
 
 
-def test_missing_model_skips_unnecessary_resend(settings, provider, monkeypatch):
+@pytest.mark.parametrize("status", [404, 429])
+def test_unavailable_model_skips_unnecessary_resend(settings, provider, monkeypatch, status):
     settings.gemini_api_key = "gemini-test"
     settings.gemini_model = "removed-model"
     settings.gemini_stt_fallback = "working-model"
     calls, responses = provider
     responses.extend([
-        httpx.Response(404),
+        httpx.Response(status),
         httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "Hi!"}]}}]}),
     ])
 
     async def no_wait(_):
-        pytest.fail("A permanent 404 should not delay fallback")
+        pytest.fail("An unavailable model should not delay fallback")
 
     monkeypatch.setattr(speech.asyncio, "sleep", no_wait)
     assert asyncio.run(speech.transcribe(b"quiet", "x.webm", "audio/webm")) == "Hi!"
     assert len(calls) == 2 and "working-model" in calls[1].url.path
+
+
+@pytest.mark.parametrize("failure", ["read", "malformed"])
+def test_response_lost_after_upload_never_replays_audio(settings, monkeypatch, failure):
+    settings.gemini_api_key = "gemini-test"
+    settings.gemini_stt_fallback = "working-model"
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        if failure == "read":
+            raise httpx.ReadError("connection lost")
+        return httpx.Response(200, content=b"broken")
+
+    @asynccontextmanager
+    async def client(timeout):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as conn:
+            yield conn
+
+    monkeypatch.setattr(speech, "provider_client", client)
+    with pytest.raises(speech.ServiceError) as error:
+        asyncio.run(speech.transcribe(b"quiet", "x.webm", "audio/webm"))
+    assert error.value.status == 502 and len(calls) == 1

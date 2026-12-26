@@ -2,9 +2,10 @@
 import os
 from pathlib import Path
 from shutil import which
-from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
+
+from demo_session import demo_token
 
 BASE = "http://127.0.0.1:" + str(int(os.getenv("YAPPO_QA_PORT", "3033")))
 
@@ -22,7 +23,7 @@ def run(browser, style):
         route.abort()
 
     p.route("**/api/shop/**", prevent_write)
-    token = p.request.post(BASE + "/api/auth/demo", data={"device_id": uuid4().hex}).json()["token"]
+    token = demo_token(BASE)
     auth = {"Authorization": "Bearer " + token}
     data = dict(language="en", mascot="parrot", daily_goal=10, timezone="UTC", age_band="teen", consent_terms=True)
     assert p.request.post(BASE + "/api/onboarding", data=data, headers=auth).ok

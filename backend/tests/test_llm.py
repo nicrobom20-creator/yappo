@@ -88,6 +88,62 @@ def test_gemini_http_error_falls_back_to_demo(monkeypatch):
     assert result["reply"]
 
 
+def test_call_keeps_private_thoughts_out_of_spoken_reply(monkeypatch):
+    class Mixed(_Client):
+        async def post(self, url, json=None, headers=None):
+            prompt = json["systemInstruction"]["parts"][0]["text"]
+            assert "Разговор по телефону" in prompt and "Оставайся в роли" in prompt
+            assert "средний" in prompt and "безопасные для детей темы" in prompt
+            return _Response({"candidates": [{"content": {"parts": [
+                {"thought": True, "text": '{"reply":"wrong line"}'},
+                {"text": '{"reply":"Tea it is!",'},
+                {"text": '"translation":"Тогда чай!","correction":null,"hint_ru":"Ответь."}'},
+            ]}}]})
+
+    monkeypatch.setattr(httpx, "AsyncClient", Mixed)
+    settings = Settings(llm_provider="gemini", gemini_api_key="test-key")
+    result = asyncio.run(chat_reply(settings, language="en", scene_id="cafe",
+                                    history=[], user_text="Tea, please.", mascot_name="Яппо",
+                                    band="mid", spoken=True))
+    assert result["source"] == "llm" and result["reply"] == "Tea it is!"
+    assert result["translation"] == "Тогда чай!" and result["hint_ru"] == "Ответь."
+
+
+def test_call_does_not_repeat_unrelated_provider_rejections(monkeypatch):
+    calls = []
+
+    class Rejected(_Client):
+        async def post(self, url, json=None, headers=None):
+            calls.append(url)
+            return _Response({"error": {"message": "invalid model"}}, status=400)
+
+    monkeypatch.setattr(httpx, "AsyncClient", Rejected)
+    for provider in ("gemini", "openai"):
+        settings = Settings(llm_provider=provider, gemini_api_key="test-key", llm_api_key="test-key")
+        result = asyncio.run(chat_reply(settings, language="en", scene_id="free",
+                                        history=[], user_text="Hello", mascot_name="Яппо", spoken=True))
+        assert result["source"] == "fallback"
+    assert len(calls) == 2
+
+
+def test_call_keeps_fallback_for_chat_service_without_json_format(monkeypatch):
+    calls = []
+
+    class Legacy(_Client):
+        async def post(self, url, json=None, headers=None):
+            calls.append("response_format" in json)
+            if "response_format" in json:
+                return _Response({"error": {"param": "response_format"}}, status=400)
+            return _Response({"choices": [{"message": {"content": '{"reply":"Hi!"}'}}]})
+
+    monkeypatch.setattr(httpx, "AsyncClient", Legacy)
+    result = asyncio.run(chat_reply(Settings(llm_provider="openai", llm_api_key="test-key"),
+                                    language="en", scene_id="free", history=[], user_text="Hello",
+                                    mascot_name="Яппо", spoken=True))
+    assert calls == [True, False]
+    assert result["source"] == "llm" and result["reply"] == "Hi!"
+
+
 def test_private_input_stays_local_and_history_is_scrubbed(monkeypatch):
     monkeypatch.setattr(httpx, "AsyncClient", _Client)
     settings = Settings(llm_provider="gemini", gemini_api_key="test-key")

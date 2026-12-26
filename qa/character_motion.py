@@ -1,10 +1,10 @@
 """Check the real mobile character rig on a loopback demo. No live speech service."""
 import os
-import uuid
 from pathlib import Path
 from shutil import which
 
 from playwright.sync_api import expect, sync_playwright
+from demo_session import demo_token
 from voice import tone
 
 BASE = "http://127.0.0.1:" + str(int(os.getenv("YAPPO_QA_PORT", "3033")))
@@ -56,7 +56,7 @@ def run(browser):
     page.route("https://*/**", lambda route: route.abort())
     sample = tone(2)
     page.route("**/api/tts*", lambda route: route.fulfill(content_type="audio/wav", body=sample))
-    token = page.request.post(BASE + "/api/auth/demo", data={"device_id": uuid.uuid4().hex}).json()["token"]
+    token = demo_token(BASE)
     auth = {"Authorization": "Bearer " + token}
     profile = dict(language="en", mascot="parrot", daily_goal=10, timezone="UTC", consent_voice=False,
                    age_band="teen", consent_terms=True)

@@ -33,7 +33,7 @@ from app.content import (
     scenes_for,
 )
 from app.gamification import ACHIEVEMENTS, apply_streak, level_progress
-from app.llm import chat_reply, demo_reply
+from app.llm import chat_reply, demo_reply, local_conversation_only
 from app.models import Achievement, Payment, Progress, ReferralReward, TrialGrant, UsageDay, User, XpEvent
 from app.ids import DEMO_ID_BASE, new_email_telegram_id, new_public_id
 from app.payments import create_local_payment, create_rollypay_payment, reconcile_payment
@@ -1247,13 +1247,17 @@ async def voice_turn(
         })
     row.call_seconds = used + 12 if limit is None else min(limit, used + 12)
     weak_skill = "" if scene == "free" else _tutor_skill(session, user)
-    course_band = resolve_band(course_pace.route(session, user))
+    settings = get_settings()
+    local = local_conversation_only(settings, kids_mode=user.kids_mode, age_band=user.age_band)
+    # Only the model prompt reads this field. Local replies already use the
+    # selected scene and skill, so avoid an extra database round trip per turn.
+    course_band = resolve_band(user if local else course_pace.route(session, user))
     session.commit()
     mascot_name = MASCOTS.get(user.mascot, MASCOTS["parrot"])["name"]
     try:
         result = await asyncio.wait_for(
             chat_reply(
-                get_settings(),
+                settings,
                 language=user.language,
                 scene_id=scene,
                 history=clean_history,
@@ -1261,7 +1265,7 @@ async def voice_turn(
                 mascot_name=mascot_name,
                 mascot_id=user.mascot or "parrot",
                 band=course_band, weak_skill=weak_skill,
-                local_only=user.kids_mode or user.age_band != "adult",
+                local_only=local, spoken=True,
             ),
             timeout=1.7,
         )

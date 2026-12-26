@@ -209,11 +209,21 @@ async def ensure_audio(text: str, lang: str, profile: VoiceProfile = "female") -
     return await asyncio.shield(task)
 
 
+def dialogue_voice(lang: str, profile: VoiceProfile = "female") -> str:
+    # Keep the lesson recordings stable. Dialogue previews use exactly the call voices.
+    tag = lang.lower().replace("_", "-")
+    if tag == "en-gb":
+        return "en-GB-ThomasNeural" if profile == "male" else "en-GB-LibbyNeural"
+    if tag in {"en", "en-us"}:
+        return "en-US-AndrewMultilingualNeural" if profile == "male" else "en-US-AvaMultilingualNeural"
+    return voice_for(lang, profile)
+
+
 async def call_audio(text: str, lang: str, profile: VoiceProfile = "female"):
     """Private, non-persistent stream. No transcript in URLs, files or exception logs."""
     import edge_tts
 
-    voice = edge_tts.Communicate(text, voice_for(lang, profile), rate=DIALOGUE_RATE)
+    voice = edge_tts.Communicate(text, dialogue_voice(lang, profile), rate=DIALOGUE_RATE)
     try:
         async with asyncio.timeout(12):
             async for event in voice.stream():

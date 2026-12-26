@@ -2,9 +2,9 @@
 import os
 from pathlib import Path
 from shutil import which
-import uuid
 
 from playwright.sync_api import expect, sync_playwright
+from demo_session import demo_token
 from voice import BASE, tone
 
 
@@ -15,7 +15,7 @@ def run(browser):
     p.on("pageerror", lambda exc: errors.append(str(exc)))
     p.route("https://*/**", lambda r: r.abort())
     p.route("**/api/tts*",lambda r:r.fulfill(content_type="audio/wav", body=tone(1)))
-    token = p.request.post(BASE + "/api/auth/demo", data={"device_id":uuid.uuid4().hex}).json()["token"]
+    token = demo_token(BASE)
     data = dict(language="en",mascot="parrot",daily_goal=10,timezone="UTC",consent_voice=True,
                 placement_level="talk",age_band="teen",consent_terms=True)
     auth = {"Authorization":"Bearer "+token}
@@ -122,7 +122,7 @@ def run(browser):
     p = browser.new_page(viewport={"width":390,"height":844}, reduced_motion="no-preference")
     p.on("pageerror",lambda exc:errors.append(str(exc)))
     p.route("https://*/**",lambda r:r.abort())
-    token = p.request.post(BASE+"/api/auth/demo",data={"device_id":uuid.uuid4().hex}).json()["token"]
+    token = demo_token(BASE)
     headers = {"Authorization":"Bearer "+token}
     assert p.request.post(BASE+"/api/onboarding",data={**data,"age_band":"adult"},headers=headers).ok
     p.add_init_script(f'localStorage.setItem("yappo_token", "{token}")')

@@ -4,7 +4,8 @@ from json import dumps, loads
 from statistics import median, quantiles
 from time import perf_counter
 from urllib.request import Request, urlopen
-from uuid import uuid4
+
+from demo_session import demo_token
 
 BASE = "http://127.0.0.1:3033"
 
@@ -19,7 +20,7 @@ def call(path, body=None, token=""):
 
 
 def benchmark():
-    token = call("/api/auth/demo", {"device_id": "qa-" + uuid4().hex})["token"]
+    token = demo_token(BASE)
     call("/api/onboarding", dict(language="zh", mascot="parrot", daily_goal=10, timezone="UTC",
                                  age_band="teen", consent_terms=True, consent_voice=False), token)
 

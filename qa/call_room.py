@@ -2,9 +2,9 @@
 import os
 from pathlib import Path
 from shutil import which
-from uuid import uuid4
 
 from playwright.sync_api import sync_playwright, expect
+from demo_session import demo_token
 from voice import BASE, tone
 
 
@@ -21,7 +21,7 @@ def run(browser, style):
     p.route("https://*/**", lambda r: r.abort())
     p.route("**/api/tts*", lambda r: r.fulfill(content_type="audio/wav", body=tone(1)))
     p.on("request", lambda r: changes.append(r.post_data_json) if r.url.endswith("/api/settings") else None)
-    token = p.request.post(BASE + "/api/auth/demo", data={"device_id": uuid4().hex}).json()["token"]
+    token = demo_token(BASE)
     data = dict(language="en", mascot="parrot", daily_goal=10, timezone="UTC", consent_voice=False,
                 age_band="teen", consent_terms=True)
     auth = {"Authorization": "Bearer " + token}

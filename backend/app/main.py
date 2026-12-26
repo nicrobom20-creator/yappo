@@ -618,8 +618,15 @@ def create_app() -> FastAPI:
         return {"ok": True, "release": revision[:12] if re.fullmatch(r"[a-f0-9]{40}", revision) else "",
                 "webhook_verified": getattr(app.state, "webhook_verified", False)}
 
+    def allow_private_voice(request: Request, user_id: int) -> bool:
+        from app import ratelimit
+        ip = ratelimit.client_ip(request)
+        return all(ratelimit.limiter.allow(key, ratelimit.TTS_NEW_PER_MINUTE, 60)
+                   for key in (f"tts-new:{ip}", f"tts-new-user:{user_id}"))
+
     @app.post("/api/tts")
-    async def stream_call_audio(request: Request, body: CallAudioIn, user: User = Depends(current_user)):
+    async def stream_call_audio(request: Request, body: CallAudioIn, user: User = Depends(current_user),
+                                session: Session = Depends(get_session)):
         from app import ratelimit
         from app.llm import _clean
         from app.tts import call_audio
@@ -627,10 +634,10 @@ def create_app() -> FastAPI:
         clean = _clean(" ".join(body.text.split()))
         if not clean:
             raise HTTPException(400, "Пустая фраза")
-        ip = ratelimit.client_ip(request)
-        for key in (f"tts-new:{ip}", f"tts-new-user:{user.id}"):
-            if not ratelimit.limiter.allow(key, ratelimit.TTS_NEW_PER_MINUTE, 60):
-                raise ratelimit.too_many(ratelimit.TOO_MANY_TTS)
+        if not allow_private_voice(request, user.id):
+            raise ratelimit.too_many(ratelimit.TOO_MANY_TTS)
+        # Audio does not need a database connection while it streams.
+        session.rollback()
         return StreamingResponse(call_audio(clean, body.lang, body.voice), media_type="audio/mpeg",
                                  headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"})
 
@@ -1082,6 +1089,8 @@ def create_app() -> FastAPI:
         lang: str = Form(""),
         mode: Literal["lesson", "call"] = Form("lesson"),
         turn: str | None = Form(None, max_length=12000),
+        reply_voice: VoiceProfile | None = Form(None),
+        reply_accent: Literal["en-GB", "en-US"] = Form("en-GB"),
         user: User = Depends(current_user),
         session: Session = Depends(get_session),
     ):
@@ -1092,6 +1101,7 @@ def create_app() -> FastAPI:
             raise HTTPException(429, "Слишком много записей. Подожди минуту.")
         context = None
         language = user.language
+        learner_id = user.id
         if turn is not None:
             if mode != "call":
                 raise HTTPException(400, "Для урока нельзя отправлять контекст звонка")
@@ -1128,7 +1138,28 @@ def create_app() -> FastAPI:
                 # Let the learner keep the transcript without retrying the recording.
                 return JSONResponse({"text": text, "detail": error.detail}, status_code=error.status,
                                     headers={"Cache-Control": "no-store"})
-            return {"text": text, "turn": result}
+            payload = {"text": text, "turn": result}
+            if reply_voice and "application/x-yappo-turn" in request.headers.get("accept", ""):
+                from app.llm import _clean
+                from app.tts import call_audio
+
+                # Opt-in framing: one UTF-8 JSON line followed by raw MP3 frames.
+                # Never reload the account or hold a DB session while streaming.
+                session.rollback()
+                clean = _clean(" ".join(result["reply"].split()))
+                tag = reply_accent if language == "en" else language
+                voiced = bool(clean) and allow_private_voice(request, learner_id)
+
+                async def reply_stream():
+                    yield (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+                    if voiced:
+                        async for chunk in call_audio(clean, tag, reply_voice):
+                            yield chunk
+
+                return StreamingResponse(reply_stream(), media_type="application/x-yappo-turn",
+                                         headers={"Cache-Control": "private, no-store, no-transform",
+                                                  "X-Accel-Buffering": "no", "X-Content-Type-Options": "nosniff"})
+            return payload
         return {"text": text}
 
     @app.post("/api/study/{node_id}/check")

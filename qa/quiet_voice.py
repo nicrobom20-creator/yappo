@@ -1,16 +1,34 @@
-"""Loopback lesson. A real MediaRecorder captures two soft syllables from Web Audio."""
+"""Loopback lesson and call. A real MediaRecorder captures signals from Web Audio."""
 from shutil import which
-import uuid
 from playwright.sync_api import sync_playwright, expect
-from voice import BASE, tone
+from voice import BASE, onboard, tone
 
 
-def check(browser):
+def voice_page(browser, duration):
     p = browser.new_page(viewport={"width": 375, "height": 720}, is_mobile=True, has_touch=True)
     p.set_default_timeout(7000)
     p.route("https://*/**", lambda r: r.abort())
-    sound = tone(5)
+    sound = tone(duration)
     p.route("**/api/tts*", lambda r: r.fulfill(content_type="audio/wav", body=sound))
+    onboard(p)
+    p.add_init_script("""
+        Object.defineProperty(window, 'webkitSpeechRecognition', {value:undefined});
+        Object.defineProperty(window, 'SpeechRecognition', {value:undefined});
+    """)
+    return p
+
+
+def tail_level(p, start, end):
+    return p.evaluate("""async ([start,end]) => {
+        const ctx = new OfflineAudioContext(1,1,16000);
+        const clip = await ctx.decodeAudioData(await firstClip.arrayBuffer());
+        const data = clip.getChannelData(0).slice(start*clip.sampleRate, end*clip.sampleRate);
+        return Math.sqrt(data.reduce((s,n)=>s+n*n,0) / data.length);
+    }""", [start, end])
+
+
+def check(browser):
+    p = voice_page(browser, 5)
     uploads, errors = [], []
     p.on("pageerror", lambda error: errors.append(str(error)))
 
@@ -19,15 +37,7 @@ def check(browser):
         route.fulfill(json={"text": "Good morning"})
 
     p.route("**/api/speech", recognize)
-    token = p.request.post(BASE + "/api/auth/demo", data={"device_id": uuid.uuid4().hex}).json()["token"]
-    auth = {"Authorization": "Bearer " + token}
-    data = dict(language="en", mascot="parrot", daily_goal=10, timezone="UTC", consent_voice=True,
-                age_band="teen", consent_terms=True)
-    assert p.request.post(BASE + "/api/onboarding", data=data, headers=auth).ok
-    p.add_init_script(f'localStorage.setItem("yappo_token", "{token}")')
     p.add_init_script("""
-        Object.defineProperty(window, 'webkitSpeechRecognition', {value:undefined});
-        Object.defineProperty(window, 'SpeechRecognition', {value:undefined});
         navigator.mediaDevices.getUserMedia = async () => {
           const ctx = new AudioContext();
           await ctx.resume();
@@ -68,12 +78,7 @@ def check(browser):
     assert 2550 <= duration < 4400, duration
     # Inspect the actual encoded signal in the last 200 ms of the second
     # syllable. The mock transcript by itself cannot detect a cut-off clip.
-    tail = p.evaluate("""async () => {
-        const ctx = new OfflineAudioContext(1,1,16000);
-        const clip = await ctx.decodeAudioData(await firstClip.arrayBuffer());
-        const data = clip.getChannelData(0).slice(1.6*clip.sampleRate, 1.8*clip.sampleRate);
-        return Math.sqrt(data.reduce((s,n)=>s+n*n,0) / data.length);
-    }""")
+    tail = tail_level(p, 1.6, 1.8)
     assert tail and tail > .0008, tail
     assert len(uploads) == 1 and uploads[0] > 600 and p.evaluate('track.readyState === "ended"')
     assert not errors, errors
@@ -132,6 +137,55 @@ def check(browser):
     expect(sample).to_have_count(0)
     assert len(uploads) == 2 and not errors
     print("PASS private microphone check, local playback, discard, pagehide and zero extra uploads")
+    p.close()
+
+
+def check_call_pause(browser):
+    """Measure just the end-of-speech to request gap, excluding backend and TTS."""
+    p = voice_page(browser, 3)
+    p.add_init_script("""
+        navigator.mediaDevices.getUserMedia = async () => {
+          const ctx = new AudioContext();
+          await ctx.resume();
+          const dest = ctx.createMediaStreamDestination();
+          const osc = ctx.createOscillator(), gain = ctx.createGain();
+          osc.connect(gain); gain.connect(dest);
+          const now = ctx.currentTime;
+          gain.gain.value = 0;
+          for (const [t,v] of [[.12,.07],[.56,.014],[.76,.05],[1.1,.07],[1.5,.008],[1.7,0]])
+            gain.gain.setValueAtTime(v,now+t);
+          osc.start(); osc.stop(now + 1.7);
+          window.track = dest.stream.getAudioTracks()[0];
+          window.endOfSound = performance.now() + 1700;
+          return dest.stream;
+        };
+        const send = window.fetch;
+        window.uploads = 0;
+        window.fetch = (...args) => {
+          if (String(args[0]).endsWith('/api/speech')) {
+            const form = args[1].body;
+            window.uploads++;
+            window.pauseMs = performance.now() - endOfSound;
+            window.firstClip = form.get('audio');
+            window.mode = form.get('mode');
+            return Promise.resolve(Response.json({text:'Good morning',turn:{
+              reply:'Good morning!',call_limit:180,call_seconds:12,source:'demo'
+            }}));
+          }
+          return send(...args);
+        };
+    """)
+    p.goto(BASE + "/call?scene=practice-gate")
+    p.locator(".rig-speaking").wait_for()
+    p.get_by_label("Сказать вслух").click()
+    p.wait_for_function("() => window.uploads > 0")
+    pause = p.evaluate("window.pauseMs")
+    assert 300 < pause < 1000, pause  # leave headroom for scheduling on a shared runner
+    assert p.evaluate("uploads===1 && mode==='call' && track.readyState==='ended'")
+    tail = tail_level(p, 1.55, 1.65)
+    assert tail and tail > .001, tail
+    print("PASS fluent call, soft ending retained, upload after", round(pause), "ms of silence")
+    p.close()
 
 
 if __name__ == "__main__":
@@ -139,4 +193,5 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(executable_path=which("google-chrome") or which("chromium"),
                                      args=["--autoplay-policy=no-user-gesture-required"])
         check(browser)
+        check_call_pause(browser)
         browser.close()

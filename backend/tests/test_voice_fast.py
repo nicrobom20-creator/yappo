@@ -26,10 +26,39 @@ def record(client, monkeypatch):
 
     monkeypatch.setattr("app.main.transcribe", hear)
 
-    def send(turn=TURN, mode="call"):
+    def send(turn=TURN, mode="call", **extra):
         return client.post("/api/speech", files={"audio": ("voice.webm", b"a"*600, "audio/webm")},
-                           data={"turn": json.dumps(turn), "mode": mode, "lang": "en-US"})
+                           data={"turn": json.dumps(turn), "mode": mode, "lang": "en-US", **extra})
     return send
+
+
+def test_call_streams_transcript_and_mp3_in_one_private_response(record, client, monkeypatch):
+    calls = []
+
+    async def audio(text, lang, voice):
+        calls.append((text, lang, voice))
+        yield b"ID3"
+        yield b"\x00\n\xff"
+
+    monkeypatch.setattr("app.tts.call_audio", audio)
+    assert record(reply_voice="male").headers["content-type"] == "application/json"
+    assert not calls
+    client.headers["Accept"] = "application/x-yappo-turn"
+    assert record(reply_voice="arbitrary").status_code == 422
+    response = record(reply_voice="male", reply_accent="en-US")
+    assert response.headers["content-type"] == "application/x-yappo-turn"
+    assert "no-store" in response.headers["cache-control"]
+    line, body = response.content.split(b"\n", 1)
+    data = json.loads(line)
+    assert data["text"] == TRANSCRIPT
+    assert data["turn"]["call_seconds"] == 24
+    assert calls == [(data["turn"]["reply"], "en-US", "male")]
+    assert body == b"ID3\x00\n\xff"
+    monkeypatch.setattr("app.ratelimit.TTS_NEW_PER_MINUTE", 0)
+    silent = record(reply_voice="male")
+    line, body = silent.content.split(b"\n", 1)
+    assert json.loads(line)["turn"]["reply"] and body == b""
+    assert len(calls) == 1
 
 
 def test_recording_uses_one_turn_and_returns_only_usage_delta(record, client, monkeypatch):
@@ -119,6 +148,15 @@ def test_compact_path_costs_less_than_separate_requests(record, client):
     assert legacy.json()["reply"] == combined.json()["turn"]["reply"]
     print("SQL statements / JSON bytes, separate", old, "combined", new)
     assert new[0] < old[0] and new[1] < old[1]
+
+
+def test_local_recorded_turn_skips_model_only_course_lookup(record, monkeypatch):
+    def forbidden(*args):
+        pytest.fail("The local reply does not use a model prompt")
+
+    monkeypatch.setattr(services.course_pace, "route", forbidden)
+    result = record().json()["turn"]
+    assert result["source"] == "demo" and result["call_seconds"] == 12
 
 
 def test_pool_only_reuses_connections_within_lifespan():

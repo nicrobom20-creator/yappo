@@ -2,9 +2,9 @@
 import os
 from pathlib import Path
 from shutil import which
-from uuid import uuid4
 
 from playwright.sync_api import sync_playwright, expect
+from demo_session import demo_token
 from voice import BASE, tone
 
 
@@ -16,7 +16,7 @@ def check(browser, style):
     sent, loaded, errors = [], [], []
     p.on("pageerror",lambda e: errors.append(str(e)))
     p.on("response", lambda r: loaded.append((r.url.split("/")[-1],r.status)) if "journey/pet-" in r.url else None)
-    token = p.request.post(BASE + "/api/auth/demo", data={"device_id":uuid4().hex}).json()["token"]
+    token = demo_token(BASE)
     auth = {"Authorization":"Bearer "+token}
     data = dict(language="zh" if style=="minimal" else "en", mascot="parrot", daily_goal=10,
                 timezone="UTC", consent_voice=False, age_band="teen", consent_terms=True)
@@ -25,7 +25,13 @@ def check(browser, style):
     home["pet"].update(crackers=2)
     p.add_init_script(f'localStorage.setItem("yappo_token","{token}");localStorage.setItem("yappo_style","{style}")')
     p.route("**/api/pet",lambda r:r.fulfill(json=home))
-    p.route("**/api/pet/feed", lambda r:sent.append(r))
+    def handle_feed(route):
+        sent.append(route)
+        if len(sent) == 2:
+            home["pet"]["crackers"]=0
+            route.fulfill(json=home)
+
+    p.route("**/api/pet/feed", handle_feed)
     p.goto(BASE+"/pet")
     stage = p.locator(".pet-stage")
     expect(stage).to_be_visible()
@@ -78,12 +84,12 @@ def check(browser, style):
     home["pet"]["crackers"]=1
     p.get_by_text("Обновить",exact=True).click()
     expect(feed).to_have_text("Покормить · ×1")
-    with p.expect_request("**/api/pet/feed"):
+    # Playwright can report request before the route handler has run.
+    # Wait for the actual response before inspecting the second call.
+    with p.expect_response("**/api/pet/feed"):
         feed.click()
     assert len(sent)==2
     assert sent[1].request.post_data_json=={"expected_crackers":1}
-    home["pet"]["crackers"]=0
-    sent[1].fulfill(json=home)
     expect(p.get_by_text("К урокам",exact=True)).to_be_visible()
     expect(p.locator(".pet-info")).to_contain_text("Яппо съел крекер!")
     assert not errors, errors
