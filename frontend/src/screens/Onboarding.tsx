@@ -454,16 +454,20 @@ export function Onboarding({ guestSignIn = false }: { guestSignIn?: boolean }) {
           )}
         </div>
         <div className="welcome-actions">
-          {phase === "langs" && <GoldButton disabled={busy} onClick={() => setPhase("goal")}>Дальше</GoldButton>}
+          {phase === "langs" && <>
+            <GoldButton disabled={busy} onClick={() => void beginFirstLesson(false)}>
+              {busy ? "Открываем урок…" : level === "start" ? "Начать с основ" : "Начать первый урок"}
+            </GoldButton>
+            <button type="button" className="welcome-tune" disabled={busy} onClick={() => setPhase("goal")}>
+              Выбрать цель, уровень и время
+            </button>
+          </>}
           {phase === "goal" && <GoldButton onClick={() => setPhase("level")}>Дальше</GoldButton>}
           {phase === "level" && languages[0] === "en" && (
             <button type="button" className="choice-btn px-3 py-3 text-gold2" disabled={busy} onClick={() => void startQuiz()}>Проверить английский · 8 вопросов</button>
           )}
           {phase === "level" && <GoldButton disabled={busy} onClick={() => setPhase("time")}>Дальше</GoldButton>}
           {phase === "time" && <GoldButton disabled={busy} onClick={() => void beginFirstLesson(false)}>{busy ? "Открываем урок…" : "Начать первый урок"}</GoldButton>}
-          {phase === "langs" && (
-            <button type="button" className="text-sm text-cream/60" disabled={busy} onClick={() => void beginFirstLesson(false)}><span>Пропустить</span> настройку и начать урок</button>
-          )}
           {phase === "results" && result && (
             <GoldButton onClick={() => { setLevel(result.level); setPhase("time"); }}>Принять рекомендацию</GoldButton>
           )}

@@ -3,7 +3,6 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { api, haptic } from "../api";
 import { NightMap } from "../components/NightMap";
 import { takeUnlock } from "../lib/motion";
-import { sfx } from "../lib/sound";
 import { buildCities, cityOfChapter, finishedCount, lessonHref, mascotBubble, pickSectionId, viewSection, type WorldCity, type WorldStop } from "../lib/world";
 import { useApp } from "../state";
 import type { Chapter, PathData } from "../types";
@@ -43,7 +42,6 @@ export function MapScreen() {
       }
       if (takeUnlock()) {
         haptic("success");
-        sfx("win");
       }
     }).catch(() => { if (!disposed) setFailed(true); }).finally(() => clearTimeout(timeout));
     return () => { disposed = true; clearTimeout(timeout); controller.abort(); };

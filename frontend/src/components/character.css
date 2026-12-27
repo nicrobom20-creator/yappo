@@ -14,7 +14,7 @@
   .rig .p-tail { transform-origin:120px 208px; animation:rig-tail 2.4s ease-in-out infinite alternate; }
   .rig-think .rig-head { animation:rig-tilt .55s ease-out both; }
   .rig-think .parrot { transform:rotate(-8deg); }
-  .rig-celebrate > svg, .rig-jump > svg { animation:rig-hop .75s ease-out 2; }
+  .rig-celebrate > svg, .rig-jump > svg { animation:rig-hop .66s ease-out; }
   .rig-speaking .rig-mouth { opacity:1; animation:rig-say .59s ease-in-out infinite; }
   .rig-speaking .p-beak { transform-origin:122px 102px; animation:rig-beak .59s ease-in-out infinite; }
 }
@@ -51,7 +51,7 @@
   .rig-think.rig-parrot .parrot { transform:none; }
   .rig-speaking .rig-head { animation:coach-say 1.15s ease-in-out infinite; }
   .rig-speaking .p-beak { animation:coach-beak .75s ease-in-out infinite; }
-  .rig-celebrate.rig-parrot > span:not(.studio-box) { transform-origin:50% 90%; animation:rig-hop .7s ease-out 2; }
+  .rig-celebrate.rig-parrot > span:not(.studio-box) { transform-origin:50% 90%; animation:rig-hop .66s ease-out; }
   .rig-celebrate.rig-parrot .parrot svg { animation:parrot-bob 3s ease-in-out infinite; }
   .rig-celebrate.rig-parrot .dressed-bird .parrot svg { animation:none; }
   .rig-idle .p-wave { transform-origin:168px 145px; animation:coach-rest 4.1s ease-in-out infinite; }
@@ -88,6 +88,13 @@
 @keyframes coach-rest { 0%,55%,100% { transform:rotate(0); } 25% { transform:rotate(-9deg); } }
 @keyframes coach-ears { 0%,19%,100% { transform:rotate(0); } 8% { transform:rotate(-14deg); } 14% { transform:rotate(5deg); } }
 
+.rig-static * { animation:none !important; transition:none !important; }
+.rig-sad .rig-head { transform-origin:140px 181px; transform:translateY(8px) rotate(7deg); animation:none; }
+.rig-sad.rig-parrot > span:not(.studio-box), .studio-sad:not(.studio-parts), .rive-pose.rig-sad {
+  transform-origin:50% 84%;
+  transform:translateY(2%) rotate(6deg);
+  animation:none;
+}
 .studio-box { display:none; }
 .studio-box.loaded {
   display:grid;
@@ -104,8 +111,8 @@
   overflow:hidden;
 }
 .rig .actor-preload { display:none; }
-.studio-still img, .studio-frame .studio-items,
-.studio-frame.studio-motion span {
+.studio-still img, .studio-frame .studio-items, .studio-frame .sad-face,
+.studio-frame.studio-parts span {
   position:absolute;
   inset:0;
   display:block;
@@ -114,26 +121,26 @@
   border-radius:0;
   pointer-events:none;
 }
-.studio-frame.studio-motion { overflow:visible; }
-.studio-motion .part {
+.studio-frame.studio-parts { overflow:visible; }
+.studio-parts .part {
   background-image:var(--parts);
   background-repeat:no-repeat;
   background-size:300% 300%;
 }
-.studio-motion .feet { background-position:0 0; }
-.studio-motion .torso { background-position:50% 0; }
-.studio-motion .paw-left { background-position:100% 0; }
-.studio-motion .paw-right { background-position:0 50%; }
-.studio-motion .face { background-position:50% 50%; }
-.studio-motion .eyes { background-position:100% 50%; }
-.studio-motion .lids { background-position:0 100%; opacity:0; }
-.studio-motion .mouth { background-position:50% 100%; }
-.studio-motion .muzzle { background-position:100% 100%; }
-.studio-motion :is(.arm-left,.paw-left) { transform-origin:var(--left); }
-.studio-motion :is(.arm-right,.paw-right) { transform-origin:var(--right); }
-.studio-motion :is(.actor-neck,.actor-head) { transform-origin:var(--neck); }
-.studio-motion :is(.actor-jaw,.mouth) { transform-origin:var(--mouth); }
-.studio-motion .eyes {
+.studio-parts .feet { background-position:0 0; }
+.studio-parts .torso { background-position:50% 0; }
+.studio-parts .paw-left { background-position:100% 0; }
+.studio-parts .paw-right { background-position:0 50%; }
+.studio-parts .face { background-position:50% 50%; }
+.studio-parts .eyes { background-position:100% 50%; }
+.studio-parts .lids { background-position:0 100%; opacity:0; }
+.studio-parts .mouth { background-position:50% 100%; }
+.studio-parts .muzzle { background-position:100% 100%; }
+.studio-parts :is(.arm-left,.paw-left) { transform-origin:var(--left); }
+.studio-parts :is(.arm-right,.paw-right) { transform-origin:var(--right); }
+.studio-parts :is(.actor-neck,.actor-head) { transform-origin:var(--neck); }
+.studio-parts :is(.actor-jaw,.mouth) { transform-origin:var(--mouth); }
+.studio-parts .eyes {
   transform-origin:var(--eyes);
   /* The atlas stores both eyes on one tilted line. Keep the two rotations
      identical at every keyframe so interpolation only changes eye height. */
@@ -141,9 +148,29 @@
   --blink:rotate(var(--eye-line)) scaleY(.14) rotate(calc(-1 * var(--eye-line)));
 }
 /* Rest and greeting poses follow the different bill and muzzle rigs. */
-.studio-motion .actor-jaw { transform:scaleY(.12); }
-.rig-parrot .studio-motion .actor-jaw { transform:scaleY(.52); }
-.studio-motion .actor-breath { transform-origin:50% 87%; }
+.studio-parts .actor-jaw { transform:scaleY(.12); }
+.rig-parrot .studio-parts .actor-jaw { transform:scaleY(.52); }
+.studio-parts .actor-breath { transform-origin:50% 87%; }
+.studio-parts .actor-pose { transform-origin:50% 87%; }
+/* The same lowered gaze and relaxed shoulders also work as a still. */
+.studio-sad .actor-neck { transform:translateY(3%) rotate(10deg); }
+.studio-sad .arm-left { transform:translateY(2%) rotate(-18deg); }
+.studio-sad .arm-right { transform:translateY(2%) rotate(18deg); }
+.studio-parts.studio-sad .eyes {
+  transform:translateY(1.3%) rotate(var(--eye-line)) scaleY(.8) rotate(calc(-1 * var(--eye-line)));
+  animation:none;
+}
+.studio-parts.studio-sad .lids { animation:none; }
+.sad-face { color:#644773; }
+.rig-bear .sad-face { color:#8a4229; }
+.rig-fox .sad-face { color:#ffe798; }
+.rig-bunny .sad-face { color:#b1716d; }
+.rig-lumi .sad-face { color:#b86223; }
+.rig-parrot .sad-face { color:#47881f; }
+.rig-parrot .studio-sad .actor-jaw { transform:scaleY(.14); }
+/* Hide the painted smile while keeping the nose. Speech still moves the jaw. */
+.rig:not(.rig-parrot) .studio-sad:not(.studio-speak) .muzzle { clip-path:inset(0 0 calc(100% - var(--chin)) 0); }
+.rig:not(.rig-parrot) .studio-sad:not(.studio-speak) .actor-jaw { opacity:0; }
 /* A pose sets the target. The nested joint adds the secondary motion,
    leaving the eyes, headwear and collar in the same coordinate system. */
 @media (prefers-reduced-motion:no-preference) {
@@ -168,7 +195,10 @@
   .studio-speak.studio-wave .actor-neck { transform:rotate(-2deg); }
   .studio-speak.studio-listen .actor-neck { transform:translateY(.7%) rotate(5deg); }
   .studio-speak .actor-jaw { transition:none; animation:syllables 1.16s ease-in-out infinite; }
+  .studio-motion.studio-sad .actor-pose, .rive-pose.rig-sad { animation:soft-sigh .66s ease-in-out; }
   .studio-joy .actor-pose { animation:happy-hop .66s both; }
+  .studio-joy .paw-left { --cheer:18deg; animation:cheer .52s ease-out .12s; }
+  .studio-joy .paw-right { --cheer:-18deg; animation:cheer .52s ease-out .12s; }
   .studio-joy .arm-left { transform:rotate(95deg); }
   .studio-joy .arm-right { transform:rotate(-100deg); }
   .studio-joy .actor-neck { transform:rotate(-4deg); }
@@ -211,8 +241,16 @@
 }
 @keyframes happy-hop {
   0%,100% { transform:translateY(0); }
-  17% { transform:translateY(1%); animation-timing-function:cubic-bezier(.1,.6,.34,1); }
-  46% { transform:translateY(-4.4%); animation-timing-function:cubic-bezier(.57,0,.81,.56); }
-  76% { transform:translateY(.25%); }
-  89% { transform:translateY(-.55%); }
+  16% { transform:scaleY(.962); animation-timing-function:cubic-bezier(.1,.6,.34,1); }
+  46% { transform:translateY(-7%) scaleY(1.01); animation-timing-function:cubic-bezier(.57,0,.81,.56); }
+  76% { transform:scaleY(.967); }
+  89% { transform:translateY(-.7%); }
+}
+@keyframes cheer {
+  36% { transform:rotate(var(--cheer)); }
+  73% { transform:rotate(calc(-.45 * var(--cheer))); }
+}
+@keyframes soft-sigh {
+  44% { transform:scaleY(.959); }
+  82% { transform:scaleY(1.003); }
 }

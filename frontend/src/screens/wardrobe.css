@@ -61,6 +61,7 @@
 }
 .wardrobe .wr-rarity::before { content:""; display:inline-block; width:7px; height:7px; margin-right:6px; border-radius:50%; background:var(--rar); }
 .wardrobe .wr-thumb { height:auto; aspect-ratio:1; width:min(100%,132px); border:none; margin:5px auto; }
+.wardrobe .wr-wings { display:block; width:92%; height:100%; margin:auto; }
 .wardrobe .wr-name { font:700 17px/1.25 Onest,sans-serif; }
 .wardrobe .wr-blurb,.wardrobe .wr-boost p { color:var(--wr-dim); font:450 13px/1.38 Onest,sans-serif; }
 .wardrobe .wr-price { margin:3px 0 10px; }

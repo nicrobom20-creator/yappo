@@ -1,5 +1,6 @@
 import { LessonStage, Options } from "./LessonStage";
 import { useMinimal } from "../lib/presentation";
+import { chime } from "../lib/speech";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, ApiError, haptic } from "../api";
@@ -70,12 +71,16 @@ export function StudyCheck({ id, kind, onDone, onLimit }: {
         const errors = (reason.detail as { errors?: Feedback[] })?.errors;
         if (reason.status === 429 && onLimit && (reason.detail as {code?: string})?.code === "limit") return onLimit();
         if (reason.status === 409) setCheck(undefined);
-        if (errors?.length) {
+        // Only a graded response can flag an answer. Transport errors and
+        // schema validation failures must leave the learner's choices intact.
+        if (reason.status === 422 && Array.isArray(errors) && errors.length && errors.every(item =>
+          Number.isInteger(item?.index) && !!check.questions[item.index] && typeof item.explanation === "string")) {
           setCursor(0);
           setFeedback(errors);
           const remaining = { ...answers };
           errors.forEach(item => delete remaining[item.index]);
           setAnswers(remaining);
+          chime("bad");
           haptic("light");
           window.scrollTo(0, 0);
           return;
@@ -105,7 +110,7 @@ export function StudyCheck({ id, kind, onDone, onLimit }: {
   const direct = minimal && !feedback.length;
   return <LessonStage title={feedback.length ? "Ещё одна попытка" : "Проверка понимания"}
     index={cursor} count={indices.length}
-    pose={busy ? "think" : selected != null ? "listen" : feedback.length ? "point" : "idle"}
+    pose={busy ? "think" : selected != null ? "listen" : feedback.length ? "sad" : "idle"}
     speech={direct ? <strong>{question.prompt}</strong> : feedback[cursor]?.explanation || check.goal}
     actions={<>
       {error && <p className="learn-note" role="alert">{error}</p>}

@@ -238,9 +238,20 @@ async def _learner_reply(message: Message, text: str, keyboard: InlineKeyboardMa
         await message.answer(text + "\n\nОткрыть Yappo можно через меню бота.", parse_mode=None)
 
 
-def _start_note(user) -> StudyNote:
+def _start_note(user, session: Session | None = None) -> StudyNote:
     if user is not None and user.onboarded and user.language:
+        from sqlalchemy import select
+
+        from app.models import DailyPractice
+
         today = local_today(user.timezone, datetime.now(timezone.utc))
+        if session is not None and session.scalar(select(DailyPractice.passed).filter_by(
+            user_id=user.id, language=user.language, day=today,
+        )):
+            return StudyNote(
+                "<b>Практика дня пройдена.</b>\nНа карте можно выбрать следующий урок или повторить знакомую сцену.",
+                "Продолжить обучение", "",
+            )
         return study_note(user, today, evening=False, review=False)
     return StudyNote(
         "<blockquote>For here or to go?</blockquote>\n"
@@ -256,7 +267,7 @@ def _load_start_note(telegram_id: int, username: str, first_name: str) -> StudyN
     with _session() as session:
         user, _ = get_or_create_user(session, telegram_id, username, first_name)
         session.commit()
-        return _start_note(user)
+        return _start_note(user, session)
 
 
 async def _welcome(message: Message, note: StudyNote, *, joined: bool = False) -> None:
@@ -333,21 +344,21 @@ async def cmd_start(message: Message, command: CommandObject) -> None:
             from app.services import sync_checkout
 
             result = await sync_checkout(session, user)
+            keyboard = open_keyboard("Проверить оплату", "/premium")
             if payload == "fail":
-                text = "Оплата не подтвердилась. Если деньги всё же списались, открой Yappo — мы проверим счёт."
-            elif result.get("state") == "paid":
-                session.refresh(user)
-                until = user.premium_until.strftime("%d.%m.%Y") if user.premium_until else ""
-                text = f"Premium активен до {until}. Кнопка ниже откроет приложение." if until else "Premium открыт."
+                text = "Оплата не подтвердилась. Если деньги списались, выбери «Восстановить покупки» в приложении."
+            elif result.get("state") == "paid" and result["user"]["premium"]:
+                text = f"Premium активен до {result['user']['premium_until_label']}. Можно продолжить занятия."
+                keyboard = open_keyboard("Продолжить обучение")
             elif result.get("state") == "waiting":
-                text = "Платёж ещё в пути. Открой Yappo — статус обновится сам."
+                text = "Платёж ещё в пути. Для проверки выбери «Восстановить покупки» в приложении."
             else:
                 text = "Открой Yappo, чтобы проверить Premium."
-            await message.answer(text, reply_markup=premium_keyboard())
+            await _learner_reply(message, text, keyboard)
             return
         from app.analytics import CAMPAIGNS
 
-        note = _start_note(None if payload in CAMPAIGNS else user)
+        note = _start_note(None if payload in CAMPAIGNS else user, session)
         await _welcome(message, note, joined=joined)
     finally:
         session.close()

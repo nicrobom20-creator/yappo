@@ -27,7 +27,7 @@ def exercise(browser, code, name):
         if code != "en":
             label(name).click()
         with p.expect_response(lambda r: "/api/stories/" in r.url) as received:
-            label("Пропустить").click()
+            label("Начать с основ").click()
         story = received.value.json()
         assert story["id"].startswith(code + "-")
         lines = story["lines"]
@@ -98,6 +98,8 @@ def exercise(browser, code, name):
         token = p.evaluate('localStorage.getItem("yappo_token")')
         me = p.request.get(BASE+"/api/me", headers={"Authorization": "Bearer "+token}).json()
         assert me["language"] == code and me["xp"] > 0 and not me["consent_voice"]
+        assert me["usage"]["study_today"]["stories"] == 1
+        assert me["usage"]["study_today"]["lessons"] == 0
         with p.expect_response(lambda r: "/api/lessons/" in r.url) as received:
             label("Дальше по тропе").click()
         lesson = received.value.json()

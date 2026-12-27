@@ -432,7 +432,7 @@ export async function speakAloud(text: string, lang: string, rate = 1, playing?:
   const unwatch = onVoiceInterruption(() => {
     if (speechSession === controller) stopSpeech();
   });
-  const releaseMusic = holdMusic();
+  const releaseMusic = holdMusic("speech");
   let played = false;
   const playback = rate > 0 && rate < 1 ? rate : Number(speechPace.get());
   const timer = window.setTimeout(() => {

@@ -57,9 +57,9 @@ export function QuestsScreen() {
         <em>{quest.done ? "Готово" : "+"+quest.reward+" XP"}</em>
       </button>)}
     </section>
-    {user?.language === "en" && <button className="trip-link" onClick={()=>navigate("/trip")}>
+    {user?.language === "en" && <button className="trip-link" onClick={()=>navigate("/trip", {state:{origin:"quests"}})}>
       {!minimal && <img src="/journey/bus.webp" alt=""/>}
-      <span><b>Первый день в Лондоне</b><small>3 остановки · 9 заданий</small></span>
+      <span><b>Первый день в Лондоне</b><small>{user.passport?.stamps === 3 ? "Все штампы собраны" : `Штампы · ${user.passport?.stamps ?? 0} из 3`}</small></span>
       <CaretRight size={18}/>
     </button>}
     <section>

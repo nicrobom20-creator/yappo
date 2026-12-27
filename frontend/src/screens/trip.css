@@ -2,24 +2,21 @@
   background:radial-gradient(ellipse at 70% 8%,#263462 1%,transparent 53%),var(--journey-bg);
 }
 .journey-daily.journal { background:linear-gradient(#0b133473,#090f2636 165px,#090f26 375px),radial-gradient(ellipse at 77% 153px,#090f26ab,transparent 220px),url(/journey/london-window.webp) center top / 100% 420px no-repeat,var(--journey-bg); }
-.london-trip .journey-header,.journal .journey-header { margin-bottom:20px; }
-.trip-cover { position:relative; margin:4px -19px 0; aspect-ratio:640/352; }
+.journal .journey-header { margin-bottom:20px; }
+.london-trip .journey-header { margin-bottom:12px; }
+.trip-cover { position:relative; margin:4px -19px 0; height:clamp(115px,23dvh,230px); }
 .trip-cover :is(video,img):first-child { width:100%; height:100%; object-fit:cover; }
 .trip-cover::after { content:""; position:absolute; inset:0; pointer-events:none; background:linear-gradient(#10193e38,transparent 36%,transparent 65%,#0d1533b8); }
-.trip-cover>.trip-host { position:absolute; z-index:1; right:1%; bottom:-14%; width:36%; aspect-ratio:1; }
-.trip-intro { padding-top:24px; }
+.trip-cover>.trip-host { position:absolute; z-index:1; right:2%; bottom:-14%; height:86%; aspect-ratio:1; }
+.trip-intro { padding-top:18px; }
 .london-trip :is(.trip-intro,.trip-scene,.trip-task,.trip-review) small,.journal small {
   font-size:12px; font-weight:740; letter-spacing:1.45px; text-transform:uppercase; color:var(--journey-gold);
 }
 .trip-intro h2,.trip-scene h2,.journal h2 {
   font:700 clamp(21px,6.35vw,30px)/1.16 var(--journey-title); letter-spacing:-.8px; margin:7px 0 11px;
 }
-.trip-intro h2 { max-width:15ch; }
+.trip-intro h2 { max-width:16ch; }
 .trip-intro p,.trip-scene p,.journal p,.trip-review p { font:470 16px/1.43 Onest,sans-serif; color:#c9d6ec; }
-.trip-intro ol,.journal-collection { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; position:relative; margin:18px 0; }
-.trip-intro li,.journal-collection>div { text-align:center; font-size:13px; font-weight:600; color:#c5d0e3; }
-.trip-intro li div,.journal-collection img { display:grid; place-items:center; width:clamp(62px,19vw,84px); aspect-ratio:1; background:#243152; border:var(--journey-line); border-radius:50%; margin:0 auto 6px; }
-.trip-intro li img { width:84%; height:84%; object-fit:contain; }
 .trip-link { display:block; min-height:44px; margin:6px auto; color:var(--journey-mint); }
 .trip-error { text-align:center; margin:15px 0; }
 .trip-scene { display:flex; align-items:center; gap:9px; margin:23px 0 16px; }
@@ -36,7 +33,6 @@
 .trip-sound { display:flex; align-items:center; gap:4px; justify-content:space-between; flex-wrap:wrap; }
 .trip-sound button { min-height:44px; font-weight:660; font-size:14px; color:#a0dfff; display:flex; align-items:center; gap:5px; }
 .trip-sound button:first-child { padding:0 12px; border-radius:15px; background:#83cfff1a; }
-.trip-review img { width:112px; margin:auto; }
 .trip-review .trip-link { text-align:left; margin:0; }
 .journal .journal-home { display:flex; align-items:center; min-height:176px; text-shadow:0 2px 6px #000; gap:13px; }
 .journal-home>.journal-host { width:44%; aspect-ratio:1; }
@@ -50,9 +46,6 @@
 .journal-next { padding-top:13px; margin-top:15px; display:flex; text-align:left; width:100%; align-items:center; justify-content:space-between; gap:12px; border-top:var(--journey-line); }
 .journal-next svg { flex:none; }
 .journal-next small { display:block; margin-bottom:4px; color:var(--journey-mint); }
-.journal-collection img { padding:7px; object-fit:contain; }
-.journal-collection div:not(.earned) img { opacity:.64; filter:grayscale(.85); }
-.journal-collection .earned img,.trip-intro li.earned div { background:#295751; border-color:#83edc8; }
 .journal-skill { display:flex; justify-content:space-between; align-items:center; gap:6px; border-top:var(--journey-line); padding:10px 0; }
 .journal-skill small { font-size:13px; font-weight:470; letter-spacing:0; text-transform:none; color:#c4cfe4; display:block; }
 .journal-skill b { color:var(--journey-mint); flex:none; }
@@ -64,10 +57,30 @@
 .minimal .journey-daily:is(.journal,.london-trip),.minimal .trip-task .field { background:var(--paper); }
 .minimal .trip-cover { display:none; }
 .minimal .trip-intro { padding-top:5px; }
-.minimal .trip-intro li div,.minimal .journal-collection img { background:var(--raised); border-color:var(--rule); }
 @media(max-height:650px) {
   .trip-scene { margin:8px 0; }
   .trip-scene .trip-friend { width:23%; }
   .journey-daily .trip-task { padding:13px; gap:9px; }
-  .trip-intro ol { margin:9px 0; }
+}
+.trip-stamped { display:flex; align-items:center; gap:16px; margin:4px 0; }
+.trip-stamped .passport-seal { flex:none; width:70px; }
+.trip-stamped b { color:var(--journey-mint); }
+.trip-stamped p { font-size:14px; margin:3px 0 0; }
+.trip-review .trip-link { overflow-wrap:anywhere; }
+.london-trip .journey-header small { font:630 12px/1.26 Onest,sans-serif; text-transform:none; letter-spacing:0; }
+.london-trip .trip-intro .trip-link { margin:7px auto; }
+@media(max-height:700px) {
+  .trip-intro { padding-top:10px; }
+  .trip-intro h2 { margin:5px 0; max-width:none; font-size:20px; }
+  .trip-intro p { font-size:14px; }
+  .trip-intro .travel-passport { margin:10px 0; }
+  .trip-cover { height:clamp(94px,18dvh,140px); }
+  .trip-intro .passport-reward { min-height:52px; padding-block:6px; }
+  .trip-intro .journal-collection { margin:6px 6px; }
+}
+@media(max-height:600px) {
+  .london-trip .journey-header { margin-bottom:5px; }
+  .trip-cover { height:74px; }
+  .trip-intro h2 { font:730 20px/1.18 Onest,sans-serif; }
+  .trip-intro .nw-go { min-height:46px; }
 }

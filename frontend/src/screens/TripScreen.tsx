@@ -1,31 +1,36 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { api, ApiError, haptic } from "../api";
+import { londonStops, Stamp, TravelPassport } from "../components/TravelPassport";
+import { useGesture, useLessonMute } from "../components/LessonStage";
+import { MuteButton } from "../components/Shell";
 import { Character } from "../components/Character";
 import { ArrowLeft, SpeakerHigh } from "../components/icons";
 import { useLessonVoice } from "../lib/lessonVoice";
 import { useMotionPreference } from "../lib/motion";
 import { useMinimal } from "../lib/presentation";
-import { forgetLessonAudio, speakAloud, stopSpeech } from "../lib/speech";
+import { chime, forgetLessonAudio, speakAloud, stopSpeech } from "../lib/speech";
 import type { User } from "../types";
 import { useApp } from "../state";
 import "./trip.css";
 
 interface Trip {
   user?:User;
+  passport?:User["passport"];
   position:number; total:number; stop:number; title:string; goal:string; token:string;
   scene:string; done:number; first:string[];
   task?: { skill:"listen"|"write"|"dialogue"; level:number; label:string; band:string;
     cue:string; transcript:boolean; options:string[]; prompt:string };
   feedback?: { ok:boolean; answer:string; note:string };
 }
-const stops = ["Аэропорт", "Автобус", "Отель"];
-const icons = ["passport", "bus", "badge"];
 type Action = "open" | "answer" | "text" | "easier" | "harder" | "restart";
 
 export function TripScreen() {
   const { user, setUser } = useApp();
   const navigate = useNavigate();
+  const origin = useLocation().state?.origin;
+  const back = origin === "world" ? "/" : origin === "quests" ? "/quests" : origin === "profile" ? "/profile" : "/journal";
+  useLessonMute();
   const minimal = useMinimal();
   const { reduced } = useMotionPreference();
   const talking = useLessonVoice();
@@ -41,7 +46,8 @@ export function TripScreen() {
   const sound = useRef(0);
   const task = trip?.task;
   const feedback = next?.feedback;
-  const earned = feedback?.ok && next && next.position % 3 === 0;
+  const earned = !!(feedback?.ok && next && trip && next.done > trip.done);
+  const reaction = useGesture(!feedback ? "point" : feedback.ok ? "celebrate" : "sad");
   const world = !minimal && !reduced;
   const waitForAudio = task?.skill === "listen" && !task.transcript && !heard;
 
@@ -78,8 +84,14 @@ export function TripScreen() {
         body: JSON.stringify({action,token:trip?.token,answer:action==="answer" ? answer : ""})});
       if (controller.signal.aborted) return;
       if (result.user) setUser(result.user);
+      else if (result.passport) {
+        setUser(current => current && current.id === user?.id && current.language === "en"
+          ? { ...current, passport: result.passport } : current);
+      }
       if (result.feedback) {
         setNext(result);
+        const stamp = trip && result.done > trip.done;
+        chime(!result.feedback.ok ? "bad" : stamp ? (result.task ? "win" : "level") : "ok");
         haptic(result.feedback.ok ? "success" : "light");
       } else {
         change(result);
@@ -112,8 +124,10 @@ export function TripScreen() {
   const showIntro = intro && !!task;
   return <main className="journey-daily london-trip">
     <div className="journey-header">
-      <button className="journey-round" aria-label="В дневник" onClick={()=>navigate("/journal")}><ArrowLeft size={20}/></button>
-      <h1>Лондон<small>Городские истории</small></h1>
+      <button className="journey-round" aria-label={back === "/" ? "На карту" : back === "/quests" ? "К заданиям" : back === "/profile" ? "В профиль" : "В дневник"}
+        onClick={()=>navigate(back)}><ArrowLeft size={20}/></button>
+      <h1>Лондон<small>Паспорт путешественника</small></h1>
+      <MuteButton/>
     </div>
     {error && <p className="trip-error" role="alert">{error} <button className="text-gold2 underline" onClick={()=>void act("open")}>Обновить</button></p>}
     {!trip && !error && <p className="mt-10 text-center" role="status">Открываю маршрут…</p>}
@@ -124,14 +138,13 @@ export function TripScreen() {
         <Character studio outfits={user.outfits} mascot={user.mascot || "parrot"} pose={task ? "wave" : "celebrate"} className="trip-host"/>
       </div>
       <section className="trip-intro">
-        <small>{task ? "3 остановки  ·  9 заданий" : "Поездка завершена"}</small>
+        <small>{!task ? "Поездка завершена" : trip.done === 3 ? "Повторение" :
+          trip.position ? `Остановка ${trip.stop + 1} из 3 · ${londonStops[trip.stop].title}` : "3 остановки · 9 заданий"}</small>
         <h2>{task ? "Первый день в Лондоне" : "Ты на месте!"}</h2>
-        <p>{task ? "Доберись из аэропорта в отель. Яппо поможет понять объявления и ответить по-английски."
-          : "Ты нашёл выход, добрался до центра и заселился в отель. Попробуй теперь поговорить с администратором."}</p>
-        <ol>{stops.map((title,i)=><li key={title} className={i<trip.done ? "earned" : ""}>
-          <div><img src={`/journey/${icons[i]}.webp`} alt=""/></div>
-          {title}{i<trip.done && " ✓"}
-        </li>)}</ol>
+        <p>{!task ? "Теперь попробуй позвонить в отель или нажми на штамп, чтобы вспомнить фразу."
+          : trip.position ? `${trip.goal} Продолжим с задания ${trip.position + 1} из ${trip.total}.`
+          : "Доберись из аэропорта в отель. За каждые три задания получишь штамп в паспорт."}</p>
+        <TravelPassport key={trip.token} stamps={trip.done} position={trip.position} />
         {task ? <button className="nw-go" disabled={busy} onClick={()=>setIntro(false)}>{trip.position ? "Продолжить поездку" : "Поехали"}</button> :
           <>
             <button className="nw-go" onClick={()=>navigate("/call?scene=practice-room")}>Позвонить в отель</button>
@@ -143,8 +156,8 @@ export function TripScreen() {
       <div className="journey-steps">{Array.from({length:trip.total},(_,i)=>
         <i key={i} className={i<=trip.position ? "filled" : ""}/>)}<b>{trip.position+1} / {trip.total}</b></div>
       <div className="trip-scene">
-        <Character studio outfits={user.outfits} mascot={user.mascot || "parrot"} pose={feedback?.ok ? "celebrate" : "point"} talking={talking} className="trip-friend"/>
-        <div><small>{stops[trip.stop]} · {task.label}</small><h2>{trip.title}</h2><p>{trip.goal}</p></div>
+        <Character studio outfits={user.outfits} mascot={user.mascot || "parrot"} pose={reaction} talking={talking} className="trip-friend"/>
+        <div><small>{londonStops[trip.stop].title} · {task.label}</small><h2>{trip.title}</h2><p>{trip.goal}</p></div>
       </div>
       <section className="glass-card trip-task" key={trip.token}>
         {!feedback ? <>
@@ -171,7 +184,12 @@ export function TripScreen() {
           <button className="nw-go" disabled={!answer.trim() || busy || !!error || waitForAudio} onClick={()=>void act("answer")}>{waitForAudio && answer ? "Послушай или открой текст" : "Проверить"}</button>
         </> : <div className="trip-review" role="status">
           <small>{feedback.ok ? earned ? "Остановка пройдена" : "Верно" : "Давай разберём"}</small>
-          {earned && <img src={`/journey/${icons[trip.stop]}.webp`} alt="Сувенир за остановку"/>}
+          {earned && <div className="trip-stamped">
+            <Stamp index={trip.stop} earned fresh/>
+            <div><b>Штамп {next!.done} из 3 · {londonStops[trip.stop].title}</b>
+              <p>{next!.done === 3 ? "«Крылья Лондона» в гардеробе" : `Дальше · ${londonStops[next!.stop].title.toLowerCase()}`}</p>
+            </div>
+          </div>}
           <h2>{feedback.answer}</h2>
           {task.skill!=="write" && <button className="trip-link" onClick={()=>void play(.75)}>▶ {task.cue}</button>}
           <p>{feedback.note}</p>

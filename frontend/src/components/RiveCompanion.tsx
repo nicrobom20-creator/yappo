@@ -26,7 +26,7 @@ export function RiveCompanion({
   }, [input, pose]);
 
   return (
-    <div className={className}>
+    <div className={`rive-pose rig-${pose} ${className || ""}`}>
       <RiveComponent />
     </div>
   );

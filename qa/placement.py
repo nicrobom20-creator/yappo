@@ -29,7 +29,7 @@ def exercise(browser, mode):
         click("Поехали")
         if mode == "other":
             click("Китайский")
-        click("Дальше")
+        click("Выбрать цель, уровень и время")
         click("Дальше")
         click("Знаю базу")
         quiz = "Проверить английский · 8 вопросов"

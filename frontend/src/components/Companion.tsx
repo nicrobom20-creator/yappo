@@ -2,22 +2,12 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import type { MascotId, Pose } from "../types";
 import { Character } from "./Character";
-import { prefersReducedMotion } from "../lib/motion";
+import { useMotionPreference } from "../lib/motion";
+import { useMinimal } from "../lib/presentation";
 
 const RiveCompanion = lazy(() => import("./RiveCompanion").then((module) => ({ default: module.RiveCompanion })));
 
 const cache = new Map<string, boolean>();
-
-const SHOT: Record<Pose, "idle" | "point" | "celebrate"> = {
-  idle: "idle",
-  listen: "idle",
-  wave: "idle",
-  think: "idle",
-  point: "point",
-  run: "point",
-  jump: "celebrate",
-  celebrate: "celebrate",
-};
 
 export function Companion({
   studio = false,
@@ -41,7 +31,9 @@ export function Companion({
   pet?: string;
   tint?: string;
 }) {
-  const src = rivSrc || "";
+  const { reduced } = useMotionPreference();
+  const still = useMinimal() || reduced;
+  const src = still ? "" : rivSrc || "";
   const [mode, setMode] = useState<"art" | "rive">(src && cache.get(src) ? "rive" : "art");
 
   useEffect(() => {
@@ -69,9 +61,10 @@ export function Companion({
     };
   }, [src]);
 
-  if (mode === "rive") {
+  const painted = <Painted studio={studio} still={still} mascot={mascot} pose={pose} className={className} outfit={outfit} outfits={outfits} pet={pet} tint={tint} />;
+  if (src && mode === "rive") {
     return (
-      <Suspense fallback={<Painted studio={studio} mascot={mascot} pose={pose} className={className} outfit={outfit} />}>
+      <Suspense fallback={painted}>
         <RiveCompanion
           src={src}
           pose={pose}
@@ -84,7 +77,7 @@ export function Companion({
       </Suspense>
     );
   }
-  return <Painted studio={studio} mascot={mascot} pose={pose} className={className} outfit={outfit} outfits={outfits} pet={pet} tint={tint} />;
+  return painted;
 }
 
 const PET_SCALE: Record<string, number> = { sprout: 0.82, cub: 0.92, grown: 1, elder: 1.08 };
@@ -95,16 +88,15 @@ const TINT: Record<string, string> = {
   sea: "hue-rotate(150deg) saturate(0.85)",
 };
 
-function Painted({ studio, mascot, pose, className, outfit = "", outfits, pet = "sprout", tint = "" }: { studio: boolean; mascot: MascotId; pose: Pose; className: string; outfit?: string; outfits?: string[]; pet?: string; tint?: string }) {
-  const shot = SHOT[pose];
-  const celebrate = shot === "celebrate";
+function Painted({ studio, still, mascot, pose, className, outfit = "", outfits, pet = "sprout", tint = "" }: { studio: boolean; still: boolean; mascot: MascotId; pose: Pose; className: string; outfit?: string; outfits?: string[]; pet?: string; tint?: string }) {
+  const celebrate = pose === "celebrate" || pose === "jump";
   const leading = pose === "point" || pose === "run";
   return (
     <div className={`relative h-full w-full ${className}`} style={{ transform: `scale(${PET_SCALE[pet] || 1})`, transformOrigin: "center bottom" }}>
     <motion.div
       className="h-full w-full drop-shadow-[0_8px_12px_rgba(0,0,0,0.3)]"
       style={tint && TINT[tint] ? { filter: TINT[tint] } : undefined}
-      initial={prefersReducedMotion() ? false : leading ? { x: 28, opacity: 0 } : celebrate ? { y: 16 } : false}
+      initial={still ? false : leading ? { x: 28, opacity: 0 } : celebrate && !studio ? { y: 16 } : false}
       animate={{ x: 0, y: 0, opacity: 1 }}
       transition={{ duration: 0.4, ease: "easeOut" }}
     >

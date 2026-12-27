@@ -638,3 +638,5 @@ class TripStop(Base):
     city: Mapped[str] = mapped_column(String(24), primary_key=True)
     stop: Mapped[int] = mapped_column(primary_key=True)
     day: Mapped[date] = mapped_column(Date)
+    # Older stamps only recorded a local date, which cannot identify a UTC day.
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

@@ -11,6 +11,7 @@ import { Fire, Lightbulb, Check, Star } from "../components/icons";
 import { useNavigate, useParams } from "react-router-dom";
 import { ApiError, api, haptic } from "../api";
 import { CityScene } from "../components/CityScene";
+import { Character } from "../components/Character";
 import { Companion } from "../components/Companion";
 import { GoalRing, TopStats } from "../components/Shell";
 import { SentenceGame } from "../components/SentenceGame";
@@ -183,6 +184,7 @@ export function TrialScreen() {
   function wrong(line = "Разберём вместе") {
     setCombo(0);
     setPraise(line);
+    chime("bad");
     haptic("light");
     if (step && !card.recall && ["choice", "gap", "speed"].includes(step.type) && typeof step.answer === "number") {
       const back = step.options?.[step.answer];
@@ -395,6 +397,7 @@ export function TrialScreen() {
   }
 
 
+  const still = minimal || prefersReducedMotion();
   if (done) return (
     <div className="relative min-h-dvh overflow-hidden">
       {!minimal && <CityScene language={user.language} cityKey={lesson.city} lesson />}
@@ -407,16 +410,18 @@ export function TrialScreen() {
       />
         <motion.div
           className="complete-screen"
-          initial={{ opacity: 0 }}
+          initial={still ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
         >
           <motion.div
             className="mb-3 h-48 w-48"
-            initial={prefersReducedMotion() ? false : { y: 8, opacity: 0 }}
+            initial={still ? false : { y: 8, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             transition={{ duration: .22 }}
           >
-            <Companion studio outfits={user.outfits} mascot={mascot} pose="celebrate" />
+            {still
+              ? <Character className="h-full w-full" outfits={user.outfits} mascot={mascot} pose="celebrate" />
+              : <Companion studio outfits={user.outfits} mascot={mascot} pose="celebrate" />}
           </motion.div>
           <p className="complete-bubble">{completeBubble(learner.streak)}</p>
           <div className="flat-card complete-card">
@@ -462,7 +467,9 @@ export function TrialScreen() {
     </div>
   );
 
-  const pose = praise ? (combo > 0 ? "celebrate" : "think")
+  // Running out of time isn't an incorrect answer.
+  const timedOut = step.type === "speed" && checked && clock === 0;
+  const pose = timedOut ? "think" : praise ? (combo > 0 ? "celebrate" : "sad")
     : picked !== null || pair || typed.length ? "listen"
     : hintText ? "point" : index === 0 ? "wave" : "idle";
   const hintsRemain = hintsLeft ?? Math.max(0, (user.usage.hints_limit ?? 5) - (user.usage.hints ?? 0));
@@ -563,6 +570,7 @@ export function TrialScreen() {
     {task === "build" ?
       <SentenceGame step={step} tts={lesson.tts} combo={combo} hearts={hearts}
         onPass={right} onMiss={line => { wrong(line); setHearts(value => Math.max(0, value - 1)); }}
+        onRetry={() => setPraise("")}
         onNext={advance} hintsLeft={hintsRemain} onHint={askHint} />
       : <fieldset>
         <legend className={direct || write ? "sr-only" : ""}>{write ? gap ? "Дополните фразу" : "Напишите перевод" : prompt}</legend>

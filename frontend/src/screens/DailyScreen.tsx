@@ -5,7 +5,8 @@ import { api, ApiError, haptic } from "../api";
 import { ArrowLeft, SpeakerHigh } from "../components/icons";
 import { MuteButton } from "../components/Shell";
 import { Character } from "../components/Character";
-import { speakAloud, stopSpeech } from "../lib/speech";
+import { useGesture, useLessonMute } from "../components/LessonStage";
+import { chime, speakAloud, stopSpeech } from "../lib/speech";
 import { useApp } from "../state";
 import type { User } from "../types";
 import { useMinimal } from "../lib/presentation";
@@ -19,6 +20,9 @@ interface Review {
   user: User; correct: number; total: number; xp: number; scene: string; next_topic?: string;
   review: { audio?: string; prompt: string; answer: string; given: string; ok: boolean; hint: string }[];
 }
+
+// A replay can pass without new XP, or fail after the day was already credited.
+const passedDaily = (result: Review) => result.correct >= 3;
 
 export function DailyScreen() {
   const { user, setUser, notify } = useApp();
@@ -36,11 +40,14 @@ export function DailyScreen() {
   const [version, setVersion] = useState(0);
   const request = useRef<AbortController>();
   const task = practice?.tasks[index];
+  const reaction = useGesture(!review ? "idle" : passedDaily(review) ? "celebrate" : "sad");
+  useLessonMute();
 
   useEffect(() => {
     const controller = new AbortController();
     request.current = controller;
     setError("");
+    setBusy(false);
     setPractice(undefined);
     setExpired(false);
     setReview(undefined);
@@ -58,6 +65,7 @@ export function DailyScreen() {
   useLayoutEffect(() => { window.scrollTo(0,0); }, [index, version, review]);
 
   if (!user) return null;
+  const level = user.level;
   const built = task?.kind === "build" ? order.map(i => task.parts[i]).join(practice?.language === "zh" ? "" : " ") : "";
   const ready = task?.kind === "choice" ? Boolean(answers[task.id]) : task && order.length === task.parts.length;
 
@@ -78,20 +86,27 @@ export function DailyScreen() {
     const signal = request.current?.signal;
     setBusy(true);
     setError("");
+    let result: Review;
     try {
-      const result = await api<Review>("/api/daily/complete", {
+      result = await api<Review>("/api/daily/complete", {
         method: "POST", signal, body: JSON.stringify({ answers: { ...answers, [task.id]: built } }),
       });
-      if (signal?.aborted) return;
-      setUser(result.user);
-      setReview(result);
-      if (result.xp > 0) haptic("success");
+      if (!result.user || !Number.isInteger(result.correct) || !Array.isArray(result.review)) {
+        throw new Error("Incomplete daily result");
+      }
     } catch (reason) {
       if (!signal?.aborted) {
         setExpired(reason instanceof ApiError && reason.status === 409);
         setError(reason instanceof ApiError ? reason.message : "Проверь связь и повтори отправку. Ответы сохранены на экране.");
       }
+      return;
     } finally { if (!signal?.aborted) setBusy(false); }
+    if (signal?.aborted) return;
+    setUser(result.user);
+    setReview(result);
+    const passed = passedDaily(result);
+    chime(!passed ? "bad" : result.user.level > level ? "level" : result.xp ? "win" : "ok");
+    haptic(passed ? "success" : "light");
   }
 
   return (
@@ -106,10 +121,10 @@ export function DailyScreen() {
           <p className="kicker">{user.language_name} · 2 минуты</p>
           <h2 className="screen-title" aria-live="polite">{review ? `Верно · ${review.correct} из ${review.total}` : index < 2 ? "Разминка" : practice.topic}</h2>
           {review && <p className="review-caption">{review.xp ? `+${review.xp} XP · День засчитан`
-            : review.correct >= 3 ? "Награда за сегодня уже получена" : "Разбери ошибки и попробуй снова"}</p>}
+            : passedDaily(review) ? "Награда за сегодня уже получена" : "Разбери ошибки и попробуй снова"}</p>}
         </div>
-        {!minimal && <Character studio outfits={user.outfits} mascot={user.mascot || "parrot"} className="review-friend shrink-0" talking={talking}
-          pose={review ? (review.correct >= 3 ? "celebrate" : "think") : busy ? "think" : ready ? "point" : "wave"} />}
+        <Character studio={!minimal} outfits={user.outfits} mascot={user.mascot || "parrot"} className="review-friend shrink-0" talking={talking}
+          pose={review ? reaction : busy ? "think" : ready ? "point" : "wave"} />
       </header>}
       {!practice && (error ? <div role="alert" className="review-error">{error}
         <button className="review-link" onClick={() => setVersion(version + 1)}>Обновить</button>

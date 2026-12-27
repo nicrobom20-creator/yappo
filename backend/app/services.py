@@ -7,7 +7,7 @@ import zlib
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, inspect, select
+from sqlalchemy import and_, func, inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -34,7 +34,9 @@ from app.content import (
 )
 from app.gamification import ACHIEVEMENTS, apply_streak, level_progress
 from app.llm import chat_reply, demo_reply, local_conversation_only
-from app.models import Achievement, Payment, Progress, ReferralReward, TrialGrant, UsageDay, User, XpEvent
+from app.models import (
+    Achievement, DailyPractice, Payment, Progress, ReferralReward, TrialGrant, TripStop, UsageDay, User, XpEvent,
+)
 from app.ids import DEMO_ID_BASE, new_email_telegram_id, new_public_id
 from app.payments import create_local_payment, create_rollypay_payment, reconcile_payment
 from app.premium_text import premium_snapshot
@@ -114,6 +116,16 @@ def _today(user: User, now: datetime | None = None):
     return local_today(user.timezone, now or datetime.now(timezone.utc))
 
 
+def completed_study_days(session: Session, user: User, start, end):
+    """Local day per completed lesson or story, including days with no quota usage."""
+    completed = session.scalars(select(Progress.completed_at).where(
+        Progress.user_id == user.id,
+        Progress.completed_at >= _day_start_utc(user, start),
+        Progress.completed_at < _day_start_utc(user, end + timedelta(days=1)),
+    ))
+    return [_today(user, moment) for moment in completed]
+
+
 def _day_start_utc(user: User, today) -> datetime:
     try:
         tz = ZoneInfo(user.timezone or "Europe/Moscow")
@@ -179,7 +191,35 @@ def limits_for(user: User, now: datetime | None = None) -> dict:
 
 def usage_view(session: Session, user: User, now: datetime | None = None) -> dict:
     today = _today(user, now)
-    row = _usage(session, user, today, read_only=True)
+    # Independent counts avoid multiplying stops by practices. The summary
+    # always supplies a row, even before a learner has used any daily quota.
+    summary = select(
+        select(func.count()).select_from(DailyPractice).filter_by(
+            user_id=user.id, day=today, passed=True).scalar_subquery().label("practices"),
+        select(func.count()).select_from(TripStop).filter_by(
+            user_id=user.id, day=today).scalar_subquery().label("stops"),
+    ).subquery()
+    rows = session.execute(
+        select(UsageDay, summary.c.practices, summary.c.stops, Progress.node_id)
+        .select_from(summary)
+        .outerjoin(UsageDay, and_(UsageDay.user_id == user.id, UsageDay.day == today))
+        .outerjoin(Progress, and_(
+            Progress.user_id == user.id,
+            Progress.completed_at >= _day_start_utc(user, today),
+            Progress.completed_at < _day_start_utc(user, today + timedelta(days=1)),
+        ))
+    ).all()
+    row, practices, stops, _ = rows[0]
+    if row is None:
+        row = UsageDay(user_id=user.id, day=today, lessons=0, chats=0, hints=0)
+    # One Progress per node. Boss and finale IDs can also identify stories.
+    study = dict(stories=0, lessons=0, practices=practices, stops=stops)
+    for _, _, _, node_id in rows:
+        node = get_node(node_id) if node_id else None
+        if node and node["kind"] == "story":
+            study["stories"] += 1
+        elif node and node["kind"] == "lesson":
+            study["lessons"] += 1
     caps = limits_for(user, now)
     return {
         "day": today.isoformat(),
@@ -188,6 +228,7 @@ def usage_view(session: Session, user: User, now: datetime | None = None) -> dic
         "chat": row.chats,
         "chat_limit": caps["chat"],
         "studied_minutes": row.lessons * 5,
+        "study_today": study,
         "hints": row.hints or 0,
         "hints_limit": 10 if caps["premium"] else 5,
         "call_seconds": int(row.call_seconds or 0),
@@ -224,6 +265,7 @@ def spend_hint(session: Session, user: User, lesson_id: str, step_index: int, st
 
 
 def serialize_user(session: Session, user: User, now: datetime | None = None) -> dict:
+    from app.studio import passport
     from app.wardrobe import read_slots
     now_n = naive_utc(now)
     level, into, need = level_progress(user.xp)
@@ -249,6 +291,7 @@ def serialize_user(session: Session, user: User, now: datetime | None = None) ->
         "username": user.username or "",
         "language": user.language,
         "language_name": language.get("name", ""),
+        **({"passport": passport(session, user)} if user.language == "en" else {}),
         "city": language.get("city", ""),
         "mascot": user.mascot,
         "mascot_name": mascot.get("name", ""),

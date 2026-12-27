@@ -23,6 +23,20 @@ def run(browser):
                 age_band="teen", consent_terms=True)
     assert p.request.post(BASE + "/api/onboarding", data=data, headers=auth).ok
     p.add_init_script(f'localStorage.setItem("yappo_token", "{token}")')
+    p.add_init_script("""
+        // Observe actual decoded audio and scheduled notes, including on mobile.
+        window.loops = []; window.hits = [];
+        const start = AudioBufferSourceNode.prototype.start;
+        AudioBufferSourceNode.prototype.start = function(...args) {
+            if (this.loop) loops.push(this);
+            return start.apply(this, args);
+        };
+        const note = OscillatorNode.prototype.start;
+        OscillatorNode.prototype.start = function(...args) {
+            hits.push(this);
+            return note.apply(this, args);
+        };
+    """)
     p.goto(BASE + "/story/en-1-story")
     expect(p.locator(".story-avatar.rig-speaking")).to_be_visible()
     p.get_by_text("Начать диалог", exact=True).click()
@@ -31,6 +45,13 @@ def run(browser):
     expect(p.locator(".mic")).to_be_enabled()
     expect(p.locator(".studio-speak")).to_be_visible()
     expect(p.locator(".story-avatar.rig-speaking")).to_have_count(0)
+    p.wait_for_function("() => loops.length === 1 && loops[0].context.state === 'running'")
+    assert p.evaluate("Math.abs(loops[0].buffer.duration - 72) < .1")
+    assert p.evaluate("loops[0].buffer.getChannelData(0).some(sample => Math.abs(sample) > .1)")
+    p.get_by_text("▶ ещё раз", exact=True).click()
+    expect(p.locator(".story-avatar.rig-speaking")).to_be_visible()
+    p.wait_for_function("() => loops[0].context.state === 'suspended'")
+    p.wait_for_function("() => loops[0].context.state === 'running'")
     expect(p.locator(".story-card")).to_contain_text("Hello! What can I get you?")
     assert p.locator(".studio-motion").evaluate("""el => {
         const animations = el.getAnimations({subtree:true});
@@ -54,12 +75,15 @@ def run(browser):
     p.get_by_text("Повторить позже", exact=True).click()
     expect(p.locator(".cafe-question")).to_be_visible()
     p.get_by_text("A coffee for here, please.", exact=True).click()
+    expect(p.locator(".story-avatar.rig-sad")).to_be_visible()
+    assert not p.locator(".story-avatar").evaluate("e => e.getAnimations({subtree:true}).length")
     expect(p.locator(".coffee-serving.cup")).to_be_visible()
     assert not p.locator(".coffee-serving").evaluate("e => e.getAnimations().length")
     p.get_by_text("К вопросу Оливера", exact=True).click()
     expect(p.locator(".coffee-serving")).to_have_count(0)
     expect(p.locator(".cafe-question h2")).to_have_text("Hello! What can I get you?")
     p.get_by_text("A coffee to go, please.", exact=True).click()
+    expect(p.locator(".story-avatar.rig-celebrate")).to_be_visible()
     p.get_by_text("Произнести ответ", exact=True).click()
     expect(p.locator(".mic")).to_be_enabled()
     expect(p.locator(".story-line")).to_have_text("A coffee to go, please.")
@@ -100,6 +124,9 @@ def run(browser):
     expect(p.locator(".lesson-actor.rig-celebrate")).to_be_visible()
     expect(p.locator(".choice-good")).to_contain_text("Tea")
     expect(p.locator(".studio-joy")).to_be_visible()
+    assert p.evaluate("hits.length > 0 && hits.every(n => n.context === hits[0].context)")
+    positive = p.evaluate("hits[0].frequency.value")
+    p.evaluate("window.hits.length = 0")
     if folder := os.getenv("YAPPO_SHOTS"):
         p.wait_for_timeout(450)
         p.screenshot(path=str(Path(folder) / "Feedback.png"))
@@ -107,9 +134,22 @@ def run(browser):
     expect(p.locator(".lesson-actor.rig-idle")).to_be_visible()
     p.locator("button.choice-btn").filter(has_text="Coffee").first.click()
     p.get_by_text("Проверить", exact=True).click()
-    expect(p.locator(".lesson-actor.rig-think")).to_be_visible()
+    expect(p.locator(".lesson-actor.rig-sad .studio-sad")).to_be_visible()
+    assert p.evaluate("hits[0].frequency.value") < positive
+    if folder := os.getenv("YAPPO_SHOTS"):
+        p.wait_for_timeout(270)
+        p.screenshot(path=str(Path(folder) / "Retry.png"))
     expect(p.locator(".choice-bad")).to_contain_text("Coffee")
     expect(p.locator(".choice-good")).to_contain_text("Water")
+    expect(p.locator(".lesson-actor.rig-idle")).to_be_visible()
+    p.get_by_label("Выключить звук", exact=True).click()
+    p.wait_for_function("() => hits[0].context.state === 'closed' && loops.every(n => n.context.state === 'closed')")
+    p.reload()
+    p.locator("button.choice-btn").filter(has_text="Tea").first.click()
+    p.get_by_text("Проверить", exact=True).click()
+    expect(p.locator(".lesson-actor.rig-celebrate")).to_be_visible()
+    assert p.evaluate("hits.length === 0 && loops.length === 0")
+    p.get_by_label("Включить звук", exact=True).click()
     p.goto(BASE + "/settings")
     toggle = p.get_by_label("Меньше движения")
     toggle.check()
@@ -134,7 +174,7 @@ def run(browser):
     p.goto(BASE + "/story/en-1-story")
     expect(p.locator(".story-avatar svg")).to_be_visible()
     assert not errors, errors
-    print("PASS story character, audio sync, four sizes, reduced motion and lesson feedback")
+    print("PASS story character, lesson music, speech priority, mute, four sizes, reduced motion and answer cues")
 
 
 if __name__ == "__main__":

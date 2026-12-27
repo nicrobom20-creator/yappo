@@ -23,7 +23,7 @@ def onboarding(browser):
     expect(p.locator(".welcome-steps")).to_have_css("min-height","567px")
     p.get_by_text("Минимализм",exact=True).tap()
     p.get_by_text("Китайский",exact=True).tap()
-    p.get_by_text("Дальше",exact=True).tap()
+    p.get_by_text("Выбрать цель, уровень и время",exact=True).tap()
     p.get_by_label("На шаг назад").tap()
     expect(p.locator(".language-item").filter(has_text="Китайский")).to_contain_text("Основной")
     p.get_by_label("На шаг назад").tap()

@@ -1,4 +1,4 @@
-import { isMuted } from "./sound";
+import { holdEffects, isMuted, primeEffects, setEffectsActive } from "./sound";
 
 // The music clock is independent of the microphone analyser and lesson audio.
 // Keep an allow-list so a new exercise, payment screen or call starts in silence.
@@ -6,8 +6,11 @@ const scenes = new Set(["/", "/profile", "/shop", "/settings", "/quests", "/boar
   "/league", "/friends", "/creator", "/chest", "/pet", "/games", "/postcard"]);
 const MUSIC = "yappo_music";
 const LEVEL = "yappo_music_level";
-const TRACK = "/music/night-walk.mp3";
-let scene = false;
+const MAP = "/music/night-walk.mp3";
+const LESSON = "/music/window-seat.mp3";
+let track = "";
+let loaded = "";
+let practice = false;
 let gesture = false;
 let active = true;
 let inPage = true;
@@ -34,7 +37,7 @@ export function configureMusic(enabled: boolean, level = musicLevel()) {
 }
 
 function audible() {
-  return scene && gesture && active && inPage && !document.hidden &&
+  return track && gesture && active && inPage && !document.hidden &&
     holds === 0 && !isMuted() && musicEnabled();
 }
 
@@ -43,13 +46,14 @@ function dispose() {
   loading?.abort();
   loading = undefined;
   const previous = engine;
+  loaded = "";
   engine = output = undefined;
   if (previous && previous.state !== "closed") void previous.close().catch(() => {});
 }
 
-async function start(ctx: AudioContext, request: AbortController) {
+async function start(ctx: AudioContext, request: AbortController, url: string) {
   try {
-    const response = await fetch(TRACK, { signal: request.signal });
+    const response = await fetch(url, { signal: request.signal });
     if (!response.ok) throw new Error("Missing audio");
     const buffer = await ctx.decodeAudioData(await response.arrayBuffer());
     if (engine !== ctx || request.signal.aborted) return;
@@ -72,9 +76,11 @@ async function start(ctx: AudioContext, request: AbortController) {
 }
 
 function sync() {
+  setEffectsActive(active && inPage && !document.hidden);
+  if (track && loaded && loaded !== track) dispose();
   if (!audible()) {
     if (!engine) return;
-    if (loading || !musicEnabled() || isMuted()) {
+    if ((loading && !track) || !musicEnabled() || isMuted()) {
       dispose();
       return;
     }
@@ -95,29 +101,34 @@ function sync() {
     } catch {
       return;
     }
+    loaded = track;
     loading = new AbortController();
-    void start(engine, loading);
+    void start(engine, loading, loaded);
   }
   // Also resume on a tap after an iOS audio interruption. Never await it on the voice path.
   if (engine.state !== "running") void engine.resume().catch(() => {});
   if (output) {
-    output.gain.setTargetAtTime(musicLevel() * .005, engine.currentTime, .14);
+    output.gain.setTargetAtTime(musicLevel() * (track === LESSON ? .0024 : .005), engine.currentTime, .18);
   }
 }
 
 export function setMusicScene(path: string) {
-  scene = scenes.has(path) || path.startsWith("/postcard/");
+  const lesson = path === "/trip" || path.startsWith("/trial/") || path.startsWith("/story/");
+  practice = lesson || path === "/daily";
+  track = lesson ? LESSON : scenes.has(path) || path.startsWith("/postcard/") ? MAP : "";
   sync();
 }
 
 // Each utterance/recording owns its pause, including overlapping aborts.
-export function holdMusic() {
+export function holdMusic(mode: "speech" | "capture" = "capture") {
+  const releaseEffects = holdEffects(mode);
   holds++;
   sync();
   let released = false;
   return () => {
     if (released) return;
     released = true;
+    releaseEffects();
     holds--;
     if (!holds) sync();
   };
@@ -127,6 +138,7 @@ export function connectMusic() {
   const webApp = window.Telegram?.WebApp;
   const wake = () => {
     gesture = true;
+    if (practice) primeEffects();
     if (!engine || engine.state !== "running") sync();
   };
   const show = () => { inPage = true; sync(); };
@@ -150,6 +162,7 @@ export function connectMusic() {
     window.removeEventListener("pagehide", hide);
     webApp?.offEvent?.("activated", activate);
     webApp?.offEvent?.("deactivated", deactivate);
+    setEffectsActive(false);
     dispose();
   };
 }

@@ -2,11 +2,12 @@
 from datetime import timedelta
 from decimal import Decimal
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, or_, select
 
+from app.clock import naive_utc
 from app.content import LANGUAGES, ordered_nodes
 from app.ids import DEMO_ID_BASE
-from app.models import CityTrip, DailyPractice, Payment, Progress, TripStop, User
+from app.models import CityTrip, DailyPractice, Payment, Progress, TripStop, User, XpEvent
 
 
 CAMPAIGNS = {
@@ -82,6 +83,7 @@ def pilot_metrics(session):
 
 
 def learning_metrics(session, now):
+    now = naive_utc(now)
     active = session.execute(select(*[
         func.count(case((User.last_study_at >= now - timedelta(days=span), 1)))
         for span in (1, 7, 30)
@@ -91,16 +93,22 @@ def learning_metrics(session, now):
                                          .join(User, User.id == Progress.user_id)
                                          .where(registered(), Progress.node_id.in_(lessons))).one()
     total = session.scalar(select(func.count(User.id)).where(registered()))
-    # Exact-day cohort: yesterday's lesson returners among those who registered N days earlier.
+    # Count each registered learner once, even across several kinds of study.
+    # The daily reward's reason and the trip stamp's day use local dates.
     end = now.replace(hour=0, minute=0, second=0, microsecond=0)
     yesterday = end - timedelta(days=1)
-    returned = select(Progress.user_id).where(
-        Progress.completed_at >= yesterday, Progress.completed_at < end).distinct().subquery()
+    returned = or_(
+        select(1).where(Progress.user_id == User.id,
+                        Progress.completed_at >= yesterday, Progress.completed_at < end).exists(),
+        select(1).where(XpEvent.user_id == User.id, XpEvent.reason.startswith("daily:"), XpEvent.amount > 0,
+                        XpEvent.created_at >= yesterday, XpEvent.created_at < end).exists(),
+        select(1).where(TripStop.user_id == User.id,
+                        TripStop.completed_at >= yesterday, TripStop.completed_at < end).exists(),
+    )
     retention = {}
     for days in (1, 7, 30):
         start = yesterday - timedelta(days=days)
-        cohort, retained = session.execute(select(func.count(User.id), func.count(returned.c.user_id))
-                                           .outerjoin(returned, returned.c.user_id == User.id)
+        cohort, retained = session.execute(select(func.count(User.id), func.count(case((returned, 1))))
                                            .where(registered(), User.created_at >= start, User.created_at < start + timedelta(days=1))).one()
         retention[f"d{days}"] = {"cohort": cohort, "returned": retained,
                                  "percent": round(100 * retained / cohort, 1) if cohort else None}

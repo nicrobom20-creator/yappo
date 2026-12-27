@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useApp } from "../state";
 import { ArrowLeft, ArrowRight } from "../components/icons";
+import { TravelPassport } from "../components/TravelPassport";
 import { Character } from "../components/Character";
 import "./trip.css";
 
@@ -75,19 +76,14 @@ export function JournalScreen() {
       {london && <section className="glass-card">
         <small>Городские истории</small>
         <h2>Первый день в Лондоне</h2>
-        <p>Сувениры за три остановки</p>
-        <div className="journal-collection">{["passport","bus","badge"].map((item,i)=>
-          <div key={item} className={data.collection>i ? "earned" : ""}>
-            <img src={`/journey/${item}.webp`} alt={["Паспорт","Автобус","Значок"][i]}/>
-            <span>{data.collection>i ? "Получено" : ["Аэропорт","Автобус","Отель"][i]}</span>
-          </div>)}</div>
+        <TravelPassport stamps={data.collection} position={user.passport?.position ?? data.collection * 3} onSaved={()=>setRetry(n=>n+1)}/>
         {data.trip.some(s=>s.total) && <>
           <p>С первой попытки без подсказки</p>
           {data.trip.map(s=><div className="journal-skill" key={s.name}><span>{s.name}<small>{s.band}</small></span>
             <b>{s.total ? s.clean + " из " + s.total : "—"}</b></div>)}
           {!!data.trip[0].text && <p>С текстом вместо звука — {data.trip[0].text}. Это не оценка слуха.</p>}
         </>}
-        <button className="nw-go" onClick={()=>nav("/trip")}>{data.collection===3 ? "К поездке" : data.trip.length ? "Продолжить" : "Начать поездку"}</button>
+        <button className="nw-go" onClick={()=>nav("/trip")}>{user.passport?.position === 9 ? "К поездке" : user.passport?.position ? "Продолжить поездку" : "Начать поездку"}</button>
       </section>}
       {data.detail && <section className="glass-card">
         <small>Premium · за неделю</small>

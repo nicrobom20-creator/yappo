@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { usePaymentReturn } from "../components/PaymentReturn";
 import { GuestCheckout, rubPrice } from "../components/StarsCheckout";
-import { CARD_SBP_HINT } from "../lib/stars";
+import { CARD_SBP_HINT, starsSavingPercent } from "../lib/stars";
 import { api, followCheckout, telegramCheckout } from "../api";
 import { cityPhrases, italianRome } from "../lib/cityPhrases";
 import { cityName } from "../lib/world";
@@ -198,9 +198,12 @@ export function GiftScreen() {
 }
 
 export function SubscriptionScreen() {
-  const { user } = useApp();
+  const { user, config } = useApp();
   const navigate = useNavigate();
   const sub = user?.home?.subscription;
+  const telegram = telegramCheckout();
+  const prices = telegram ? config?.stars : config?.prices;
+  const savings = starsSavingPercent(Number(prices?.month), Number(prices?.year));
 
   return (
     <div className="sub-screen">
@@ -209,11 +212,11 @@ export function SubscriptionScreen() {
         <div className="screen-top">
           <div>
             <h2>Yappo Premium</h2>
-            <p className="fine">{sub?.plan === "year" ? "Годовая оплата" : "Месячная подписка"}</p>
+            {sub?.plan && <p className="fine">{sub.plan === "year" ? "Годовая оплата" : "Месячная подписка"}</p>}
           </div>
           <b style={{ marginLeft: "auto", background: "#6bf5a0", color: "#04230f", borderRadius: 10, padding: "4px 8px" }}>{sub?.active ? "АКТИВНА" : "НЕТ"}</b>
         </div>
-        <p>Стоимость <b style={{ float: "right" }}>{sub?.price || "199 ₽ в месяц"}</b></p>
+        {sub?.plan && <p>Стоимость <b style={{ float: "right" }}>{sub.price || "—"}</b></p>}
         <p>Следующее списание <b style={{ float: "right" }}>{sub?.active && sub.autorenew ? sub.until_label : "нет"}</b></p>
         <p>Автопродление <b style={{ float: "right" }}>{sub?.autorenew ? "Включено" : "Выключено"}</b></p>
         <p>Оплата <b style={{ float: "right" }}>{sub?.method || "—"}</b></p>
@@ -226,7 +229,9 @@ export function SubscriptionScreen() {
       </div>
       {sub?.can_upgrade && (
         <button type="button" className="nw-ghost" onClick={() => navigate("/premium")}>
-          Перейти на год — {sub.year_rub.toLocaleString("ru-RU")} ₽ <small style={{ color: "#6bf5a0" }}>выгода {sub.year_save} ₽</small>
+          Перейти на год
+          {prices?.year && <> — {telegram ? prices.year + " Stars" : rubPrice(config?.prices.year) + " ₽"}</>}
+          {savings > 0 && <small style={{ color: "#6bf5a0" }}> выгода {savings}%</small>}
         </button>
       )}
       <p className="fine"><Link to="/terms">Условия</Link> · <Link to="/privacy">Конфиденциальность</Link> · <a href="https://t.me/vraelstudio">Поддержка</a></p>

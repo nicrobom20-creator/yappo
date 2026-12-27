@@ -71,6 +71,9 @@ def init_db() -> None:
     _migrate_partners(engine, inspector, tables)
     _migrate_mistakes(engine, inspector, tables)
     _migrate_promo(engine, inspector, tables)
+    if "completed_at" not in {col["name"] for col in inspector.get_columns("trip_stops")}:
+        when = "TIMESTAMP" if engine.dialect.name == "postgresql" else "DATETIME"
+        _apply_ddl(engine, [f"ALTER TABLE trip_stops ADD COLUMN completed_at {when}"])
     if "language" not in {col["name"] for col in inspector.get_columns("duels")}:
         with engine.begin() as conn:
             conn.execute(text("ALTER TABLE duels ADD COLUMN language VARCHAR(8) NOT NULL DEFAULT 'en'"))

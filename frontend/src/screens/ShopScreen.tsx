@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, haptic } from "../api";
 import { Companion } from "../components/Companion";
+import { LondonWings } from "../components/LondonWings";
 import { ArrowLeft, Check, Coins, Gift, Lightning, Lock, X } from "../components/icons";
 import { useApp } from "../state";
 import type { MascotId, User } from "../types";
@@ -62,6 +63,8 @@ const SLOTS: { id: Slot; label: string }[] = [
   { id: "accessory", label: "Аксессуар" },
 ];
 const RARITY: Record<Rarity, string> = { common: "Обычная", rare: "Редкая", epic: "Эпическая", legendary: "Легендарная" };
+const TRIP_PIN = "london-trip";
+const WINGS_ID = "pin-" + TRIP_PIN;
 
 const coinCount = new Intl.NumberFormat("ru-RU");
 const coinPlural = new Intl.PluralRules("ru-RU");
@@ -86,6 +89,7 @@ export function ShopScreen() {
   const fitting = useRef<HTMLDialogElement>(null);
   const tabs = useRef<HTMLElement>(null);
   const sending = useRef(false);
+  const tripPreviewShown = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -115,17 +119,36 @@ export function ShopScreen() {
   }, [tab]);
 
   const byId = useMemo(() => new Map((shop?.items || []).map((item) => [item.id, item])), [shop]);
+  const hasWings = byId.get(WINGS_ID)?.souvenir === TRIP_PIN;
+  useLayoutEffect(() => {
+    if (pin !== TRIP_PIN) {
+      tripPreviewShown.current = false;
+      return;
+    }
+    // A catalogue refresh after equipping must not reopen the fitting room.
+    if (!user || !hasWings || tripPreviewShown.current) return;
+    tripPreviewShown.current = true;
+    setTab("pins");
+    showPreview(WINGS_ID);
+  }, [pin, hasWings, user]);
+
   if (!user) return null;
   const mascot = (user.mascot || "parrot") as MascotId;
   const equipped = shop?.equipped || ({} as Record<Slot, string>);
   const worn = SLOTS.map((slot) => equipped[slot.id]).filter(Boolean);
   const preview = byId.get(previewId);
+  const english = user.language === "en";
+  const wingsHint = english
+    ? "Пройди 3 остановки в Лондоне на английском и получи значок бесплатно."
+    : "Выбери английский в настройках и пройди 3 остановки в Лондоне.";
+  const unearnedWings = preview?.id === WINGS_ID && !preview.owned;
+  const emptySlotLabel = preview?.id === WINGS_ID ? "Значок за 3 штампа" : "Ничего снимать не нужно";
   const previous = preview && byId.get(equipped[preview.slot]);
   const tryOn = SLOTS.map(slot => preview?.slot === slot.id ? preview.id : equipped[slot.id]).filter(Boolean);
   const changes = preview ? [
     { label: previous ? `Надето · ${previous.name}` : "Без этой вещи", detail: previous?.blurb || "Остальной образ не изменится." },
-    { label: preview.equipped ? "Уже надето" : previous ? `${previous.name} → ${preview.name}` : "Ничего снимать не нужно",
-      detail: preview.owned ? "В твоём гардеробе" : preview.blurb },
+    { label: preview.equipped ? "Уже надето" : previous ? `${previous.name} → ${preview.name}` : emptySlotLabel,
+      detail: preview.owned ? "В твоём гардеробе" : unearnedWings ? wingsHint : preview.blurb },
   ] : [];
   const balance = shop?.coins ?? user.coins;
   const price = preview?.price ?? 0;
@@ -136,6 +159,11 @@ export function ShopScreen() {
   });
   if (pin && tab === "pins") items.sort((a, b) => Number(b.souvenir === pin) - Number(a.souvenir === pin));
   const collected = items.filter(item => item.owned).length;
+
+  function back() {
+    if (window.history.state?.idx > 0) navigate(-1);
+    else navigate(pin === TRIP_PIN ? "/journal" : "/", { replace: true });
+  }
 
   function showPreview(id: string) {
     if (sending.current) return;
@@ -169,7 +197,7 @@ export function ShopScreen() {
   return (
     <main className="wr-screen wardrobe">
       <header className="wr-head">
-        <button type="button" className="journey-round" onClick={() => navigate(-1)} aria-label="Назад">
+        <button type="button" className="journey-round" onClick={back} aria-label="Назад">
           <ArrowLeft size={20} weight="bold" />
         </button>
         <h1>Гардероб</h1>
@@ -205,7 +233,11 @@ export function ShopScreen() {
               <Coins size={17} weight="fill" aria-hidden/>
               {balance < price || preview.locked ? `Цена · ${coins(price)}` : `Баланс · ${coins(balance)}`}
             </p>}
-            {current || preview.equipped || (preview.souvenir && !preview.owned) ?
+            {unearnedWings && !current ?
+                <button type="button" className="nw-go" onClick={() => navigate(english ? "/trip" : "/settings#language", { replace: pin === TRIP_PIN })}>
+                  {english ? "К поездке по Лондону" : "Выбрать язык"}
+                </button>
+              : current || preview.equipped || (preview.souvenir && !preview.owned) ?
                 <button className="nw-ghost" onClick={() => fitting.current?.close()}>Закрыть</button>
               : preview.owned ? <button className="nw-go" disabled={Boolean(busy)} onClick={() => void act("/api/shop/equip", {item_id:preview.id}, preview.id)}>Надеть</button>
               : preview.promo ? <button className="nw-go" onClick={() => navigate("/profile#promo")}>Ввести промокод в профиле</button>
@@ -257,7 +289,7 @@ export function ShopScreen() {
 
       {!shop && !loadError && <p className="sr-only" role="status">Загружаю гардероб…</p>}
       {loadError && <p role="alert">{loadError} <button className="p-2 text-gold2 underline" onClick={() => setRetry(retry + 1)}>Ещё раз</button></p>}
-      {shop && tab === "pins" && <p className="my-2 text-sm">Значки · {collected} из {items.length}. Пройди один раздел в городе, чтобы получить его значок.</p>}
+      {shop && tab === "pins" && <p className="my-2 text-sm">Значки · {collected} из {items.length}. Нажми на значок, чтобы примерить его.</p>}
       {shop && tab === "mine" && !items.length && <p className="mt-4 text-sm">Пока здесь пусто. Примерь вещи или пройди раздел на карте, чтобы получить первый значок.</p>}
       {tab === "sets" ? (
         <div className="wr-sets">
@@ -325,12 +357,12 @@ export function ShopScreen() {
           {!shop && !loadError && Array.from({ length: 4 }, (_, index) => <div key={index} className="wr-card is-ghost" />)}
           {items.map((item) => (
             <article key={item.id} className={`wr-card rarity-${item.rarity} ${item.equipped ? "is-worn" : ""}`}>
-              <span className="wr-rarity">{item.souvenir ? "Сувенир" : RARITY[item.rarity]}</span>
+              <span className="wr-rarity">{item.id === WINGS_ID ? "За поездку" : item.souvenir ? "Сувенир" : RARITY[item.rarity]}</span>
               <button type="button" className="wr-thumb" disabled={Boolean(busy)} aria-haspopup="dialog" aria-label={`Примерить · ${item.name}`} onClick={() => showPreview(item.id)}>
-                <Companion mascot={mascot} pose="idle" outfit={item.id} pet="grown" />
+                {item.id === WINGS_ID ? <LondonWings className="wr-wings"/> : <Companion mascot={mascot} pose="idle" outfit={item.id} pet="grown" />}
               </button>
               <b className="wr-name">{item.name}</b>
-              <p className="wr-blurb">{item.souvenir && item.owned ? "Значок получен" : item.blurb}</p>
+              <p className="wr-blurb">{item.souvenir && item.owned ? "Значок получен" : item.id === WINGS_ID ? wingsHint : item.blurb}</p>
               {!item.owned && !item.souvenir && !item.promo && <span className="wr-price">
                 <Coins size={16} weight="fill" aria-hidden/>{coins(item.price)}
               </span>}

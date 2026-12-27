@@ -25,7 +25,8 @@ def _review(row, memory, grade, now):
     return updated, days
 
 
-def save_word(session: Session, user: User, front: str, back: str, *, missed: bool = False) -> dict:
+def save_word(session: Session, user: User, front: str, back: str, *, missed: bool = False,
+              keep_existing: bool = False) -> dict:
     front_n, back_n = (front or "").strip()[:180], (back or "").strip()[:180]
     if not front_n or not back_n:
         raise ServiceError(400, "Нужны слово и перевод")
@@ -61,7 +62,7 @@ def save_word(session: Session, user: User, front: str, back: str, *, missed: bo
         memory = WordMemory(card_id=row.id, language=user.language, version=0,
                             term=front_n if key != front_n else None)
         session.add(memory)
-    if row.back != back_n:
+    if row.back != back_n and not keep_existing:
         row.back = back_n
         memory.language = user.language
         memory.state = None

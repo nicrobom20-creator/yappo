@@ -1,3 +1,5 @@
+import { LondonWingsPin } from "./LondonWings";
+
 /** All pieces use the character's own SVG coordinate system. */
 const ink = "#161b3d", gold = "#ffc83d", ivory = "#fff4d8";
 const hats = {
@@ -73,6 +75,9 @@ export function Outfit({ items, bird, head, studio = false }: {items: string[]; 
       </g>}
       {includes("bowtie") && <g fill="#e93453"><path d="M-34-12L0 2L34-12V25L0 11L-34 25Z"/><circle cy="5" r="10" fill="#ff8590"/></g>}
       {items.map(item => <Accessory key={item} item={item}/>)}
+      {includes("pin-london-trip") && <g transform={studio ? undefined : bird ? "translate(0 6) scale(1 .86)" : "translate(0 13) scale(.72 1)"}>
+        <LondonWingsPin />
+      </g>}
     </g>}
   </g>;
 }

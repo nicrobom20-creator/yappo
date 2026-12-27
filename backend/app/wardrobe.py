@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.models import OwnedItem, Progress, User
 from app.content import LANGUAGES, chapters_for, place_for
 from app.services import ServiceError, is_premium
+from app.studio import london_complete
 
 SLOTS = ("head", "face", "neck", "body", "accessory")
 
@@ -82,12 +83,19 @@ def _souvenirs():
 
 
 PINS, PIN_CHAPTERS = _souvenirs()
+TRIP_PIN = "pin-london-trip"
+PINS[TRIP_PIN] = dict(id=TRIP_PIN, name="Крылья Лондона", souvenir="london-trip",
+                      slot="accessory", rarity="epic", premium=False, price=0, set=None,
+                      blurb="Собери три штампа в поездке по Лондону")
 
 
 def earned_pins(session: Session, user: User) -> set[str]:
     # Includes chapters completed before the wardrobe update. No extra XP or coin grants.
     done = set(session.scalars(select(Progress.node_id).where(Progress.user_id == user.id)))
-    return {pin for pin, units in PIN_CHAPTERS.items() if any(unit <= done for unit in units)}
+    pins = {pin for pin, units in PIN_CHAPTERS.items() if any(unit <= done for unit in units)}
+    if london_complete(session, user):
+        pins.add(TRIP_PIN)
+    return pins
 
 
 def _by_id(item_id: str) -> dict | None:
@@ -147,7 +155,7 @@ def backfill_equipped(session: Session) -> None:
 
 
 def shop_payload(session: Session, user: User) -> dict:
-    owned = _owned(session, user) | earned_pins(session, user)
+    owned = (_owned(session, user) - PINS.keys()) | earned_pins(session, user)
     premium = is_premium(user)
     slots = read_slots(user)
     worn = {item_id for item_id in slots.values() if item_id}
@@ -249,6 +257,8 @@ def equip_item(session: Session, user: User, item_id: str) -> dict:
     if item is None:
         raise ServiceError(404, "Такой вещи нет")
     if item_id in PINS and item_id not in earned_pins(session, user):
+        if item_id == TRIP_PIN:
+            raise ServiceError(403, item["blurb"])
         raise ServiceError(403, "Сначала заверши раздел в этом городе")
     if item_id not in PINS and item_id not in _owned(session, user):
         raise ServiceError(400, "Сначала купи эту вещь")

@@ -4,17 +4,19 @@ Audio from speech recognition is not written here or in speech.py: it is
 transcribed and dropped. Consent text can keep saying the recording is not stored.
 """
 
+import re
 from datetime import datetime, timedelta
+from decimal import Decimal
 from random import Random
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import func, literal, select
 from sqlalchemy.orm import Session
 
 from app.clock import naive_utc
 from app.config import get_settings
 from app.locking import locked_row
-from app.models import Mistake, Payment, TripStop, UsageDay, User, WordCard, XpEvent
+from app.models import DailyPractice, Mistake, Payment, TripStop, UsageDay, User, WordCard, XpEvent
 from app.reminders import local_today
 
 SHIELD_COST = 30
@@ -312,6 +314,8 @@ def grade_mistake(session: Session, user: User, phrase: str, ok: bool) -> None:
 
 
 def week_dots(session: Session, user: User, today) -> dict:
+    from app.services import completed_study_days
+
     start = today - timedelta(days=6)
     # XP events use the learner's local day, including practice without a paid lesson.
     dates = [start + timedelta(days=offset) for offset in range(7)]
@@ -319,16 +323,24 @@ def week_dots(session: Session, user: User, today) -> dict:
     practiced = {reasons[reason] for reason in session.scalars(
         select(XpEvent.reason).where(XpEvent.user_id == user.id, XpEvent.reason.in_(list(reasons)))
     )}
-    studied = set(session.scalars(select(UsageDay.day).where(
+    studied = set(completed_study_days(session, user, start, today)) | practiced
+    # Streaks and XP are shared across languages. Each course has its own daily exercise.
+    activity = select(UsageDay.day, literal("")).where(
         UsageDay.user_id == user.id, UsageDay.day.between(start, today), UsageDay.lessons > 0
-    ))) | practiced
-    studied.update(session.scalars(select(TripStop.day).where(
-        TripStop.user_id == user.id, TripStop.day.between(start, today)
-    )))
+    ).union_all(
+        select(TripStop.day, literal("")).where(TripStop.user_id == user.id, TripStop.day.between(start, today)),
+        select(DailyPractice.day, DailyPractice.language).where(
+            DailyPractice.user_id == user.id, DailyPractice.day.between(start, today), DailyPractice.passed.is_(True)),
+    )
+    daily_done = False
+    for day, language in session.execute(activity):
+        studied.add(day)
+        if language and language == user.language and day == today:
+            daily_done = True
     if user.last_study_date in dates:
         studied.add(user.last_study_date)
     dots = [{"label": _WEEK[day.weekday()], "done": day in studied, "today": day == today} for day in dates]
-    return {"days": dots, "done": len(studied), "total": 7, "daily_done": today in practiced}
+    return {"days": dots, "done": len(studied), "total": 7, "daily_done": daily_done}
 
 
 def words_learned(session: Session, user: User) -> int:
@@ -354,6 +366,22 @@ def home_extra(session: Session, user: User, now: datetime | None = None) -> dic
     }
 
 
+def _paid_price(payment: Payment) -> str:
+    """Keep the original receipt amount even if today's tariff has changed."""
+    if not re.fullmatch(r"[0-9]{1,16}(?:\.[0-9]{1,2})?", payment.amount or ""):
+        return ""
+    amount = Decimal(payment.amount)
+    if amount <= 0:
+        return ""
+    if payment.currency == "XTR" and amount == int(amount):
+        label = f"{int(amount):,} Stars".replace(",", " ")
+    elif payment.currency == "RUB":
+        label = f"{amount:,.2f}".removesuffix(".00").replace(",", " ").replace(".", ",") + " ₽"
+    else:
+        return ""
+    return label + (" в год" if payment.plan == "year" else " в месяц")
+
+
 def subscription_view(session: Session, user: User, now: datetime | None = None) -> dict:
     from app.services import is_premium
 
@@ -363,18 +391,15 @@ def subscription_view(session: Session, user: User, now: datetime | None = None)
     latest = session.scalar(
         select(Payment)
         .where(Payment.user_id == user.id, Payment.status == "paid", Payment.plan.in_(("month", "year")))
-        .order_by(Payment.id.desc())
+        .order_by(Payment.paid_at.desc().nulls_last(), Payment.id.desc())
+        .limit(1)
     )
     plan = (latest.plan if latest else "") or ""
     method = (latest.method if latest else "") or ""
     month_rub = int(float(settings.premium_month_rub))
     year_rub = int(float(settings.premium_year_rub))
-    if plan == "year":
-        price = f"{year_rub:,} ₽ в год".replace(",", " ")
-        renews = False
-    else:
-        price = f"{month_rub} ₽ в месяц"
-        renews = active and method == "stars" and plan == "month" and user.autorenew is not False
+    price = _paid_price(latest) if latest else f"{month_rub} ₽ в месяц"
+    renews = active and method == "stars" and plan == "month" and user.autorenew is not False
     if method == "stars":
         pay = "Telegram Stars"
     elif method:

@@ -11,9 +11,9 @@ from app.course_workshop import DIALOGUES, TOPICS
 from app.daily import daily_payload, finish_daily
 from app.llm import demo_reply
 from app.london_trip import exercise
-from app.models import DailyPractice, StudyCheck, User, WordCard, WordMemory
+from app.models import CityTrip, DailyPractice, StudyCheck, TripStop, User, WordCard, WordMemory
 from app.security import sign_session
-from app.services import ServiceError, _today
+from app.services import ServiceError, _today, serialize_user
 from app.studio import journal, trip
 from app.words import due_words, grade_word, save_word
 
@@ -55,6 +55,21 @@ def test_fsrs_retains_existing_dates_and_deduplicates_retries(session):
     with pytest.raises(ServiceError) as err:
         grade_word(session, learner(session, 21111), card["id"], True)
     assert err.value.status == 404
+
+
+def test_saving_a_stamp_phrase_protects_the_learners_translation_and_review_interval(client):
+    headers = auth()
+    word = {"front": "What time is breakfast?", "back": "В какое время подают завтрак?"}
+    card = client.post("/api/words", headers=headers, json=word).json()
+    reviewed = client.post(f"/api/words/{card['id']}/grade", headers=headers,
+                           json={"grade": "easy", "version": card["version"]}).json()
+    assert reviewed["version"] > card["version"]
+    for _ in range(2):
+        stored = client.post("/api/words", headers=headers, json={
+            "front": word["front"], "back": "Во сколько завтрак?", "keep_existing": True,
+        }).json()
+        assert stored == reviewed
+    assert client.get("/api/words",headers=headers).json()["words"] == []
 
 
 def test_fsrs_concurrent_grade(client):
@@ -139,6 +154,18 @@ def test_london_per_skill_and_resume(session):
         trip(session, learner(session, 11223, "de"))
 
 
+def test_journal_counts_old_stamps_but_does_not_invent_this_weeks_study(session):
+    user = learner(session)
+    session.add(TripStop(user_id=user.id, city="london", stop=1, day=_today(user)-timedelta(days=12)))
+    session.commit()
+    saved = journal(session, user)
+    assert saved["collection"] == 1 and saved["active"] == saved["lessons"] == 0
+    opened = trip(session, user)
+    assert journal(session, user)["why"].startswith("Начни")
+    trip(session, user, "answer", opened["token"], exercise(0, opened["levels"][0])["answer"])
+    assert journal(session, user)["why"].startswith("Продолжи")
+
+
 def test_one_turn_one_advance(client):
     headers = auth()
     q = client.post("/api/trip",headers=headers,json={"action":"open"}).json()
@@ -149,6 +176,81 @@ def test_one_turn_one_advance(client):
     with ThreadPoolExecutor(max_workers=4) as pool:
         assert sorted(pool.map(send, range(4))) == [200,409,409,409]
     assert client.post("/api/trip",headers=headers,json={"action":"open"}).json()["position"] == 1
+
+
+def test_passport_and_free_trip_pin(client):
+    headers = auth()
+    pin = "pin-london-trip"
+
+    def profile():
+        return client.get("/api/me", headers=headers).json()
+
+    def shop(action):
+        return client.post("/api/shop/" + action, headers=headers, json={"item_id": pin})
+
+    def answer(q, correct=True):
+        task = exercise(q["position"], q["task"]["level"])
+        text = task["answer"] if correct else next(x for x in task["options"] if x != task["answer"])
+        return client.post("/api/trip", headers=headers,
+                           json=dict(action="answer", token=q["token"], answer=text)).json()
+
+    initial = profile()
+    assert initial["passport"] == dict(stamps=0, position=0)
+    items = client.get("/api/shop", headers=headers).json()["items"]
+    wings = next(i for i in items if i["id"] == pin)
+    assert wings["name"] == "Крылья Лондона" and wings["souvenir"] == "london-trip"
+    assert wings["blurb"] == "Собери три штампа в поездке по Лондону"
+    assert wings["slot"] == "accessory" and wings["price"] == 0
+    assert not wings["owned"] and not wings["premium"]
+    assert shop("buy").status_code == 404
+    q = client.post("/api/trip", headers=headers, json={"action": "open"}).json()
+    q = answer(q, correct=False)
+    assert not q["feedback"]["ok"] and q["passport"] == initial["passport"]
+    for pos in range(1, 10):
+        q = answer(q)
+        expected = dict(stamps=pos // 3, position=pos)
+        assert q["passport"] == profile()["passport"] == expected
+        if pos % 3 == 0:
+            assert q["user"]["passport"] == expected
+        else:
+            assert "user" not in q
+        if pos == 8:
+            assert shop("equip").status_code == 403
+
+    worn = shop("equip").json()
+    assert worn["equipped"]["accessory"] == pin and pin in worn["user"]["outfits"]
+    owned = {i["id"] for i in worn["items"] if i["owned"]}
+    assert pin in owned and "pin-london" not in owned
+    assert shop("buy").status_code == 404
+    q = client.post("/api/trip", headers=headers, json=dict(action="restart", token=q["token"])).json()
+    assert q["passport"] == profile()["passport"] == dict(stamps=3, position=0)
+    for pos in range(1, 10):
+        q = answer(q)
+        assert q["passport"] == dict(stamps=3, position=pos) and "user" not in q
+    final = profile()
+    assert pin in final["outfits"] and shop("equip").status_code == 200
+    assert final["coins"] == initial["coins"] and final["xp"] == initial["xp"]
+
+
+def test_passport_requires_distinct_verified_stops_and_recognizes_existing_trips(session):
+    from app.wardrobe import earned_pins
+
+    user, other = learner(session), learner(session, key=11223)
+    day = _today(user) - timedelta(days=90)
+    for owner, city, stop in [(user, "london", 1), (user, "london", 2), (user, "london", 4),
+                              (other, "london", 3), (user, "paris", 3)]:
+        session.add(TripStop(user_id=owner.id, city=city, stop=stop, day=day))
+    # Neither a stale best score nor an out-of-range position unlocks a pin.
+    session.add(CityTrip(user_id=user.id, city="london", state=json.dumps({"best": 3, "pos": 99})))
+    session.commit()
+    assert serialize_user(session, user)["passport"] == dict(stamps=2, position=0)
+    assert not earned_pins(session, user) and not earned_pins(session, other)
+    session.add(TripStop(user_id=user.id, city="london", stop=3, day=day))
+    session.commit()
+    assert earned_pins(session, user) == {"pin-london-trip"}
+    user.language = "de"
+    assert "passport" not in serialize_user(session, user)
+    assert earned_pins(session, user) == {"pin-london-trip"}
 
 
 def test_all_27_variants():

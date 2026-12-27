@@ -18,8 +18,9 @@ export function useGesture(pose: Pose) {
   const [finished, setFinished] = useState(false);
   useLayoutEffect(() => {
     setFinished(false);
-    if (pose !== "wave" && pose !== "point" && pose !== "celebrate") return;
-    const timer = window.setTimeout(() => setFinished(true), pose === "celebrate" ? 1100 : 2500);
+    const reaction = pose === "celebrate" || pose === "sad";
+    if (!reaction && pose !== "wave" && pose !== "point") return;
+    const timer = window.setTimeout(() => setFinished(true), reaction ? 1100 : 2500);
     return () => window.clearTimeout(timer);
   }, [pose]);
   return finished ? "idle" : pose;
@@ -35,7 +36,7 @@ export function useLessonMute() {
 
 type ReplayProps = { phrase: string; lang: string; listening: boolean; auto: boolean };
 
-function Replay({ phrase, lang, listening, auto }: ReplayProps) {
+export function Replay({ phrase, lang, listening, auto }: ReplayProps) {
   const [state, setState] = useState<"idle" | "loading" | "playing" | "failed">("idle");
   const [reveal, setReveal] = useState(false);
   const version = useRef(0);

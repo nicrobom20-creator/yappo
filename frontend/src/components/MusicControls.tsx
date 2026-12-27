@@ -46,7 +46,7 @@ export function MusicSettings() {
             onChange={event => configureMusic(true, Number(event.target.value))} />
           <span className="w-12 text-right tabular-nums" aria-hidden>{volume}%</span>
         </label>}
-      <p className="mt-1 text-xs text-cream/75">Играет на карте и в меню. Во время уроков и звонков музыка на паузе.</p>
+      <p className="mt-1 text-xs text-cream/75">На уроках музыка тише, чем на карте. Во время озвучки, записи и звонков она на паузе.</p>
     </fieldset>
   );
 }

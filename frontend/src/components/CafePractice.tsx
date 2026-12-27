@@ -4,7 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { useMinimal } from "../lib/presentation";
 import { isMuted } from "../lib/sound";
 import { haptic } from "../api";
-import { speakAloud, stopSpeech } from "../lib/speech";
+import { chime, speakAloud, stopSpeech } from "../lib/speech";
 import type { CafePractice, Story } from "../types";
 import type { Completion } from "./StudyCheck";
 import { ArrowRight, Check, Coffee, Fire, Lightbulb, SpeakerHigh, Star, Waveform, X } from "./icons";
@@ -33,13 +33,16 @@ export function CafeQuestion({ task, voice, choose, repeat, lang, name, picked, 
       <legend>{task.prompt}</legend>
       {task.options.map((op,i) => <button type="button" className={`choice-btn ${op.id !== picked ? "" : picked === task.answer ? "choice-good" : order ? "choice-on" : "choice-bad"}`}
         aria-pressed={op.id === picked} key={op.id} onClick={() => {
-          if (order && picked === op.id) {
-            if (!isMuted()) void speakAloud(phrase, lang);
+          const correct = op.id === task.answer;
+          if (picked === op.id) {
+            if (order && !isMuted()) void speakAloud(phrase, lang);
+            if (!order && !correct) setHint(true);
             return;
           }
           select(op.id);
-          setHint(op.id !== task.answer);
-          haptic(op.id === task.answer ? "success" : "light");
+          setHint(!correct);
+          chime(correct ? "ok" : "bad");
+          haptic(correct ? "success" : "light");
         }}>
         <span className="choice-key">{String.fromCharCode(65+i)}</span>
         <span lang={lang}>{op.text}</span>
@@ -78,10 +81,10 @@ export function SceneResult({ story, result }: { story: Story; result: Completio
     <small>{story.city_name || result.user.city} · {story.title}</small>
     <h1>Сцена пройдена</h1>
     <div className="journey-prize">
-      <img src={london ? "/journey/badge.webp" : "/journey/passport.webp"} alt=""/>
+      <img src={london ? "/journey/coffee.webp" : "/journey/map-book.webp"} alt=""/>
       {Array.from({ length: 10 }, (_,i) => <i key={i} style={{left: (i%2 ? 72 : 8) + (i*11%18)+"%",top: (i*29%85+5)+"%"}}>✦</i>)}
     </div>
-    <small>{london ? stars ? "Новый сувенир" : "В коллекции" : "Паспорт путешественника"}</small>
+    <small>{london ? "Кафе открыто в профиле" : "Диалог завершён"}</small>
     <h2>{london ? "Кафе в Лондоне" : story.title}</h2>
     <div className="journey-metrics">
       <div><b><Star weight="fill" color="#ffce5b"/>+{stars}</b>Опыт</div>

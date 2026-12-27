@@ -14,6 +14,7 @@ export const POSE_INDEX: Record<Pose, number> = {
   celebrate: 5,
   think: 6,
   listen: 6,
+  sad: 6, // Existing Rive files have a thoughtful face; the wrapper adds the dip.
 };
 
 export const RIV_STATE_MACHINE = "Mascot";

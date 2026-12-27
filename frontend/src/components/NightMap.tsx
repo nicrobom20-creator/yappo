@@ -86,12 +86,18 @@ export function NightMap({
     if (skipShield) session.dismissedShieldDay = user.usage.day;
   }, [session,skipShield,user.usage.day]);
   const artKey = city?.def.key || "london";
+  const showPassport = user.language === "en" && artKey === "london";
   const [broken, setBroken] = useState("");
   const art = broken === artKey ? "/art/london-720.webp"
     : artKey === "london" ? "/journey/street.webp" : `/art/${artKey}-720.webp`;
   const [choosing, setChoosing] = useState(false);
   const limit = user.usage?.lessons_limit;
   const used = user.usage?.lessons || 0;
+  const study = user.usage.study_today;
+  const completed = study && [
+    study.stories && `Сцены · ${study.stories}`, study.lessons && `Уроки · ${study.lessons}`,
+    study.practices && `Практика · ${study.practices}`, study.stops && `Остановки · ${study.stops}`,
+  ].filter(Boolean);
   const left = limit == null ? null : Math.max(0, limit - used);
   const done = section?.doneStops || [];
   const current = section?.current || null;
@@ -125,7 +131,7 @@ export function NightMap({
   } catch { /* Older WebViews may not ship all time zones. */ }
 
   return (
-    <div className="nw journey-map" data-light={minimal ? undefined : light}>
+    <div className="nw journey-map" data-light={minimal ? undefined : light} data-london-trip={showPassport || undefined}>
       {!minimal && <img
         className="nw-bg"
         src={art}
@@ -186,7 +192,7 @@ export function NightMap({
           </select>
         </label>
       )}
-      {!minimal && <div className="journey-path">
+      {!minimal && <div className={showPassport ? "journey-path london-route" : "journey-path"}>
         <svg viewBox="0 0 360 340" preserveAspectRatio="none" aria-hidden="true">
           <path d="M194 310 Q187 269 139 238 C76 180 266 164 215 107 Q202 76 164 46" fill="none" stroke="#fff4cc" strokeLinecap="round" strokeWidth="5" strokeDasharray="1 13"/>
         </svg>
@@ -236,6 +242,16 @@ export function NightMap({
         </article>
       )}
       </section>
+      {showPassport && <button className="map-passport" type="button"
+        onClick={() => navigate("/trip", {state:{origin:"world"}})}>
+        <img src="/journey/passport.webp" alt=""/>
+        <span><b>Паспорт<span> путешественника</span></b>
+          <small>{user.passport?.position === 9 ? "Открыть коллекцию" : user.passport?.position
+            ? `Продолжить · задание ${user.passport.position + 1} из 9` : "Поездка по Лондону"}</small></span>
+        <span className="map-stamps" aria-label={`Штампы · ${user.passport?.stamps ?? 0} из 3`}>
+          {user.passport?.stamps ?? 0}/3 <CaretRight size={15}/>
+        </span>
+      </button>}
       {done.length > 0 && <details className="nw-local">
         <summary>Пройденные темы · повторить</summary>
         {done.map(stop => <button key={stop.id} onClick={() => onStart(stop)}>✓ {stop.title}</button>)}
@@ -244,7 +260,12 @@ export function NightMap({
         {left == null ? "Premium · уроки без лимита" : `Бесплатные уроки на сегодня · ${left} из ${limit}`}
       </p>
       <section className="route-practice" aria-label="Практика">
-        <h2>Сегодня <small>{user.usage.studied_minutes} из {user.daily_goal} мин</small></h2>
+        <h2>Сегодня <small>{user.usage.studied_minutes > 0
+          ? `Уроки ≈ ${user.usage.studied_minutes} из ${user.daily_goal} мин`
+          : `План · ${user.daily_goal} мин`}</small></h2>
+        {!!completed?.length && <ul className="today-progress" aria-label="Пройдено сегодня">
+          {completed.map(item => <li key={item}><Check size={15}/>{item}</li>)}
+        </ul>}
         <button type="button" onClick={() => navigate("/daily")}>
           <Timer size={22}/><span><b>Практика дня</b><small>{user.home?.week?.daily_done
             ? "Сегодня пройдено · можно повторить"

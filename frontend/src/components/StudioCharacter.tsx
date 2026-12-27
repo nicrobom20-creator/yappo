@@ -1,13 +1,12 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
-import { useMinimal } from "../lib/presentation";
-import { useMotionPreference } from "../lib/motion";
 import type { MascotId, Pose } from "../types";
 import { Outfit, pins } from "./Outfit";
+import { LondonWingsPin } from "./LondonWings";
 import pieces from "./wardrobePieces.json";
 import { anchors } from "./studioAnchors";
 import joints from "./joints.json";
 
-const rows = { wave: 0, speak: 1, idle: 2, listen: 3, joy: 4 };
+const rows = { wave: 0, speak: 1, idle: 2, sad: 2, listen: 3, joy: 4 };
 
 type Props = {
   mascot: MascotId;
@@ -30,6 +29,7 @@ function Clothes({ items, head, bird }: { items: string[]; head: boolean; bird: 
   const layer = (item: string) => coats.includes(item) ? 0 : ["ribbon", "scarf", "velvet", "bowtie"].includes(item) ? 1 : 2;
   return <g data-worn={worn.join(" ")}>
     {worn.sort((a,b) => layer(a) - layer(b)).map(item => {
+      if (item === "pin-london-trip") return <LondonWingsPin key={item} />;
       const pin = item.startsWith("pin-") ? pins[item.slice(4)] : "";
       const tile = pieces.indexOf(pin ? "pin" : item);
       if (tile < 0) return null;
@@ -77,18 +77,31 @@ function Poster({ mascot, items, state, onError }: Pick<Props, "mascot" | "items
 
 const pivot = ([x, y]: number[]) => `${x}% ${y}%`;
 
+// Keep the expression attached to the face, under glasses and other accessories.
+function SadFace({ socket, bird, speaking }: { socket: Socket; bird: boolean; speaking: boolean }) {
+  const [x, y, angle] = socket.eyes;
+  const [mx, my] = socket.mouth;
+  return <svg className="sad-face" viewBox="0 0 100 100" focusable="false" strokeLinecap="round" fill="none">
+    <path transform={`translate(${x} ${y}) rotate(${angle})`} stroke="currentColor" strokeWidth="1.5"
+      d="M-11 -7.1 Q-8 -7.1 -5 -9.7 M13 -7.9 Q10 -7.9 7 -10.4" />
+    {!bird && !speaking && <path transform={`translate(${mx} ${my}) rotate(${angle})`}
+      stroke="#532237" strokeWidth="1.1" d="M-3.1 1.25 Q0-1.6 3.1 1.25" />}
+  </svg>;
+}
+
 // One decoded image. The shoulders and head turn about the projected Blender
 // joints. Keeping the elements mounted across poses lets CSS retarget mid-turn.
-function Puppet({ mascot, items, state, talking, src }: Pick<Props, "mascot" | "items" | "talking"> & { state: State; src: string }) {
+function Puppet({ mascot, items, state, talking, src, animated }: Pick<Props, "mascot" | "items" | "talking" | "animated"> & { state: State; src: string }) {
   const socket = joints[mascot === "parrot" ? "yappo" : mascot];
   const style = {
     "--parts": `url("${src}")`, "--neck": pivot(socket.head),
     "--left": pivot(socket.left), "--right": pivot(socket.right),
     "--mouth": pivot(socket.mouth), "--eyes": pivot(socket.eyes),
+    "--chin": `${socket.mouth[1] - 1.6}%`,
     "--eye-line": `${socket.eyes[2]}deg`,
   } as CSSProperties;
   return <span className="studio-box loaded">
-    <span className={`studio-frame studio-motion studio-${state}${talking ? " studio-speak" : ""}`} style={style}>
+    <span className={`studio-frame studio-parts ${animated ? "studio-motion" : "studio-still"} studio-${state}${animated && talking ? " studio-speak" : ""}`} style={style}>
       <span className="actor-pose">
         <span className="part feet" />
         <span className="actor-breath">
@@ -105,6 +118,7 @@ function Puppet({ mascot, items, state, talking, src }: Pick<Props, "mascot" | "
               <span className="part lids" />
               <span className="actor-jaw"><span className="part mouth" /></span>
               <span className="part muzzle" />
+              {state === "sad" && <SadFace socket={socket} bird={mascot === "parrot"} speaking={animated && talking} />}
               <Wardrobe mascot={mascot} items={items} head socket={socket} />
             </span>
           </span>
@@ -115,25 +129,33 @@ function Puppet({ mascot, items, state, talking, src }: Pick<Props, "mascot" | "
 }
 
 export function StudioCharacter({ mascot, pose, talking, fallback, items, animated: studio }: Props) {
-  const { reduced } = useMotionPreference();
   const [atlas, setAtlas] = useState<"loading" | "ready" | "failed">("loading");
   const [brokenStill, setBrokenStill] = useState("");
   // Speech runs over the current gesture. Starting or stopping a clip must
   // neither interrupt the reaction to an answer nor replay the greeting.
   const state = pose === "jump" || pose === "celebrate" ? "joy"
+    : pose === "sad" ? "sad"
     : pose === "wave" || pose === "point" || pose === "run" ? "wave"
     : pose === "listen" || pose === "think" ? "listen" : "idle";
   const src = `/mascots/${mascot === "parrot" ? "yappo" : mascot}-joints.webp`;
-  const minimal = useMinimal();
-  const animate = studio && !minimal && !reduced && atlas !== "failed";
-  const still = state === "joy" || state === "wave" ? state : "idle";
-  // A loading poster starts in the neutral position of the moving rig.
-  const poster = animate ? "idle" : still;
+  // A static sad pose uses the same joints without transitions or loops.
+  // If the atlas fails the poster and any clothing tilt together instead.
+  const useParts = (studio || state === "sad") && atlas !== "failed";
+  const poster = state === "sad" || state === "joy" || (state === "wave" && !useParts) ? state : "idle";
+  // Keep the poster on screen until the first frame can actually be painted.
+  async function showParts(image: HTMLImageElement) {
+    try {
+      await image.decode?.();
+      if (image.isConnected) setAtlas("ready");
+    } catch {
+      if (image.isConnected) setAtlas("failed");
+    }
+  }
   return <>
-    {animate && <img className="actor-preload" alt="" src={src} decoding="async"
-      onLoad={() => setAtlas("ready")} onError={() => setAtlas("failed")} />}
-    {animate && atlas === "ready" ? <Puppet mascot={mascot} items={items} state={state} talking={talking} src={src}/>
+    {useParts && <img className="actor-preload" alt="" src={src} decoding="async"
+      onLoad={event => void showParts(event.currentTarget)} onError={() => setAtlas("failed")} />}
+    {useParts && atlas === "ready" ? <Puppet mascot={mascot} items={items} state={state} talking={talking} src={src} animated={studio}/>
       : brokenStill === poster ? fallback
-      : <Poster key={poster} mascot={mascot} items={items} state={poster} onError={() => setBrokenStill(poster)} />}
+      : <Poster mascot={mascot} items={items} state={poster} onError={() => setBrokenStill(poster)} />}
   </>;
 }

@@ -7,7 +7,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "../state";
 import { api } from "../api";
 import { coachTip, paintWords } from "../lib/speakPaint";
-import { clock, phraseHit, speakAloud, startCapture, stopSpeech, type Capture } from "../lib/speech";
+import { chime, clock, phraseHit, speakAloud, startCapture, stopSpeech, type Capture } from "../lib/speech";
+import { useGesture } from "./LessonStage";
 import { Character } from "./Character";
 import { CityAir } from "./CityAir";
 import { MicButton } from "./World";
@@ -20,6 +21,7 @@ export function SpeakGate({
   city = "london",
   lang,
   onPass,
+  onMiss,
   onDefer,
   variant = "dock",
   translation = "",
@@ -36,6 +38,7 @@ export function SpeakGate({
   city?: string;
   lang: string;
   onPass: (heard: string) => void;
+  onMiss?: () => void;
   onDefer: () => void;
   variant?: "dock" | "stage";
   translation?: string;
@@ -121,7 +124,7 @@ export function SpeakGate({
         setNote("Распознаю речь…");
       });
       liveCapture.current = capture;
-      const text = await capture.result;
+      const text = (await capture.result).trim();
       if (id !== playback.current) return;
       liveCapture.current = null;
       setHeard(text);
@@ -133,10 +136,14 @@ export function SpeakGate({
       }
       setPhase("miss");
       setNote(text ? `Распознано «${text}»` : "Не удалось расслышать. Попробуйте ещё раз.");
-      if (text) void api("/api/mistakes", {
-        method: "POST",
-        body: JSON.stringify({ phrase, translation, ok: false }),
-      }).catch(() => undefined);
+      if (text) {
+        chime("bad");
+        onMiss?.();
+        void api("/api/mistakes", {
+          method: "POST",
+          body: JSON.stringify({ phrase, translation, ok: false }),
+        }).catch(() => undefined);
+      }
     } catch (error) {
       if (id !== playback.current) return;
       liveCapture.current = null;
@@ -162,6 +169,8 @@ export function SpeakGate({
 
   const marks = useMemo(() => paintWords(phrase, heard), [phrase, heard]);
   const correction = !!heard && phase === "miss";
+  const gesture = useGesture(variant === "dock" ? "idle"
+    : capturing ? "listen" : correction ? "sad" : phase === "passed" ? "celebrate" : "point");
   const weak = correction && marks.find(mark => mark.state !== "good" && mark.key);
   const help = correction && <div className="say-help">
     <p>{coachTip(phrase, heard, marks)}</p>
@@ -192,7 +201,7 @@ export function SpeakGate({
         </header>
         {!minimal && <p className="speak-kicker">{kicker}</p>}
         <h1 className="speak-title">{minimal ? "Повторите вслух" : title}</h1>
-        <Character studio={!minimal} outfits={user?.outfits} className="speak-parrot aspect-square" talking={talking} mascot={user?.mascot || "parrot"} pose={capturing ? "listen" : phase === "miss" ? "think" : phase === "passed" ? "celebrate" : "point"} />
+        <Character studio={!minimal} outfits={user?.outfits} className="speak-parrot aspect-square" talking={talking} mascot={user?.mascot || "parrot"} pose={gesture} />
         <section className="speak-task">
           {!minimal && <p className="speak-task-row">Повторите вслух</p>}
           <button type="button" className="speak-words" lang={lang} disabled={locked}

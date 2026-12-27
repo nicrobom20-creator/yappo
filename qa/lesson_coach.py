@@ -23,6 +23,18 @@ def run(browser):
     p.add_init_script(f'localStorage.setItem("yappo_token", "{token}")')
     p.add_init_script("""
         if (!localStorage.getItem('yappo_style')) localStorage.setItem('yappo_style','minimal');
+        window.loops = [];
+        window.effectContexts = [];
+        const oscillator = AudioContext.prototype.createOscillator;
+        AudioContext.prototype.createOscillator = function() {
+            effectContexts.push(this);
+            return oscillator.call(this);
+        };
+        const play = AudioBufferSourceNode.prototype.start;
+        AudioBufferSourceNode.prototype.start = function(...args) {
+            if (this.loop) loops.push(this);
+            return play.apply(this, args);
+        };
         Object.defineProperty(window, 'speechSynthesis', {value:undefined});
         window.SpeechRecognition = class {
           start() {
@@ -89,6 +101,8 @@ def run(browser):
     field.fill("Hi")
     field.press("Enter")
     expect(p.locator(".learn-feedback.is-right")).to_contain_text("Hello")
+    expect(p.locator(".lesson-actor.rig-celebrate")).to_be_visible()
+    p.wait_for_function("() => loops.length === 1 && loops[0].context.state === 'running'")
     screen("alternative")
     click("Дальше")
     expect(p.locator(".audio-help")).to_be_visible()
@@ -100,6 +114,8 @@ def run(browser):
     dictation.fill("A tea, please")
     click("Проверить")
     expect(p.locator(".learn-feedback mark")).to_have_text("coffee")
+    expect(p.locator(".lesson-actor.rig-sad")).to_be_visible()
+    assert not p.locator(".lesson-actor").evaluate("e => e.getAnimations({subtree:true}).length")
     screen("dictation")
     click("Ещё раз")
     expect(dictation).to_have_value("A tea, please")
@@ -110,22 +126,29 @@ def run(browser):
     p.set_viewport_size({"width": 320, "height": 530})
     p.evaluate("window.holdRecording = true")
     expect(p.locator(".speak-mic")).to_have_text("Говорить")
+    p.evaluate("window.beforeMic = effectContexts.at(-1)")
     click("Говорить")
     expect(p.locator(".speak-foot")).to_contain_text("Запись")
     expect(p.locator(".speak-mic")).to_have_text("Стоп")
+    p.wait_for_function("() => loops[0].context.state === 'suspended'")
     fits(".speak-mic")
     fits(".speak-later")
     screen("recording")
     click("Отменить запись")
     expect(p.locator(".speak-foot")).to_contain_text("Запись отменена")
+    expect(p.locator(".speak-parrot.rig-sad")).to_have_count(0)
+    p.wait_for_function("() => loops.length === 1 && loops[0].context.state === 'running'")
     click("Говорить")
     click("Остановить запись")
     expect(p.locator(".speak-foot")).to_contain_text("Распознаю")
+    assert p.evaluate("loops[0].context.state === 'suspended'")
     expect(p.locator(".speak-mic")).to_be_disabled()
     click("Отменить распознавание")
     p.evaluate("window.holdRecording = false")
     click("Говорить")
     expect(p.locator(".say-word")).to_have_text("to")
+    expect(p.locator(".speak-parrot.rig-sad")).to_be_visible()
+    assert p.evaluate("beforeMic && beforeMic.state !== 'closed' && effectContexts.at(-1) === beforeMic")
     expect(p.locator(".speak-words .is-good")).to_have_count(4)
     fits(".speak-mic")
     fits(".speak-later")

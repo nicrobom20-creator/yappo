@@ -101,3 +101,56 @@
 }
 .route-practice h2 { display:flex; align-items:center; justify-content:space-between; }
 .route-practice h2 small { color:var(--soft,#aec1db); font-size:14px; font-weight:480; letter-spacing:0; }
+
+/* Keep the first lesson and the London shortcut clear of the fixed Telegram tabs. */
+.night:not(.minimal) .journey-map::after {
+  position:fixed; z-index:12; content:""; pointer-events:none; inset:auto 0 0;
+  height:calc(80px + env(safe-area-inset-bottom));
+  background:linear-gradient(transparent,var(--journey-bg) 80%);
+}
+@media (min-height:701px) {
+  .journey-path.london-route {
+    height:clamp(182px,calc(100dvh - 542px - env(safe-area-inset-bottom) - env(safe-area-inset-top)),460px);
+  }
+}
+.night .map-passport {
+  width:100%; min-height:72px; display:flex; align-items:center; gap:11px; text-align:left;
+  scroll-margin-block-end:calc(86px + env(safe-area-inset-bottom));
+  margin-top:14px; padding:10px 12px; border:1px solid #e6c48255; border-radius:17px;
+  background:linear-gradient(112deg,#25335af2,#111b37f5);
+}
+.map-passport img { width:42px; height:48px; object-fit:contain; transform:rotate(-8deg); }
+.map-passport b { display:block; font-size:clamp(14px,4vw,16px); line-height:1.2; color:#ffe3a2; }
+.map-passport small { display:block; margin-top:5px; font-size:13px; color:var(--soft,#c0d0e9); line-height:1.28; }
+.map-passport .map-stamps {
+  margin-left:auto; flex:none; display:flex; align-items:center; gap:4px;
+  color:var(--journey-mint); font-size:15px; font-weight:700; font-variant-numeric:tabular-nums;
+}
+.night.minimal .map-passport { background:var(--raised); border-color:var(--rule); }
+.minimal .map-passport img { transform:none; }
+.minimal .map-passport b { color:inherit; }
+@media (max-height:655px) {
+  .night:not(.minimal) .map-passport {
+    margin-top:8px; min-height:44px; padding-block:4px; gap:9px; border-radius:14px;
+  }
+  .night:not(.minimal) .map-passport img { width:27px; height:32px; }
+  .night:not(.minimal) .map-passport small { display:none; }
+}
+@media (max-height:655px) and (max-width:355px) {
+  .night:not(.minimal) .map-passport b span { display:none; }
+}
+@media (max-height:600px) {
+  .night:not(.minimal) [data-london-trip] .nw-city>p { display:none; }
+  .night:not(.minimal) [data-london-trip] .map-music { margin-top:0; }
+}
+@media (max-width:355px) {
+  .night .map-passport { padding-inline:9px; gap:7px; }
+  .map-passport img { width:32px; }
+}
+.today-progress {
+  display:flex; flex-wrap:wrap; column-gap:16px; row-gap:4px;
+  color:var(--journey-mint); padding:4px 0 8px; font-size:14px; font-weight:550;
+}
+.today-progress li { display:flex; gap:4px; align-items:center; }
+.route-practice h2 { gap:8px; }
+.route-practice h2 small { text-align:right; }

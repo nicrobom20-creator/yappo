@@ -88,11 +88,57 @@ def run(browser, style):
     p.locator(".wr-set-piece").first.click()
     expect(dialog).to_be_visible()
     close()
+
+    wings = next(item for item in catalog["items"] if item["id"] == "pin-london-trip")
+    city = next(item for item in catalog["items"] if item.get("souvenir") and item != wings)
+    trip_link = BASE + "/shop?pin=london-trip"
+    p.goto(trip_link)
+    expect(dialog.locator("#wr-item")).to_have_text("Крылья Лондона")
+    expect(dialog.locator("[data-piece=pin-london-trip]")).to_have_count(1)
+    expect(dialog.locator("[data-piece=goldmic],.wr-price-line")).to_have_count(0)
+    expect(dialog.locator("#wr-change [aria-hidden=false]")).to_contain_text("3 остановки")
+    expect(dialog.get_by_text("К поездке по Лондону", exact=True)).to_be_visible()
+    check("wings")
+    dialog.get_by_text("Сейчас", exact=True).click()
+    expect(dialog.locator("[data-piece=goldmic]")).to_have_count(1)
+    expect(dialog.locator("[data-piece=pin-london-trip]")).to_have_count(0)
+    close()
+    expect(p.locator(".wr-grid .wr-name").first).to_have_text(wings["name"])
+    expect(p.locator(".wr-mirror [data-piece=goldmic]")).to_have_count(1)
+    p.locator(".wr-tabs").get_by_text("Мои", exact=True).click()
+    p.locator(".wr-tabs").get_by_text("Города", exact=True).click()
+    expect(dialog).not_to_be_visible()
+    try_on(wings["name"])
+    dialog.get_by_text("К поездке по Лондону", exact=True).click()
+    p.wait_for_url("**/trip")
+
+    p.goto(BASE + "/shop?pin=" + city["souvenir"])
+    expect(p.locator(".wr-grid .wr-name").first).to_have_text(city["name"])
+    expect(dialog).not_to_be_visible()
+    wings["owned"] = True
+    p.goto(trip_link)
+    expect(dialog.get_by_text("Надеть", exact=True)).to_be_enabled()
+    expect(dialog.locator(".wr-price-line")).to_have_count(0)
+    close()
+    expect(p.locator(".wr-mirror [data-piece=goldmic]")).to_have_count(1)
+    p.get_by_role("button", name="Назад", exact=True).click()
+    p.wait_for_url("**/journal")
+
+    wings["owned"] = False
+    me = p.request.get(BASE + "/api/me", headers=auth).json()
+    p.route("**/api/me", lambda r: r.fulfill(json={**me, "language": "fr"}))
+    p.goto(trip_link)
+    expect(dialog.get_by_text("Выбрать язык", exact=True)).to_be_visible()
+    expect(dialog.get_by_text("К поездке по Лондону", exact=True)).to_have_count(0)
+    dialog.get_by_text("Выбрать язык", exact=True).click()
+    p.wait_for_url("**/settings#language")
+    p.unroute("**/api/me")
+
     catalog["coins"] = 0
     catalog["equipped"] = {}
     for item in catalog["items"]:
         item["owned"] = item["equipped"] = False
-    p.reload()
+    p.goto(BASE + "/shop")
     try_on("Очки")
     expect(dialog.get_by_text("Нужно ещё 40 монет", exact=True)).to_be_disabled()
     check("low")
@@ -122,7 +168,7 @@ def run(browser, style):
     p.wait_for_url("**/profile")
     expect(promo).not_to_be_visible()
     assert not errors and not writes, (errors, writes)
-    print("PASS", style, "coin labels, compare, slot filters, sets, Premium, promo and no shop writes", flush=True)
+    print("PASS", style, "coin labels, compare, slots, sets, city and trip pins, Premium, promo and no shop writes", flush=True)
     p.close()
 
 

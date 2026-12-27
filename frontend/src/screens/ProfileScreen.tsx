@@ -60,7 +60,7 @@ export function ProfileScreen() {
       {user.language === "en" && <PacePicker profile pace={pace} onChange={setPace}/>}
       <div className="journey-metrics">
         <div><b title={String(user.xp)}><Star weight="fill" color="#ffce5b"/>{shortCount(user.xp)}</b>Опыт</div>
-        <div><b><BookOpen weight="fill" color="#7cf2bd"/>{user.home?.words || 0}</b>Слов выучено</div>
+        <div><b><BookOpen weight="fill" color="#7cf2bd"/>{user.home?.words || 0}</b>В словаре</div>
         <div><b><Fire weight="fill" color="#ff8563"/>{user.streak}</b>Серия дней</div>
       </div>
       <div className="glass-card" style={{ marginTop: 12 }}>
@@ -76,7 +76,7 @@ export function ProfileScreen() {
         <div className="journey-inline"><b>Мои сувениры</b><button onClick={() => navigate("/shop")}>Гардероб →</button></div>
         <div className="souvenirs">
           {london && <button disabled={london.status === "locked"} onClick={() => navigate("/story/en-1-story")}>
-            <img className={london.status === "done" ? "" : "unearned"} src="/journey/badge.webp" alt=""/>
+            <img className={london.status === "done" ? "" : "unearned"} src="/journey/coffee.webp" alt=""/>
             {london.status === "done" ? "Кафе в Лондоне" : "Пройти сцену"}
           </button>}
           <button onClick={() => document.getElementById("passport")?.scrollIntoView({block:"start"})}><img src="/journey/passport.webp" alt=""/>Паспорт</button>
@@ -91,6 +91,9 @@ export function ProfileScreen() {
       {user.language === "en" && <Link className="nw-ghost" to="/adaptive">Практика по уровню и грамоты</Link>}
       <PromoRedeem compact={minimal}/>
       <h2 id="passport">Паспорт путешественника</h2>
+      {user.language === "en" && <button className="journal-door" type="button" onClick={()=>navigate("/trip", {state:{origin:"profile"}})}>
+        Лондон · штампы {user.passport?.stamps ?? 0} из 3 <span>→</span>
+      </button>}
       <div className="passport">
         {chapters.map((chapter) => (
           <button key={chapter.id} type="button" onClick={() => chapter.complete ? navigate(`/postcard/${chapter.city || "london"}`) : navigate("/",{state:{section:chapter.id}})}>

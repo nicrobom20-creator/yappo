@@ -163,6 +163,7 @@ class GameFinishIn(BaseModel):
 class WordIn(BaseModel):
     front: str
     back: str
+    keep_existing: bool = False
 
 
 class TripIn(BaseModel):
@@ -988,7 +989,7 @@ def create_app() -> FastAPI:
     @app.post("/api/words")
     def words_save(body: WordIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
         try:
-            card = save_word(session, user, body.front, body.back)
+            card = save_word(session, user, body.front, body.back, keep_existing=body.keep_existing)
             session.commit()
         except ServiceError as error:
             _raise(error)

@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Lightbulb, SpeakerHigh } from "./icons";
 import { GoldButton } from "./World";
 import { prefersReducedMotion } from "../lib/motion";
-import { speakAloud } from "../lib/speech";
+import { speakAloud, stopSpeech } from "../lib/speech";
 import type { Step } from "../types";
 
 interface Tile {
@@ -28,6 +28,7 @@ export function SentenceGame({
   hearts,
   onPass,
   onMiss,
+  onRetry,
   onNext,
   hintsLeft = 0,
   onHint,
@@ -38,6 +39,7 @@ export function SentenceGame({
   hearts: number;
   onPass: (line: string) => void;
   onMiss: (line: string) => void;
+  onRetry: () => void;
   onNext: () => void;
   hintsLeft?: number;
   /** Spends one hint on the server; resolves false when none is left. */
@@ -87,6 +89,7 @@ export function SentenceGame({
   }
 
   function check() {
+    stopSpeech();
     const answer = (step.answer as string[]) || [];
     const ok = built.map((tile) => tile.text).join("|") === answer.join("|");
     const first = answer.findIndex((text, i) => built[i]?.text !== text);
@@ -100,6 +103,7 @@ export function SentenceGame({
   }
 
   function retry() {
+    onRetry();
     setSheet(null);
     setGlow(null);
     setHintNote("");

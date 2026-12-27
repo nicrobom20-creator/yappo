@@ -66,6 +66,7 @@
 .welcome-actions button { min-height:44px; }
 .welcome-actions button.flat-btn { min-height:51px; }
 .welcome-actions button.text-sm { color:var(--ink-light); }
+.welcome-actions .welcome-tune { color:var(--ink-light); font-weight:580; font-size:15px; }
 .minimal .welcome-prompt .hello-guide { width:68px; }
 .minimal .welcome-prompt { margin-block:24px; }
 .minimal .welcome-languages .language-item { background:none; }

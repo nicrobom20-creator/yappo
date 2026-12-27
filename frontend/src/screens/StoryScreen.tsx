@@ -3,7 +3,7 @@ import { useMinimal } from "../lib/presentation";
 import { useLessonVoice } from "../lib/lessonVoice";
 import { StudyCheck, type Completion } from "../components/StudyCheck";
 import { motion } from "framer-motion";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, haptic } from "../api";
 import { CityScene } from "../components/CityScene";
@@ -36,7 +36,11 @@ export function StoryScreen() {
   const [story, setStory] = useState<Story | null>(null);
   const [index, setIndex] = useState(0);
   const [listening, setListening] = useState(false);
-  const [reaction, setReaction] = useState<"think" | "celebrate">();
+  const [reaction, setReaction] = useState<"sad" | "celebrate">();
+  const voiceActivity = useCallback((active: boolean) => {
+    if (active) setReaction(undefined);
+    setListening(active);
+  }, []);
   useLessonMute();
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
@@ -105,6 +109,7 @@ export function StoryScreen() {
   }
 
   if (!user) return null;
+  const level = user.level;
   const mascot = (user.mascot || "parrot") as MascotId;
   const gloss = line?.speaker === "npc" ? story?.lines[index + 1] : undefined;
 
@@ -113,9 +118,8 @@ export function StoryScreen() {
     setUser(result.user);
     markUnlock(id, result.next?.id);
     haptic("success");
-    chime("win");
+    chime(result.user.level > level ? "level" : "win");
     setDone(result);
-
   }
 
   function next() {
@@ -158,17 +162,18 @@ export function StoryScreen() {
     item.speaker === "mascot" && story.lines[i-1]?.speaker === "npc" ? [] : [i]);
   const answering = spoken && spoken !== line.text;
   function finishSpeaking(passed: boolean) {
-    if (passed) {
-      chime("ok");
-      haptic("success");
-    }
     // Repeating the barista's prompt is a rehearsal, not the learner's order.
     if (reply && !answering) {
       rehearse("");
-      return;
+    } else {
+      if (!passed) notify("Произношение пропущено. Сцену можно повторить с карты.");
+      next();
     }
-    if (!passed) notify("Произношение пропущено. Сцену можно повторить с карты.");
-    next();
+    if (passed) {
+      setReaction("celebrate");
+      chime("ok");
+      haptic("success");
+    }
   }
   const progress = <div className="journey-steps" aria-label="Шаги сцены">
     {positions.map(n => <i key={n} className={n <= index ? "filled" : ""}/>)}
@@ -231,7 +236,7 @@ export function StoryScreen() {
           picked={picked} select={id => {
             stopSpeech();
             setPicked(id);
-            setReaction(!id ? undefined : id === reply.answer ? "celebrate" : "think");
+            setReaction(!id ? undefined : id === reply.answer ? "celebrate" : "sad");
           }}
           choose={text => user.consent_voice ? rehearse(text) : next()}
           repeat={() => rehearse(line.text)} /> : <>
@@ -256,7 +261,8 @@ export function StoryScreen() {
             lang={user.language}
             translation={answering ? reply?.meaning : gloss?.text}
             onPass={() => finishSpeaking(true)}
-            onListening={setListening}
+            onListening={voiceActivity}
+            onMiss={() => setReaction("sad")}
             onDefer={() => finishSpeaking(false)}
           />
         ) : (

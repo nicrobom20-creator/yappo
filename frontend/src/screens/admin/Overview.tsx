@@ -66,7 +66,7 @@ export function Overview({ owner, people, stats: s }: { owner: boolean; people: 
         {languages[code] || code}<b>{format(n)}</b><i style={{width: (100 * n / (s.users || 1)) + "%"}}/></button>)}
     </section>
     <section>
-      <h2>Возвраты к учёбе</h2><p className="adm-muted">Вчера завершили урок или сцену на указанный день после регистрации.</p>
+      <h2>Возвраты к учёбе</h2><p className="adm-muted">Вчера по UTC прошли урок, сцену, практику дня или новую остановку в поездке. Один человек считается один раз.</p>
       <Pairs items={Object.entries(s.retention).map(([key, d]) => [key.toUpperCase(), d.percent === null ? "Нет регистраций" : d.returned + " из " + d.cohort + " · " + format(d.percent) + "%"])}/>
     </section>
     <section>

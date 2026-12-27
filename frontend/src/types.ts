@@ -1,5 +1,5 @@
 export type MascotId = "bunny" | "bear" | "parrot" | "fox" | "cat" | "lumi";
-export type Pose = "listen" | "idle" | "wave" | "point" | "run" | "jump" | "celebrate" | "think";
+export type Pose = "listen" | "idle" | "wave" | "point" | "run" | "jump" | "celebrate" | "sad" | "think";
 
 export interface PublicMascot {
   id: MascotId;
@@ -38,6 +38,7 @@ export interface Usage {
   chat: number;
   chat_limit: number | null;
   studied_minutes: number;
+  study_today?: { lessons: number; stories: number; practices: number; stops: number };
   hints?: number;
   hints_limit?: number;
   call_seconds?: number;
@@ -58,6 +59,7 @@ export interface StaffAccess {
 }
 
 export interface User {
+  passport?: { stamps: number; position: number };
   id: number;
   name: string;
   username: string;
