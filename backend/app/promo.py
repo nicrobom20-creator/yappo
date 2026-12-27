@@ -279,19 +279,6 @@ def _note_attempt(session: Session, user_id: int, now: datetime) -> None:
         _fail(429, "Слишком много попыток. Подождите час и попробуйте снова")
 
 
-def _self_partner(session: Session, partner: Partner, user: User) -> bool:
-    if partner.user_id == user.id:
-        return True
-    if partner.verified_telegram_id and int(partner.verified_telegram_id) == int(user.telegram_id or 0):
-        return True
-    owner = session.get(User, partner.user_id)
-    if owner is not None and int(owner.telegram_id or 0) == int(user.telegram_id or 0) and int(user.telegram_id or 0) > 0:
-        return True
-    if partner.email and user.email and partner.email.lower() == user.email.lower():
-        return True
-    return False
-
-
 def _grant_rewards(session: Session, user: User, reward: dict, now: datetime) -> dict:
     from app.gamification import extend_premium
     from app.content import MASCOTS
@@ -345,6 +332,11 @@ def reward_lines(granted: dict) -> list[str]:
 
 
 def redeem_promo(session: Session, user: User, raw: str, now: datetime | None = None) -> dict:
+    from app.partners import is_self_referral, notify_partner_event
+    from app.services import is_demo_guest
+
+    if is_demo_guest(user):
+        _fail(403, "Войдите в аккаунт, чтобы активировать промокод")
     moment = naive_utc(now)
     locked_row(session, User, User.id == user.id)
     _note_attempt(session, user.id, moment)
@@ -366,7 +358,7 @@ def redeem_promo(session: Session, user: User, raw: str, now: datetime | None = 
     if partner is None or partner.status != "active":
         session.commit()
         _fail(400, "Этот промокод сейчас не действует")
-    if _self_partner(session, partner, user):
+    if is_self_referral(partner, user):
         session.commit()
         _fail(400, "Свой промокод активировать нельзя")
     already = session.scalar(select(PromoRedemption.id).where(PromoRedemption.user_id == user.id))
@@ -393,7 +385,7 @@ def redeem_promo(session: Session, user: User, raw: str, now: datetime | None = 
         _fail(400, "Этот промокод уже разобрали")
 
     attributed = False
-    if not user.partner_id:
+    if not user.partner_id and not user.referred_by_id:
         user.partner_id = partner.id
         attributed = True
     reward = parse_reward(row.reward_json)
@@ -412,8 +404,6 @@ def redeem_promo(session: Session, user: User, raw: str, now: datetime | None = 
     except IntegrityError:
         session.rollback()
         _fail(409, "Промокод партнёра можно активировать только один раз")
-    from app.partners import notify_partner_event
-
     notify_partner_event(session, partner, "promo", extra=code)
     lines = reward_lines(granted)
     return {

@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app import db
+from app.partner_rules import RULES_CALLBACK, SUPPORT_URL, rules_button, rules_click, rules_command
 from app.reminders import StudyNote, is_reminder_due, local_today, study_note
 from app.services import DEMO_ID_BASE, ServiceError, admin_stats, get_or_create_user, render_stats
 from app.stars import apply_stars_success, create_stars_invoice, raw_update, stars_prices, validate_stars_pre_checkout
@@ -57,7 +58,6 @@ def menu_button(url: str):
     return MenuButtonWebApp(text="Yappo", web_app=WebAppInfo(url=clean))
 
 
-SUPPORT_URL = "https://t.me/vraelstudio"
 PUBLIC_COMMANDS = [
     BotCommand(command="start", description="Открыть Yappo"),
     BotCommand(command="help", description="Помощь и команды"),
@@ -589,11 +589,16 @@ async def cmd_promo(message: Message, command: CommandObject) -> None:
         session.close()
 
 
+router.message.register(rules_command, Command("partner_rules"))
+router.callback_query.register(rules_click, F.data == RULES_CALLBACK)
+
+
 @router.message(Command("partner"))
 async def cmd_partner(message: Message, command: CommandObject) -> None:
     if message.chat.type != "private" or message.from_user is None or message.chat.id != message.from_user.id:
         return
     from app.partners import cabinet_url, issue_login
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[rules_button()]])
     session = _session()
     try:
         user, _joined = get_or_create_user(
@@ -617,16 +622,17 @@ async def cmd_partner(message: Message, command: CommandObject) -> None:
                      "Не отправляйте пароль в чат.")
             await message.answer(
                 intro + "\n\nСсылка для входа действует 20 минут. Не пересылайте её.\n" + cabinet_url(token),
-                disable_web_page_preview=True, protect_content=True,
+                disable_web_page_preview=True, protect_content=True, reply_markup=keyboard,
             )
             return
         if partner.status != "active":
-            await message.answer("Кабинет сейчас закрыт. Если это ошибка, напиши в @vraelstudio.")
+            await message.answer("Кабинет сейчас закрыт. Если это ошибка, напиши в @vraelstudio.",
+                                 reply_markup=keyboard)
             return
         token = issue_login(session, user)
         await message.answer(
             "Кабинет партнёра. Ссылка одноразовая и живёт 20 минут.\n"
-            f"{cabinet_url(token)}", disable_web_page_preview=True, protect_content=True
+            f"{cabinet_url(token)}", disable_web_page_preview=True, protect_content=True, reply_markup=keyboard,
         )
     finally:
         session.close()

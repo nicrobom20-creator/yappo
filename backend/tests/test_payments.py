@@ -4,6 +4,8 @@ import json
 import time
 from datetime import datetime, timedelta
 
+import pytest
+
 from app.models import Payment, User
 from app.payments import apply_payment_event
 from app.security import secure_compare, signature_is_fresh, verify_rollypay_signature
@@ -243,6 +245,88 @@ def _event(order_id="order-1", amount="199.00", test=True, payment_id="pay_1", e
     }
 
 
+def _partner_order(session):
+    from app.models import Partner, PartnerLink
+
+    owner = _user(session, 810)
+    partner = Partner(user_id=owner.id, status="active", channel="Lessons",
+                      payout_method="sbp", payout_requisites="70000001122")
+    session.add(partner)
+    session.flush()
+    link = PartnerLink(partner_id=partner.id, code="lessons", title="Lessons")
+    session.add(link)
+    session.flush()
+    buyer = _user(session, 811, partner_id=partner.id, partner_link_id=link.id)
+    payment = _payment(session, buyer, is_test=False)
+    payment.payment_id = "pay_1"
+    session.commit()
+    return partner, buyer, payment
+
+
+@pytest.mark.parametrize("key", ["fee", "commission", "fee_amount"])
+def test_status_first_keeps_actual_partner_fee_and_deduplicates_webhook(session, monkeypatch, key):
+    import asyncio
+
+    from app.models import PartnerAccrual
+    from app.payments import reconcile_payment
+
+    partner, buyer, payment = _partner_order(session)
+    paid = {**_event(test=False), key: "10.00"}
+    get_settings = _patch_status(monkeypatch, paid)
+    assert asyncio.run(reconcile_payment(session, payment, get_settings())) == "paid"
+    assert apply_payment_event(session, paid) == "duplicate"
+    session.commit()
+    row = session.query(PartnerAccrual).one()
+    assert (row.partner_id, row.link_id, row.user_id) == (partner.id, buyer.partner_link_id, buyer.id)
+    assert (row.gross, row.fee, row.net, row.share) == ("199.00", "10.00", "189.00", "94.50")
+    refund = _event(test=False, event_type="payment.refunded")
+    assert apply_payment_event(session, refund) == "ok"
+    session.commit()
+    assert apply_payment_event(session, refund) == "duplicate"
+    assert session.query(PartnerAccrual).one().status == "cancelled"
+
+
+def test_status_first_checks_self_purchase_and_keeps_payment_details_private(session, monkeypatch, caplog):
+    import asyncio
+    import logging
+
+    from app.models import AuditEntry, PartnerAccrual, PaymentEvent
+    from app.payments import event_from_status, reconcile_payment
+
+    partner, buyer, payment = _partner_order(session)
+    caplog.set_level(logging.INFO, logger="yappo.payments")
+    phone = "+7 000 000-11-22"
+    paid = dict(_event(test=False), phone=phone, account="00000000003344",
+                email="payer@example.test", unrelated={"private": True})
+    get_settings = _patch_status(monkeypatch, paid)
+    status = event_from_status(paid, payment)
+    assert "email" not in status and "unrelated" not in status
+    assert asyncio.run(reconcile_payment(session, payment, get_settings())) == "paid"
+    assert apply_payment_event(session, paid) == "duplicate"
+    assert buyer.premium_until and partner.payouts_frozen
+    assert not session.query(PartnerAccrual).count()
+    recorded = [vars(row) for model in (PaymentEvent, AuditEntry, Payment) for row in session.query(model)]
+    for private in (phone, partner.payout_requisites, paid["email"], paid["account"]):
+        assert private not in caplog.text and private not in str(recorded)
+
+
+@pytest.mark.parametrize(("fields", "fee", "share"), [
+    ({"fee": 0}, "0.00", "99.50"),
+    ({"fee": "199.00"}, "199.00", "0.00"),
+    ({"fee": "-0.001"}, "19.90", "89.55"),
+    ({"fee": "-50.00"}, "19.90", "89.55"),
+    ({"fee": "199.01"}, "19.90", "89.55"),
+    ({"fee": "NaN", "commission": "bad", "fee_amount": 10}, "10.00", "94.50"),
+    ({"fee": True, "commission": "Infinity"}, "19.90", "89.55"),
+])
+def test_rollypay_fee_falls_back_only_for_invalid_fields(fields, fee, share):
+    from app.partners import economics
+
+    payment = Payment(amount="199.00", method="rollypay", currency="RUB")
+    _, actual_fee, _, actual_share = economics(payment, fields)
+    assert (str(actual_fee), str(actual_share)) == (fee, share)
+
+
 def test_paid_event_activates_and_extends_premium(session):
     user = _user(session)
     _payment(session, user)
@@ -401,3 +485,51 @@ def test_refund_ignores_other_buyers_and_unclaimed_gifts(session):
     assert apply_payment_event(session, _event(event_type="payment.refunded"), now=when) == "ok"
     session.commit()
     assert user.premium_until == when
+
+
+@pytest.mark.parametrize("after_hold", [False, True])
+def test_one_confirmed_fee_for_an_estimated_sale_without_changing_settled_balances(session, monkeypatch, after_hold):
+    from app.config import get_settings
+    from app.models import AuditEntry, PartnerAccrual
+    from app.payments import event_from_status
+
+    partner, buyer, payment = _partner_order(session)
+    event = _event(test=False)
+    assert apply_payment_event(session, event_from_status(event, payment), now=NOW) == "ok"
+    session.commit()
+    row = session.query(PartnerAccrual).one()
+    expiry = buyer.premium_until
+    assert row.share == "89.55" and row.pending_fee_share_rate == "0.50"
+    monkeypatch.setattr(get_settings(), "partner_share", "0.25")
+    stamp = row.hold_until if after_hold else row.hold_until - timedelta(seconds=1)
+    assert apply_payment_event(session, dict(event, fee="bad"), now=stamp) == "duplicate"
+    assert apply_payment_event(session, dict(event, amount="1.00", fee="0.00"), now=stamp) == "amount_mismatch"
+    assert apply_payment_event(session, dict(event, payment_id="different", fee="2.00"), now=stamp) == "ignored"
+    for fee in ("10.00", "10.00", "13.00"):
+        assert apply_payment_event(session, dict(event, fee=fee), now=stamp) == "duplicate"
+        session.commit()
+    session.refresh(row)
+    assert not row.pending_fee_share_rate
+    expected = ("19.90", "179.10", "89.55") if after_hold else ("10.00", "189.00", "94.50")
+    assert (row.fee, row.net, row.share) == expected
+    assert session.query(PartnerAccrual).count() == 1
+    assert buyer.premium_until == expiry
+    audit = session.query(AuditEntry).one()
+    assert audit.action == ("commission.review" if after_hold else "commission.fee")
+    assert audit.target == row.id and "89.55" in audit.detail and "94.50" in audit.detail
+
+
+def test_late_fee_never_revives_a_refunded_order(session):
+    from app.models import AuditEntry, PartnerAccrual
+
+    _partner_order(session)
+    event = _event(test=False)
+    assert apply_payment_event(session, event, now=NOW) == "ok"
+    session.commit()
+    assert apply_payment_event(session, dict(event, event_type="payment.refunded"), now=NOW) == "ok"
+    session.commit()
+    assert apply_payment_event(session, dict(event, fee="10"), now=NOW) == "duplicate"
+    session.commit()
+    row = session.query(PartnerAccrual).one()
+    assert row.status == "cancelled" and row.share == "89.55"
+    assert session.query(AuditEntry).one().action == "commission.cancel"

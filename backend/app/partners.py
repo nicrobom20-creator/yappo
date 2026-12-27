@@ -23,6 +23,7 @@ from app.models import AuditEntry
 
 from app.clock import naive_utc
 from app.config import Settings, get_settings
+from app.ids import DEMO_ID_BASE
 from app.models import (
     Partner,
     PartnerAccrual,
@@ -33,6 +34,8 @@ from app.models import (
     Payment,
     User,
 )
+from app import partner_risk
+from app.partner_risk import same_destination as _same_requisites
 from app.payments import money
 from app.security import secure_compare
 
@@ -85,7 +88,9 @@ def economics(payment: Payment, event: dict | None, settings: Settings | None = 
         fee = money(gross * _dec(settings, "partner_stars_fee_rate"))
     else:
         gross = money(payment.amount)
-        fee = _rollypay_fee(event, gross, settings)
+        fee = _reported_fee(event, gross)
+        if fee is None:
+            fee = money(gross * _dec(settings, "partner_rollypay_fee_rate"))
     if fee > gross:
         fee = gross
     net = money(gross - fee)
@@ -93,14 +98,20 @@ def economics(payment: Payment, event: dict | None, settings: Settings | None = 
     return gross, fee, net, share
 
 
-def _rollypay_fee(event: dict | None, gross: Decimal, settings: Settings) -> Decimal:
+def _reported_fee(event: dict | None, gross: Decimal) -> Decimal | None:
+    from decimal import InvalidOperation
+
     for key in ("fee", "commission", "fee_amount"):
         if event and event.get(key) not in (None, ""):
             try:
-                return money(event[key])
-            except ValueError:
+                # Reject impossible fees before rounding. A malformed field
+                # must neither increase revenue nor erase the entire share.
+                value = Decimal(str(event[key]))
+                if value.is_finite() and 0 <= value <= gross:
+                    return money(value)
+            except (InvalidOperation, ValueError):
                 continue
-    return money(gross * _dec(settings, "partner_rollypay_fee_rate"))
+    return None
 
 
 def _link(session: Session, code: str) -> PartnerLink | None:
@@ -109,25 +120,34 @@ def _link(session: Session, code: str) -> PartnerLink | None:
     return session.scalar(select(PartnerLink).where(PartnerLink.code == code))
 
 
+def is_self_referral(partner: Partner, user: User) -> bool:
+    # User.telegram_id is unique. A separate web cabinet can also have a
+    # verified Telegram contact. The notifications chat is not proof of identity.
+    return bool(
+        partner.user_id == user.id
+        or (partner.verified_telegram_id and partner.verified_telegram_id == user.telegram_id)
+        or (partner.email and user.email and partner.email.strip().lower() == user.email.strip().lower())
+    )
+
+
 def note_partner_start(session: Session, user: User, created: bool, start_param: str, ip: str = "") -> None:
     """Count a unique click. Attribute only a brand-new user who is not already a friend's referral."""
     code = parse_partner_code(start_param)
-    if not code or user is None:
+    if not code or user is None or not 0 < (user.telegram_id or 0) < DEMO_ID_BASE:
         return
     link = _link(session, code)
     if link is None:
         return
     partner = session.get(Partner, link.partner_id)
-    if partner is None or partner.status != "active":
-        return
-    owner = session.get(User, partner.user_id)
-    if owner is not None and int(owner.telegram_id or 0) == int(user.telegram_id or 0):
+    if partner is None or partner.status != "active" or is_self_referral(partner, user):
         return
     _click(session, link, int(user.telegram_id or 0), ip)
     if not created or user.referred_by_id or user.partner_id:
         return
     user.partner_id = partner.id
     user.partner_link_id = link.id
+    # Include this signup even if the caller temporarily suppresses autoflush.
+    session.flush([user])
     _watch_signup_spike(session, partner, ip)
 
 
@@ -163,16 +183,42 @@ def _click(session: Session, link: PartnerLink, telegram_id: int, ip: str) -> No
 def _watch_signup_spike(session: Session, partner: Partner, ip: str) -> None:
     since = naive_utc() - timedelta(hours=24)
     signups = session.scalar(
-        select(func.count()).select_from(User).where(User.partner_id == partner.id, User.created_at >= since)
+        select(func.count()).select_from(User).where(
+            User.partner_id == partner.id, User.created_at >= since, User.telegram_id < DEMO_ID_BASE
+        )
     ) or 0
     if int(signups) >= FRAUD_SIGNUPS_PER_DAY:
         _freeze(partner, "Слишком много регистраций за сутки")
 
 
 def _freeze(partner: Partner, note: str) -> None:
+    from sqlalchemy.orm.attributes import flag_modified
+
+    # A new signal invalidates any owner's review still open on another screen.
+    partner.payout_review_id = secrets.token_hex(12)
     partner.payouts_frozen = True
-    if note and note not in (partner.fraud_note or ""):
-        partner.fraud_note = note[:255]
+    partner.fraud_note = note[:255]
+    # Even when our stale instance was already frozen, an intervening
+    # approval must not cause the UPDATE to omit the new freeze.
+    flag_modified(partner, "payouts_frozen")
+    flag_modified(partner, "fraud_note")
+
+
+def resume_payouts(session: Session, partner_id: int, *, actor: int, review_id: str) -> None:
+    """Release only a reviewed hold. No reservation, payment or balance is modified."""
+    if actor <= 0 or actor != get_settings().owner_telegram_id:
+        _fail(403, "Только для владельца")
+    partner = locked_row(session, Partner, Partner.id == partner_id)
+    if not partner or partner.status != "active" or not partner.payouts_frozen:
+        _fail(409, "Нет активной приостановки выплат")
+    if (partner.payout_review_id or "") != review_id:
+        _fail(409, "Появились новые данные. Проверьте партнёра ещё раз.")
+    session.add(AuditEntry(actor=actor, target=partner.id, action="partner.resume",
+                           detail=(partner.fraud_note or "Ручная проверка")[:96]))
+    partner.payouts_frozen = False
+    partner.payout_review_id = ""
+    partner.fraud_note = ""
+    session.commit()
 
 
 def accrue_for_payment(
@@ -188,29 +234,24 @@ def accrue_for_payment(
         return "skip"
     if payment.is_test or (payment.status or "") != "paid":
         return "skip"
-    if not buyer.partner_id:
+    if not buyer.partner_id or (buyer.telegram_id or 0) >= DEMO_ID_BASE or payment.user_id != buyer.id:
         return "skip"
-    partner = session.get(Partner, buyer.partner_id)
-    if partner is None or partner.status != "active":
-        return "skip"
-    if partner.user_id == buyer.id:
-        return "skip"
-    if partner.verified_telegram_id and int(partner.verified_telegram_id) == int(buyer.telegram_id or 0):
-        return "skip"
-    if partner.email and buyer.email and partner.email.lower() == buyer.email.lower():
-        return "skip"
-    if _same_requisites(partner, event):
-        _freeze(partner, "Покупка с реквизитов партнёра")
+    partner = locked_row(session, Partner, Partner.id == buyer.partner_id)
+    if partner is None or partner.status != "active" or is_self_referral(partner, buyer):
         return "skip"
     existing = session.scalar(select(PartnerAccrual.id).where(PartnerAccrual.order_id == payment.order_id))
     if existing:
         return "duplicate"
+    if _same_requisites(partner, event):
+        _freeze(partner, "Покупка с реквизитов партнёра")
+        return "skip"
     settings = get_settings()
     gross, fee, net, share = economics(payment, event, settings)
     if share <= 0:
         return "skip"
     moment = naive_utc(now)
     hold_days = int(settings.partner_hold_days)
+    estimated = payment.method == "rollypay" and _reported_fee(event, gross) is None
     row = PartnerAccrual(
         order_id=payment.order_id,
         partner_id=partner.id,
@@ -218,6 +259,7 @@ def accrue_for_payment(
         user_id=buyer.id,
         gross=_q(gross),
         fee=_q(fee),
+        pending_fee_share_rate=settings.partner_share if estimated else None,
         net=_q(net),
         share=_q(share),
         status="held",
@@ -230,18 +272,49 @@ def accrue_for_payment(
             session.flush()
     except IntegrityError:
         return "duplicate"
+    reason = partner_risk.record_payer(session, partner, row, event, moment)
+    if not reason and partner.tg_chat_id and partner.tg_chat_id == buyer.telegram_id:
+        reason = "Плательщик связан с чатом уведомлений партнёра"
+    if reason:
+        _freeze(partner, reason)
     if partner.tg_chat_id and partner.notify_sales is not False:
         session.info.setdefault("partner_sales", []).append((partner, row.share))
     return "ok"
 
 
-def _same_requisites(partner: Partner, event: dict | None) -> bool:
-    stored = re.sub(r"\D", "", partner.payout_requisites or "")
-    if len(stored) < 4 or not event:
-        return False
-    blob = " ".join(str(event.get(key) or "") for key in ("card", "pan", "phone", "account", "requisites"))
-    digits = re.sub(r"\D", "", blob)
-    return bool(digits) and stored[-4:] == digits[-4:] and stored in digits
+def confirm_provider_fee(session: Session, payment: Payment, event: dict, now: datetime) -> None:
+    """Settle an estimate once, under the paid order lock, without granting Premium again."""
+    fee = _reported_fee(event, money(payment.amount))
+    if payment.is_test or (fee is None and not any(event.get(k) for k in partner_risk.PAYER_FIELDS)):
+        return
+    row = session.scalar(select(PartnerAccrual).where(
+        PartnerAccrual.order_id == payment.order_id, PartnerAccrual.user_id == payment.user_id,
+        PartnerAccrual.status == "held",
+    ).execution_options(populate_existing=True))
+    if row is None:
+        return
+    partner = locked_row(session, Partner, Partner.id == row.partner_id)
+    if partner is None:
+        return
+    # A webhook may complete the payer information missing from the first status poll.
+    reason = partner_risk.record_payer(session, partner, row, event, now)
+    if reason:
+        _freeze(partner, reason)
+    if fee is None or row.pending_fee_share_rate is None:
+        return
+    net = money(row.gross) - fee
+    share = _q(net * Decimal(row.pending_fee_share_rate))
+    row.pending_fee_share_rate = None
+    if fee == money(row.fee):
+        return
+    # Funds outside the hold may have already been spent or reserved.
+    # Leave them intact and flag the difference for the owner.
+    released = now >= row.hold_until
+    session.add(AuditEntry(actor=0, target=row.id,
+                           action="commission.review" if released else "commission.fee",
+                           detail=f"fee {row.fee} -> {_q(fee)}, share {row.share} -> {share}"))
+    if not released:
+        row.fee, row.net, row.share = _q(fee), _q(net), share
 
 
 def cancel_accrual(session: Session, order_id: str, now: datetime | None = None) -> str:
@@ -270,7 +343,12 @@ def _watch_refunds(session: Session, partner: Partner) -> None:
 
 def balances(session: Session, partner_id: int, now: datetime | None = None) -> dict:
     moment = naive_utc(now)
-    rows = session.scalars(select(PartnerAccrual).where(PartnerAccrual.partner_id == partner_id)).all()
+    # Read current values even if this session loaded an ORM object before
+    # acquiring the partner lock. Never read recipients' bank details here.
+    rows = session.execute(
+        select(PartnerAccrual.status, PartnerAccrual.share, PartnerAccrual.hold_until)
+        .where(PartnerAccrual.partner_id == partner_id)
+    )
     held = Decimal("0")
     released = Decimal("0")
     next_at = None
@@ -284,7 +362,9 @@ def balances(session: Session, partner_id: int, now: datetime | None = None) -> 
                 next_at = row.hold_until
         else:
             released += share
-    payouts = session.scalars(select(PartnerPayout).where(PartnerPayout.partner_id == partner_id)).all()
+    payouts = session.execute(
+        select(PartnerPayout.status, PartnerPayout.amount).where(PartnerPayout.partner_id == partner_id)
+    )
     paid = Decimal("0")
     reserved = Decimal("0")
     for item in payouts:
@@ -384,10 +464,24 @@ def _active(session: Session, user: User) -> Partner:
     return partner
 
 
+def _lock_payout_account(session: Session, user: User) -> Partner:
+    # Changes to the destination and new reservations share the same lock.
+    partner = locked_row(session, Partner, Partner.user_id == user.id)
+    if partner is None or partner.status != "active":
+        _fail(403, "Кабинет откроется после одобрения заявки")
+    return partner
+
+
+def _has_open_payout(session: Session, partner_id: int) -> bool:
+    return session.scalar(select(PartnerPayout.id).where(
+        PartnerPayout.partner_id == partner_id, PartnerPayout.status.in_(("requested", "approved"))
+    ).limit(1)) is not None
+
+
 def save_requisites(session: Session, user: User, method: str, requisites: str) -> Partner:
     from app.partner_auth import luhn_ok, ton_ok
 
-    partner = _active(session, user)
+    partner = _lock_payout_account(session, user)
     kind = (method or "").strip().lower()
     if kind in {"card", "sbp"}:
         kind = "rub"
@@ -408,26 +502,22 @@ def save_requisites(session: Session, user: User, method: str, requisites: str) 
             kind = "sbp"
         else:
             _fail(400, "Нужен номер карты или телефон для СБП")
-    open_request = session.scalar(
-        select(PartnerPayout.id).where(
-            PartnerPayout.partner_id == partner.id,
-            PartnerPayout.status.in_(("requested", "approved")),
-        )
-    )
-    if open_request:
+    if _has_open_payout(session, partner.id):
         _fail(400, "Реквизиты можно сменить, когда нет заявки в работе")
     partner.payout_method = kind
     partner.payout_requisites = clean
+    if partner_risk.check_destination(session, partner):
+        _freeze(partner, partner_risk.PAYOUT_MATCH)
     session.commit()
     return partner
 
 
 def request_payout(session: Session, user: User, amount: str = "", now: datetime | None = None) -> PartnerPayout:
-    partner = locked_row(session, Partner, Partner.user_id == user.id)
-    if partner is None or partner.status != "active":
-        _fail(403, "Кабинет откроется после одобрения заявки")
+    partner = _lock_payout_account(session, user)
     if partner.payouts_frozen:
         _fail(403, "Выплаты на паузе: мы проверяем переходы. Напишите в поддержку.")
+    if _has_open_payout(session, partner.id):
+        _fail(400, "Предыдущая заявка ещё в работе")
     if not partner.payout_requisites or partner.payout_method not in {"rub", "sbp", "ton"}:
         _fail(400, "Сначала укажи, куда выводить")
     moment = naive_utc(now)
@@ -460,20 +550,55 @@ def request_payout(session: Session, user: User, amount: str = "", now: datetime
     return row
 
 
-def set_payout_status(session: Session, payout_id: int, status: str, now: datetime | None = None, *, actor: int) -> PartnerPayout:
-    if status not in {"approved", "rejected", "paid"}:
-        _fail(400, "Неизвестный статус")
+def _lock_open_payout(session: Session, payout_id: int) -> PartnerPayout:
     row = locked_row(session, PartnerPayout, PartnerPayout.id == payout_id)
     if row is None:
         _fail(404, "Заявка не найдена")
-    if row.status in {"paid", "rejected"}:
+    if row.status not in {"requested", "approved"}:
         _fail(400, "Эта заявка уже закрыта")
+    return row
+
+
+def _check_payout(session: Session, row: PartnerPayout, now: datetime | None = None) -> Partner:
+    # A refund or freeze can arrive after approval and before the manual transfer.
+    partner = locked_row(session, Partner, Partner.id == row.partner_id)
+    if partner is None or partner.status != "active" or partner.payouts_frozen:
+        _fail(409, "Выплата недоступна. Проверьте статус партнёра")
+    if not (row.requisites or "").strip() or row.method not in {"rub", "card", "sbp", "ton"}:
+        _fail(409, "У заявки нет подходящих реквизитов")
+    box = balances(session, partner.id, now)
+    if money(row.amount) <= 0 or money(box["debt"]) > 0 or money(box["reserved"]) < money(row.amount):
+        _fail(409, "Проверьте баланс партнёра перед выплатой")
+    return partner
+
+
+def payout_destination(session: Session, payout_id: int, *, actor: int) -> dict:
+    """Return one approved request's immutable destination only after recording the owner access."""
+    if actor <= 0 or actor != get_settings().owner_telegram_id:
+        _fail(403, "Просмотреть реквизиты может только владелец")
+    row = _lock_open_payout(session, payout_id)
+    if row.status != "approved":
+        _fail(409, "Сначала одобрите заявку")
+    _check_payout(session, row)
+    result = {"id": row.id, "method": row.method, "requisites": row.requisites, "amount": row.amount}
+    session.add(AuditEntry(actor=actor, action="payout.destination", target=row.id))
+    session.commit()
+    return result
+
+
+def set_payout_status(session: Session, payout_id: int, status: str, now: datetime | None = None, *, actor: int) -> PartnerPayout:
+    if status not in {"approved", "rejected", "paid"}:
+        _fail(400, "Неизвестный статус")
+    row = _lock_open_payout(session, payout_id)
+    if status == "paid" and row.status != "approved":
+        _fail(409, "Сначала одобрите заявку")
+    if status == "rejected":
+        # A blocked or underfunded request must still be releasable.
+        partner = locked_row(session, Partner, Partner.id == row.partner_id)
+    else:
+        partner = _check_payout(session, row, now)
     if row.status == status:
         return row
-    partner = locked_row(session, Partner, Partner.id == row.partner_id)
-    if status != "rejected":
-        if not partner or partner.payouts_frozen or money(balances(session, row.partner_id, naive_utc(now))["debt"]) > 0:
-            _fail(409, "Проверь баланс и статус партнёра перед выплатой")
     session.add(AuditEntry(actor=actor, action="payout." + status, target=row.id,
                            detail=f"{row.status} {row.amount}"))
     row.status = status
@@ -768,6 +893,7 @@ def admin_snapshot(session: Session, now: datetime | None = None) -> dict:
         select(User.partner_id, func.count()).where(User.partner_id.is_not(None)).group_by(User.partner_id)
     ).all())
     channels = {partner.id: partner.channel for partner, _ in partners}
+    payout_blocks = {}
     rows = []
     revenue = Decimal("0")
     owed = Decimal("0")
@@ -779,7 +905,12 @@ def admin_snapshot(session: Session, now: datetime | None = None) -> dict:
         ).all()
         gross_sum = sum((money(item.gross) for item in gross), Decimal("0"))
         revenue += gross_sum
-        owed += money(box["available"]) + money(box["reserved"])
+        outstanding = max(Decimal("0"), money(box["released"]) - money(box["paid"]))
+        owed += outstanding
+        if partner.payouts_frozen or partner.status != "active":
+            payout_blocks[partner.id] = "Выплаты приостановлены"
+        elif money(box["debt"]) > 0:
+            payout_blocks[partner.id] = f"После возврата не хватает {box['debt']} ₽. Пересмотрите заявку."
         held += money(box["held"])
         rows.append({
             "id": partner.id,
@@ -790,11 +921,14 @@ def admin_snapshot(session: Session, now: datetime | None = None) -> dict:
             "audience": partner.audience or 0,
             "status": partner.status,
             "frozen": bool(partner.payouts_frozen),
+            "payout_review_id": partner.payout_review_id or "",
             "fraud_note": partner.fraud_note or "",
             "signups": counts.get(partner.id, 0),
             "purchases": len(gross),
             "revenue": _q(gross_sum),
-            "owed": box["available"],
+            "owed": _q(outstanding),
+            "reserved": box["reserved"],
+            "debt": box["debt"],
             "held": box["held"],
             "method": partner.payout_method or "",
             "mask": admin_mask(partner.payout_method, partner.payout_requisites),
@@ -816,6 +950,7 @@ def admin_snapshot(session: Session, now: datetime | None = None) -> dict:
             "amount": item.amount,
             "method": item.method,
             "mask": admin_mask(item.method, item.requisites),
+            "blocked": payout_blocks.get(item.partner_id, "") if item.status in open_statuses else "",
             "status": item.status,
             "created_at": item.created_at.isoformat() if item.created_at else "",
             "paid_at": item.paid_at.date().isoformat() if item.paid_at else "",

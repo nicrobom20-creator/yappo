@@ -328,6 +328,7 @@ class Partner(Base):
     payout_method: Mapped[str] = mapped_column(String(16), default="")
     payout_requisites: Mapped[str] = mapped_column(String(255), default="")
     payouts_frozen: Mapped[bool] = mapped_column(Boolean, default=False)
+    payout_review_id: Mapped[str] = mapped_column(String(32), default="")
     fraud_note: Mapped[str] = mapped_column(String(255), default="")
     email: Mapped[str] = mapped_column(String(255), default="")
     phone: Mapped[str] = mapped_column(String(20), default="")
@@ -387,11 +388,23 @@ class PartnerAccrual(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     gross: Mapped[str] = mapped_column(String(16), default="0.00")
     fee: Mapped[str] = mapped_column(String(16), default="0.00")
+    # Only new accruals using the fallback provider fee carry a provisional
+    # marker. Preserve the partner rate agreed at the time of this sale.
+    pending_fee_share_rate: Mapped[str | None] = mapped_column(String(32), nullable=True)
     net: Mapped[str] = mapped_column(String(16), default="0.00")
     share: Mapped[str] = mapped_column(String(16), default="0.00")
     status: Mapped[str] = mapped_column(String(16), default="held")
     hold_until: Mapped[datetime] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PartnerPayerSignal(Base):
+    """Keyed, partner-specific comparison tags. Never store raw payer data."""
+    __tablename__ = "partner_payer_signals"
+
+    accrual_id: Mapped[int] = mapped_column(ForeignKey("partner_accruals.id"), primary_key=True)
+    tag: Mapped[str] = mapped_column(String(64), primary_key=True, index=True)
+    flagged: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class PartnerPayout(Base):

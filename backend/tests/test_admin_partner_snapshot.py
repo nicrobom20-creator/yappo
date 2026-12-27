@@ -60,3 +60,27 @@ def test_admin_snapshot_returns_manual_and_inferred_tiers(session):
     assert rows[inferred.id]["tier"] == "large"
     assert rows[inferred.id]["signups"] == 0
     assert data["summary"]["payout_requests"] == 0
+
+
+def test_return_during_reservation_reduces_actual_outstanding_balance(session):
+    from datetime import datetime
+    from app.models import PartnerAccrual
+    from app.partners import cancel_accrual
+
+    partner = _partner(session, 150)
+    buyer = User(telegram_id=151, referral_code="p151", partner_id=partner.id)
+    session.add(buyer)
+    session.flush()
+    for i in range(3):
+        session.add(PartnerAccrual(partner_id=partner.id, user_id=buyer.id, order_id=f"order{i}",
+                                   share="999.50", hold_until=datetime(2020, 1, 1)))
+    session.add(PartnerPayout(partner_id=partner.id, amount="2000.00", status="approved",
+                              method="sbp", requisites="+70000004321"))
+    session.commit()
+    assert admin_snapshot(session)["summary"]["owed"] == "2998.50"
+    cancel_accrual(session, "order0")
+    session.commit()
+    view = admin_snapshot(session)
+    assert view["summary"]["owed"] == view["partners"][0]["owed"] == "1999.00"
+    assert view["partners"][0]["debt"] == "1.00"
+    assert "1.00" in view["payouts"][0]["blocked"]

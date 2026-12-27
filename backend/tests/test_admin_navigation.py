@@ -43,7 +43,7 @@ def send(session, monkeypatch):
         chat_id = actor if chat_id is None else chat_id
         message = {"message_id": uid, "date": 1700000000,
                    "chat": {"id": chat_id, "type": "group" if chat_id < 0 else "private"}}
-        if value.startswith(("ad:", "pa:")):
+        if value.startswith(("ad:", "pa:", "pp:")):
             query = {"id": str(uid), "from": sender, "data": value, "chat_instance": "test"}
             if inline:
                 query["inline_message_id"] = "inline"
@@ -149,6 +149,37 @@ def test_expired_buttons_are_acknowledged_without_editing_messages(send):
     for value in ("ad:old", "ad:list:missing:0", "ad:user:1:all:2147483648", "ad:user:404:all:0"):
         ack, = send(value)
         assert isinstance(ack, AnswerCallbackQuery) and ack.show_alert and ack.text
+
+
+def test_payout_buttons_require_separate_owner_confirmation(send, session):
+    from datetime import datetime
+    from app.models import PartnerAccrual, PartnerPayout
+
+    account = Partner(user_id=1, channel="Example", status="active")
+    session.add(account)
+    session.flush()
+    request = PartnerPayout(partner_id=account.id, amount="1100.00", method="sbp", requisites="+70000001234")
+    session.add_all((request, PartnerAccrual(order_id="sale", partner_id=account.id, user_id=2,
+                                           share="1100.00", hold_until=datetime(2020, 1, 1))))
+    session.commit()
+    key = request.id
+    assert send(f"pp:ok:{key}", actor=HELPER)[0].show_alert
+    assert send(f"pp:done:{key}")[0].show_alert
+    _, first = send(f"pp:ok:{key}")
+    assert f"pp:paid:{key}" in _buttons(first)
+    assert request.requisites not in str(first)
+    for action in ("paid", "back", "paid"):
+        ack, markup = send(f"pp:{action}:{key}")
+        if action == "paid":
+            assert ack.show_alert and f"pp:done:{key}" in _buttons(markup)
+        session.refresh(request)
+        assert request.status == "approved"
+    assert send(f"pp:done:{key}", actor=HELPER)[0].show_alert
+    send(f"pp:done:{key}")
+    session.refresh(request)
+    assert request.status == "paid"
+    assert send(f"pp:done:{key}")[0].show_alert
+    assert session.query(AuditEntry).filter_by(action="payout.paid").count() == 1
 
 
 def test_delete_requires_correct_account_code_and_audits_once(send, session):

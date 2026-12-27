@@ -9,6 +9,7 @@ from aiogram.types import (
 )
 from fastapi import HTTPException, Request
 
+from app.partner_rules import RULES_CALLBACK, rules_button, rules_click, rules_command
 from app.security import telegram_webhook_ok, telegram_webhook_token
 
 PATH = "/webhooks/partners"
@@ -21,13 +22,18 @@ def create_dispatcher(base: str | None = None) -> Dispatcher:
 
     dispatcher = Dispatcher()
     site = partners_url(base)
+    dispatcher.message.register(rules_command, Command("rules", "partner_rules"))
+    dispatcher.callback_query.register(rules_click, F.data == RULES_CALLBACK)
 
     def buttons(cabinet_first=False):
         rows = [
             [InlineKeyboardButton(text="Открыть сайт", web_app=WebAppInfo(url=site))],
             [InlineKeyboardButton(text="Личный кабинет", web_app=WebAppInfo(url=site + "/telegram"))],
         ]
-        return InlineKeyboardMarkup(inline_keyboard=rows[::-1] if cabinet_first else rows)
+        if cabinet_first:
+            rows.reverse()
+        rows.append([rules_button()])
+        return InlineKeyboardMarkup(inline_keyboard=rows)
 
     @dispatcher.message(Command("start", magic=F.args.startswith("pn_")))
     async def notifications(message: Message, command):
@@ -56,7 +62,7 @@ def create_dispatcher(base: str | None = None) -> Dispatcher:
     @dispatcher.message()
     async def help_message(message: Message):
         if message.chat.type == "private":
-            await message.answer("Сайт и кабинет партнёра — /start. Поддержка — @vraelstudio.",
+            await message.answer("Сайт и кабинет партнёра — /start. Правила начислений — /rules. Поддержка — @vraelstudio.",
                                  reply_markup=buttons() if site.startswith("https://") else None)
 
     return dispatcher
@@ -82,6 +88,7 @@ async def configure(app, settings):
         logger.error("partners bot setup failed (%s)", type(exc).__name__)
         return
     url = base + PATH
+    required = app.state.partners_dispatcher.resolve_used_update_types()
     for wait in (0, 3, 10, 30):
         await asyncio.sleep(wait)
         try:
@@ -92,8 +99,10 @@ async def configure(app, settings):
                 logger.warning("partners bot already has a different webhook, leaving it unchanged")
                 return
             identity = await bot.get_me()
-            await bot.set_webhook(url, secret_token=secret, allowed_updates=["message"], drop_pending_updates=False)
-            if (await bot.get_webhook_info()).url == url:
+            await bot.set_webhook(url, secret_token=secret, allowed_updates=required, drop_pending_updates=False)
+            info = await bot.get_webhook_info()
+            subscriptions = getattr(info, "allowed_updates", None)
+            if info.url == url and (not subscriptions or set(required) <= set(subscriptions)):
                 app.state.partners_username = identity.username
                 logger.info("partners webhook verified")
                 break
@@ -118,6 +127,7 @@ async def configure(app, settings):
                 BotCommand(command="start", description="Открыть партнёрский сайт"),
                 BotCommand(command="cabinet", description="Кабинет партнёра"),
                 BotCommand(command="partner", description="Заявка и статус"),
+                BotCommand(command="rules", description="Правила начислений и выплат"),
                 BotCommand(command="link", description="Одноразовая ссылка для браузера"),
             ])
         except Exception as exc:
@@ -139,6 +149,7 @@ async def receive(request: Request):
         update = Update.model_validate(await request.json(), context={"bot": state.partners_bot})
     except ValueError:
         raise HTTPException(400, "Bad Telegram update") from None
-    if update.message and update.message.chat.type == "private":
+    message = update.message or (update.callback_query and update.callback_query.message)
+    if isinstance(message, Message) and message.chat.type == "private":
         await state.partners_dispatcher.feed_update(state.partners_bot, update)
     return {"ok": True}

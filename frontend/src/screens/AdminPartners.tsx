@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { stamp, useRead } from "./admin/shared";
-import { api } from "../api";
+import { api, readInitData } from "../api";
 
 type Snapshot = {
   summary: { active: number; pending: number; revenue: string; owed: string; held: string; payout_requests: number };
@@ -10,9 +10,9 @@ type Snapshot = {
     channel_url: string; application_number: number; promotion: string;
     applicant: string; contact_telegram_id?: number | null; public_id: string; telegram_id: number | null; submitted_at: string;
     id: number; channel: string; username: string; audience: number; audience_tier?: string; tier?: string; status: string; frozen: boolean;
-    fraud_note: string; signups: number; purchases: number; revenue: string; owed: string; held: string; method: string; mask: string;
+    fraud_note: string; payout_review_id: string; signups: number; purchases: number; revenue: string; owed: string; held: string; method: string; mask: string;
   }[];
-  payouts: { id: number; channel: string; amount: string; method: string; mask: string; status: string; created_at: string; paid_at: string }[];
+  payouts: { id: number; channel: string; amount: string; method: string; mask: string; status: string; blocked?: string; created_at: string; paid_at: string }[];
 };
 
 type PromoRow = {
@@ -34,6 +34,60 @@ const payoutLabels: Record<string, string> = {
   requested: "На рассмотрении", approved: "Одобрена", paid: "Выплачено", rejected: "Отклонена",
 };
 
+function Recipient({ row, notify }: {row: Snapshot["payouts"][number]; notify: (message: string) => void}) {
+  const [value, setValue] = useState("");
+  const [loading, setLoading] = useState(false);
+  const current = useRef<AbortController>();
+  useEffect(() => {
+    function hide() {
+      current.current?.abort();
+      setLoading(false);
+      setValue("");
+    }
+    document.addEventListener("visibilitychange", hide);
+    window.addEventListener("pagehide", hide);
+    const timer = value ? window.setTimeout(hide, 30000) : undefined;
+    return () => {
+      current.current?.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", hide);
+      window.removeEventListener("pagehide", hide);
+    };
+  }, [value]);
+
+  async function reveal() {
+    if (value) return setValue("");
+    if (loading) return;
+    const controller = new AbortController();
+    current.current = controller;
+    setLoading(true);
+    try {
+      const data = await api<Pick<typeof row, "id" | "method" | "amount"> & { requisites: string }>(
+        "/api/admin/partner-payouts/" + row.id + "/destination", {
+          method: "POST", cache: "no-store", signal: controller.signal,
+          body: JSON.stringify({ init_data: readInitData() }),
+        }, false);
+      if (controller.signal.aborted || document.hidden) return;
+      if (data.id !== row.id || data.amount !== row.amount || data.method !== row.method || !data.requisites) {
+        notify("Заявка изменилась. Обновите список перед переводом.");
+        return;
+      }
+      setValue(data.requisites);
+    } catch (error) {
+      if (!controller.signal.aborted) notify((error as Error).message);
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }
+
+  return <div className="mt-2">
+    {value && <bdi className="block select-text break-all font-mono">{value}</bdi>}
+    <button type="button" className="adm-link" aria-expanded={!!value} disabled={loading} onClick={reveal}>
+      {value ? "Скрыть реквизиты" : loading ? "Проверяем доступ…" : "Показать реквизиты на 30 секунд"}
+    </button>
+  </div>;
+}
+
 export function AdminPartners({ notify }: { notify: (message: string) => void }) {
   const snapshot = useRead<Snapshot>("/api/admin/partners");
   const promo = useRead<{ items: PromoRow[] }>("/api/admin/promo-codes");
@@ -46,14 +100,20 @@ export function AdminPartners({ notify }: { notify: (message: string) => void })
   const data = updated ?? snapshot.data;
   const codes = saved ?? promo.data?.items;
 
-  async function act(path: string, tier?: string) {
+  async function act(path: string, change?: string | { review_id: string }) {
     if (busy) return;
     lock(true);
     try {
-      const next = await api<Snapshot>(path, tier
-        ? { method: "PATCH", body: JSON.stringify({ tier }) }
-        : { method: "POST" });
+      const request: RequestInit = { method: "POST" };
+      if (typeof change === "string") {
+        request.method = "PATCH";
+        request.body = JSON.stringify({ tier: change });
+      } else if (change) {
+        request.body = JSON.stringify({ ...change, reviewed: true, init_data: readInitData() });
+      }
+      const next = await api<Snapshot>(path, request);
       setData(next);
+      if (typeof change === "object") notify("Проверка завершена. Приостановка снята.");
       if (pending) notify("Статус заявки №" + pending.id + " обновлён");
     } catch (error) {
       notify((error as Error).message);
@@ -97,6 +157,9 @@ export function AdminPartners({ notify }: { notify: (message: string) => void })
             </div>
             <small>№{row.id} · {payoutLabels[row.status]} · {stamp(row.created_at)} UTC</small>
             <p className="mt-2">{row.mask || "Реквизиты не указаны"}</p>
+            {row.blocked && <p className="mt-2 text-amber-200">{row.blocked}</p>}
+            {row.status === "approved" && !row.blocked && row.mask && !pending && !busy &&
+              <Recipient row={row} notify={notify} />}
             {pending?.id === row.id ? (
               <div role="group" aria-label="Подтверждение заявки" className="mt-3 border-t border-white/10 pt-3">
                 <strong>{confirmText[pending.action]} на {rub(row.amount)}?</strong>
@@ -113,12 +176,12 @@ export function AdminPartners({ notify }: { notify: (message: string) => void })
               </div>
             ) : (
               <fieldset disabled={busy || !!pending} className="mt-2 flex flex-wrap gap-2 disabled:opacity-50">
-                {row.status === "requested" && <button type="button" className="admin-btn flex-1 p-2"
+                {row.status === "requested" && <button type="button" className="admin-btn flex-1 p-2" disabled={!!row.blocked || !row.mask}
                   onClick={() => confirm({id: row.id, action: "approve"})}>Одобрить</button>}
                 <button type="button" className="admin-choice flex-1"
                   onClick={() => confirm({id: row.id, action: "reject"})}>Отклонить</button>
-                <button type="button" className="adm-link w-full" disabled={!row.mask}
-                  onClick={() => confirm({id: row.id, action: "paid"})}>Отметить как выплаченную</button>
+                {row.status === "approved" && <button type="button" className="adm-link w-full" disabled={!!row.blocked || !row.mask}
+                  onClick={() => confirm({id: row.id, action: "paid"})}>Отметить как выплаченную</button>}
               </fieldset>
             )}
           </article>
@@ -166,6 +229,14 @@ export function AdminPartners({ notify }: { notify: (message: string) => void })
             </details>
             <p className="mt-1 text-xs">Регистрации {row.signups} · покупки {row.purchases} · выручка {rub(row.revenue)} · к выплате {rub(row.owed)}</p>
             {row.fraud_note && <p className="text-xs text-amber-200">{row.fraud_note}</p>}
+            {row.frozen && row.status === "active" && <details key={row.payout_review_id} className="mt-2">
+              <summary>Проверить приостановку выплат</summary>
+              <p className="adm-muted">Проверьте источник регистраций, покупки и возвраты. Снятие паузы сохранится в журнале. Деньги останутся на балансе.</p>
+              <button type="button" className="admin-choice w-full p-2" disabled={busy || !!pending}
+                onClick={() => void act(`/api/admin/partners/${row.id}/resume-payouts`, { review_id: row.payout_review_id })}>
+                Проверил, снять паузу
+              </button>
+            </details>}
             <label className="mt-2 block text-xs text-[#f3f6ee]/70">Уровень охвата
               <select
                 className="admin-field mt-1 w-full"

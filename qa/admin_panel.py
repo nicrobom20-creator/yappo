@@ -25,6 +25,62 @@ STATS = dict(users=2, new_today=1, new_7d=2, dau=1, wau=2, mau=2, telegram=2, wi
              languages={"fr": 1, "en": 1}, retention={"d1": dict(percent=None, cohort=0, returned=0)},
              campaigns=[], pilot=dict(opened=0, first=0, finished=0, daily=0, passed=0),
              revenue_rub=0, stars_received=199, invalid_payments=0)
+PAYOUT = dict(id=17, channel="Английский за кофе", amount="1250.00", method="sbp", mask="СБП · •••• 1234",
+              status="requested", created_at=STAMP, paid_at="")
+DESTINATION = "+70000001234"
+
+
+def payout_snapshot(row):
+    channel = dict(id=5, channel=row["channel"], username="", status="active", audience=18700,
+                   signups=34, purchases=14, revenue="2786.00", owed="0.00", held="3.70",
+                   submitted_at=STAMP, application_number=1, tier="medium")
+    return dict(summary=dict(active=1, pending=0, revenue=channel["revenue"], owed=row["amount"],
+                             held=channel["held"], payout_requests=int(row["status"] != "rejected")),
+                rules=dict(share="0.5", hold_days=14, min_payout="1000", stars_fee_rate="0.1",
+                           rollypay_fee_rate="0.1"), partners=[channel], payouts=[row])
+
+
+def review_payout(page, actions, layout):
+    page.get_by_role("button", name="Партнёры", exact=True).tap()
+    card = page.locator("article").filter(has_text=PAYOUT["mask"])
+    expect(card).to_contain_text("На рассмотрении")
+    show = card.get_by_role("button", name="Показать реквизиты на 30 секунд")
+    paid = card.get_by_role("button", name="Отметить как выплаченную")
+    expect(show).to_have_count(0)
+    expect(paid).to_have_count(0)
+    expect(page.locator("body")).not_to_contain_text(DESTINATION)
+    card.get_by_role("button", name="Одобрить", exact=True).tap()
+    card.get_by_role("button", name="Одобрить заявку").tap()
+    expect(card).to_contain_text("Одобрена")
+    expect(show).to_have_attribute("aria-expanded", "false")
+    expect(page.locator("body")).not_to_contain_text(DESTINATION)
+    assert actions == ["approve"]
+    layout()
+    show.tap()
+    expect(page.get_by_text("local-access-denied", exact=True)).to_be_visible()
+    expect(page.locator("body")).not_to_contain_text(DESTINATION)
+    show.tap()
+    expect(card).to_contain_text(DESTINATION)
+    layout()
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'visibilityState', {value:'hidden', configurable:true});
+        Object.defineProperty(document, 'hidden', {value:true, configurable:true});
+        document.dispatchEvent(new Event('visibilitychange'));
+        delete document.hidden;
+        delete document.visibilityState;
+    }""")
+    expect(page.locator("body")).not_to_contain_text(DESTINATION)
+    expect(show).to_have_attribute("aria-expanded", "false")
+    paid.tap()
+    expect(card).to_contain_text("только после фактического перевода")
+    card.get_by_role("button", name="Отмена").tap()
+    expect(paid).to_be_enabled()
+    card.get_by_role("button", name="Отклонить", exact=True).tap()
+    card.get_by_role("button", name="Отклонить заявку").tap()
+    expect(page.get_by_text("Открытых заявок нет.")).to_be_visible()
+    page.get_by_text("Последние закрытые заявки", exact=False).tap()
+    expect(page.locator("article.adm-entry")).to_contain_text("Отклонена")
+    assert actions == ["approve", "destination", "destination", "reject"]
 
 
 def test_panel(browser, owner, width):
@@ -34,6 +90,7 @@ def test_panel(browser, owner, width):
     page.set_default_timeout(8000)
     page.add_init_script("window.Telegram={WebApp:{initData:'fixture',ready(){},expand(){}}}")
     errors, queries = [], []
+    payout, actions = PAYOUT.copy(), []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     staff = [dict(telegram_id=101, role="owner", username="local_owner", can_invite=True),
              dict(telegram_id=102, role="admin", username="local_helper", can_invite=False)]
@@ -52,6 +109,22 @@ def test_panel(browser, owner, width):
             assert req.post_data_json == dict(init_data="fixture")
             return route.fulfill(json=dict(token="local-only", user=dict(id=10, access=staff[0 if owner else 1])))
         assert req.headers.get("authorization") == "Bearer local-only"
+        if owner and req.method == "GET" and path == "/api/admin/partners":
+            return route.fulfill(json=payout_snapshot(payout))
+        if owner and req.method == "GET" and path == "/api/admin/promo-codes":
+            return route.fulfill(json={"items": []})
+        if owner and req.method == "POST" and path.startswith(f"/api/admin/partner-payouts/{payout['id']}/"):
+            action = path.rsplit("/", 1)[-1]
+            actions.append(action)
+            if action == "destination":
+                assert payout["status"] == "approved" and req.post_data_json == dict(init_data="fixture")
+                if actions.count(action) == 1:
+                    return route.fulfill(status=403, json={"detail": "local-access-denied"})
+                return route.fulfill(json=dict(id=payout["id"], method=payout["method"],
+                                               amount=payout["amount"], requisites=DESTINATION))
+            assert action in {"approve", "reject"}, action
+            payout["status"] = "approved" if action == "approve" else "rejected"
+            return route.fulfill(json=payout_snapshot(payout))
         if path == "/api/admin/directory" and req.method == "POST" and owner:
             query = req.post_data_json
             queries.append(query)
@@ -185,6 +258,10 @@ def test_panel(browser, owner, width):
         expect(danger).to_have_count(0)
         expect(page.locator(".adm input")).to_have_count(0)
     layout()
+    if owner:
+        review_payout(page, actions, layout)
+    else:
+        expect(page.get_by_role("button", name="Партнёры", exact=True)).to_have_count(0)
     assert not errors, errors
     context.close()
     print("PASS admin panel", "owner" if owner else "helper", width, flush=True)

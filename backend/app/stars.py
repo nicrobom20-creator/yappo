@@ -153,6 +153,12 @@ def _matches_stars(payment: Payment, amount: int) -> bool:
         return False
 
 
+def _stars_invoice(payment: Payment) -> bool:
+    # Renewal rows are accounting entries, never payloads issued to Telegram.
+    return (payment.method == "stars" and not payment.is_test
+            and payment.plan in {"month", "year", "gift"} and not payment.order_id.startswith("ysr_"))
+
+
 def validate_stars_pre_checkout(
     session: Session,
     *,
@@ -165,14 +171,12 @@ def validate_stars_pre_checkout(
     if str(currency or "").upper() != "XTR":
         return False, "Оплата только в Stars"
     payment = session.scalar(select(Payment).where(Payment.order_id == str(payload or "")))
-    if payment is None or (payment.method or "") != "stars":
+    if payment is None or not _stars_invoice(payment):
         return False, "Счёт не найден. Открой оплату ещё раз."
-    if payment.status not in {"pending", "paid"}:
+    if payment.status != "pending" and not (payment.status == "paid" and payment.plan == "month"):
         return False, "Этот счёт уже закрыт. Открой оплату ещё раз."
-    if payment.plan not in {"month", "year", "gift"}:
-        return False, "Неизвестный тариф"
     owner = session.get(User, payment.user_id)
-    if owner is None or int(owner.telegram_id or 0) != int(telegram_id):
+    if owner is None or not is_real_telegram(owner) or owner.telegram_id != telegram_id:
         return False, "Этот счёт выставлен другому аккаунту"
     if not _matches_stars(payment, total_amount):
         return False, "Сумма не сходится"
@@ -208,28 +212,32 @@ def apply_stars_success(
     invoice is a renewal: access runs to subscription_expiration_date.
     """
     charge_id = str(charge_id or "").strip()
-    if not charge_id:
+    if not charge_id or len(charge_id) > 128:
         return "rejected"
     now_n = naive_utc(now)
     if str(currency or "").upper() != "XTR":
-        logger.error("stars currency rejected charge=%s", charge_id)
+        logger.error("stars currency rejected")
         return "rejected"
     original = locked_row(session, Payment, Payment.order_id == str(payload or ""))
-    prior = session.scalar(select(Payment).where(Payment.charge_id == charge_id))
-    if prior and (prior.premium_applied or prior.status in {"refunded", "chargeback"}):
-        return "duplicate"
-    if original is None or (original.method or "") != "stars":
-        logger.error("stars payload rejected charge=%s", charge_id)
+    if original is None or not _stars_invoice(original):
         return "rejected"
+    if session.scalar(select(PaymentEvent.id).where(PaymentEvent.dedupe_key == f"stars-refund:{charge_id}")):
+        return "duplicate"
+    if session.scalar(select(Payment.id).where(Payment.charge_id == charge_id)):
+        return "duplicate"
     owner = locked_row(session, User, User.id == original.user_id)
-    if owner is None or int(owner.telegram_id or 0) != int(telegram_id):
-        logger.error("stars user rejected charge=%s", charge_id)
+    if owner is None or not is_real_telegram(owner) or owner.telegram_id != telegram_id:
+        logger.error("stars user rejected")
         return "rejected"
     if not _matches_stars(original, total_amount):
-        logger.error("stars amount rejected charge=%s", charge_id)
+        logger.error("stars amount rejected")
         return "rejected"
 
     recurring = bool(is_recurring or is_first_recurring or expiration)
+    if original.status != "pending" and not (
+        original.status in {"paid", "refunded"} and original.charge_id and original.plan == "month" and recurring
+    ):
+        return "rejected"
     if original.charge_id and original.charge_id != charge_id:
         payment = Payment(
             user_id=original.user_id,
@@ -271,28 +279,59 @@ def apply_stars_success(
     return "ok"
 
 
-def apply_stars_refund(session: Session, *, charge_id: str, telegram_id: int, now: datetime | None = None) -> str:
+def apply_stars_refund(session: Session, *, charge_id: str, telegram_id: int, now: datetime | None = None,
+                       receipt: dict | None = None) -> str:
     """Take back the days from one Stars charge. A second refund of the same charge does nothing."""
     charge_id = str(charge_id or "").strip()
-    payment = locked_row(session, Payment, Payment.charge_id == charge_id)
-    if payment is None or (payment.method or "") != "stars":
-        return "unknown"
-    owner = locked_row(session, User, User.id == payment.user_id)
-    if owner is None or int(owner.telegram_id or 0) != int(telegram_id):
+    if not charge_id or len(charge_id) > 128:
         return "rejected"
-    if payment.status == "refunded" or not payment.premium_applied:
+    invoice = None
+    if receipt is not None:
+        # Serialize with apply_stars_success even when this charge has not yet
+        # arrived. A subscription's renewal uses the original invoice payload.
+        invoice = locked_row(session, Payment, Payment.order_id == str(receipt.get("invoice_payload") or ""))
+        if (invoice is None or not _stars_invoice(invoice) or receipt.get("currency") != "XTR"
+                or not _matches_stars(invoice, receipt.get("total_amount"))
+                or receipt.get("telegram_payment_charge_id") != charge_id):
+            return "rejected"
+    payment = locked_row(session, Payment, Payment.charge_id == charge_id)
+    if payment is None and invoice is None:
+        return "unknown"
+    if payment is not None:
+        if payment.method != "stars" or payment.is_test:
+            return "rejected"
+        if invoice is not None and (
+            payment.user_id != invoice.user_id or payment.plan != invoice.plan
+            or not _matches_stars(payment, receipt.get("total_amount"))
+            or (payment.id != invoice.id and not payment.order_id.startswith("ysr_"))
+        ):
+            return "rejected"
+    reference = payment or invoice
+    owner = locked_row(session, User, User.id == reference.user_id)
+    if owner is None or not is_real_telegram(owner) or owner.telegram_id != telegram_id:
+        return "rejected"
+    if payment is not None and (payment.status == "refunded" or not payment.premium_applied):
         return "duplicate"
+    dedupe = f"stars-refund:{charge_id}"
+    if session.scalar(select(PaymentEvent.id).where(PaymentEvent.dedupe_key == dedupe)):
+        return "duplicate"
+    try:
+        with session.begin_nested():
+            session.add(PaymentEvent(dedupe_key=dedupe, order_id=reference.order_id, event_type="stars.refund"))
+            session.flush()
+    except IntegrityError:
+        if session.scalar(select(PaymentEvent.id).where(PaymentEvent.dedupe_key == dedupe)):
+            return "duplicate"
+        raise
+    if payment is None:
+        # No grant exists for this charge. Preserve the reversal, without
+        # revoking the original payment or any previous subscription period.
+        session.commit()
+        return "ok"
     now_n = naive_utc(now)
     holder = owner
     if (payment.plan or "") == "gift":
         holder = locked_row(session, User, User.id == payment.gift_claimed_by) if payment.gift_claimed_by else None
-    dedupe = f"stars-refund:{charge_id}"
-    try:
-        with session.begin_nested():
-            session.add(PaymentEvent(dedupe_key=dedupe, order_id=payment.order_id, event_type="stars.refund"))
-            session.flush()
-    except IntegrityError:
-        return "duplicate"
     if holder is not None:
         revoke_paid_access(session, holder, payment, now_n)
     payment.status = "refunded"

@@ -82,6 +82,9 @@ const operations: Record<string, string> = {
   "admin.set": "Права администратора", "admin.remove": "Отозван доступ", "user.delete": "Удалён аккаунт",
   "premium.grant": "Выдан Premium", "partner.active": "Одобрен партнёр", "partner.rejected": "Отклонена заявка",
   "partner.tier": "Изменён уровень охвата", "commission.cancel": "Отмена начисления",
+  "commission.fee": "Уточнена комиссия платёжного сервиса", "commission.review": "Сверить комиссию после удержания",
+  "payout.destination": "Владелец просмотрел реквизиты выплаты",
+  "partner.resume": "После проверки снята приостановка выплат",
   "payout.request": "Запрошена выплата", "payout.approved": "Одобрена выплата",
   "payout.rejected": "Отклонена выплата", "payout.paid": "Выплата отмечена как проведённая",
 };

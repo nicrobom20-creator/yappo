@@ -97,6 +97,11 @@ class TelegramAuthIn(BaseModel):
     init_data: str
 
 
+class PayoutReviewIn(TelegramAuthIn):
+    review_id: str = Field(max_length=32)
+    reviewed: Literal[True]
+
+
 class DemoAuthIn(BaseModel):
     device_id: str
     start_param: str = ""
@@ -1601,23 +1606,29 @@ def create_app() -> FastAPI:
         from app.bot import get_bot, get_dispatcher
 
         data = await request.json()
-        refunded = ((data.get("message") or {}).get("refunded_payment")) or None
-        if isinstance(refunded, dict) and refunded.get("telegram_payment_charge_id"):
-            payer = ((data.get("message") or {}).get("from") or {}).get("id")
-            if payer and database.SessionLocal is not None:
-                refund_session = database.SessionLocal()
-                try:
-                    from app.stars import apply_stars_refund
+        message = data.get("message") or {}
+        refunded = message.get("refunded_payment")
+        if isinstance(refunded, dict):
+            from app.stars import apply_stars_refund
 
-                    apply_stars_refund(
-                        refund_session,
-                        charge_id=str(refunded["telegram_payment_charge_id"]),
-                        telegram_id=int(payer),
+            # Telegram may author the service message as the bot. Only the
+            # private chat identifies the customer for this invoice.
+            chat = message.get("chat") or {}
+            payer = chat.get("id")
+            if chat.get("type") != "private" or type(payer) is not int or payer <= 0:
+                return {"ok": True}
+            try:
+                with database.SessionLocal() as refund_session:
+                    result = apply_stars_refund(
+                        refund_session, charge_id=str(refunded.get("telegram_payment_charge_id") or ""),
+                        telegram_id=payer, receipt=refunded,
                     )
-                except Exception:
-                    logger.exception("stars refund")
-                finally:
-                    refund_session.close()
+            except Exception as exc:
+                logger.error("stars refund unavailable (%s)", type(exc).__name__)
+                raise HTTPException(503, "Refund processing unavailable") from None
+            if result not in {"ok", "duplicate"}:
+                logger.warning("stars refund did not match invoice")
+            return {"ok": True}
         bot = get_bot()
         update = Update.model_validate(data, context={"bot": bot})
         from app.stars import bind_raw_update
@@ -2157,6 +2168,41 @@ def create_app() -> FastAPI:
         except ServiceError as error:
             _raise(error)
         return admin_snapshot(session)
+
+    def require_recent_owner(owner: Access, init_data: str) -> None:
+        from app.ratelimit import limiter
+
+        if not limiter.allow(f"payout-owner:{owner.telegram_id}", 12, 60):
+            raise HTTPException(429, "Подождите минуту перед следующей операцией.")
+        token = (get_settings().admin_bot_token or "").strip()
+        signed = verify_telegram_init_data(init_data, token, max_age=600)
+        sender = (signed or {}).get("user")
+        if not isinstance(sender, dict) or sender.get("id") != owner.telegram_id:
+            raise HTTPException(403, "Для этой операции заново откройте панель из админ-бота.")
+
+    @app.post("/api/admin/partners/{partner_id}/resume-payouts")
+    def admin_resume_payouts(partner_id: int, body: PayoutReviewIn, owner: Access = Depends(owner_only),
+                             session: Session = Depends(get_session)):
+        from app.partners import admin_snapshot, resume_payouts
+
+        require_recent_owner(owner, body.init_data)
+        try:
+            resume_payouts(session, partner_id, actor=owner.telegram_id, review_id=body.review_id)
+        except ServiceError as error:
+            _raise(error)
+        return admin_snapshot(session)
+
+    @app.post("/api/admin/partner-payouts/{payout_id}/destination")
+    def admin_payout_destination(payout_id: int, body: TelegramAuthIn, owner: Access = Depends(owner_only),
+                                 session: Session = Depends(get_session)):
+        from app.partners import payout_destination
+
+        require_recent_owner(owner, body.init_data)
+        try:
+            recipient = payout_destination(session, payout_id, actor=owner.telegram_id)
+        except ServiceError as error:
+            _raise(error)
+        return JSONResponse(recipient, headers={"Cache-Control": "private, no-store"})
 
     @app.post("/api/admin/partner-payouts/{payout_id}/{action}")
     def admin_payout_action(

@@ -141,7 +141,8 @@ _STATUS_EVENT = {
 
 
 def _status_environment(body: dict) -> str:
-    return str(body.get("environment") or "").strip().lower()
+    value = body.get("environment")
+    return "" if value is None else str(value).strip().lower()
 
 
 def status_markers_absent(body: dict) -> bool:
@@ -149,16 +150,28 @@ def status_markers_absent(body: dict) -> bool:
     return body.get("test") is None and not _status_environment(body)
 
 
-def payment_is_test(body: dict, payment: Payment) -> bool:
-    """GET /payments often has environment and no test flag. Sandbox must still match a test order."""
-    if body.get("test") is not None:
-        return bool(body.get("test"))
+def payment_is_test(body: dict, payment: Payment) -> bool | None:
+    """A missing marker is distinct from malformed or contradictory evidence."""
+    flag = body.get("test")
+    if flag is not None and not isinstance(flag, bool):
+        return None
     environment = _status_environment(body)
     if environment in {"test", "sandbox", "testing"}:
-        return True
+        return True if flag is not False else None
     if environment in {"live", "prod", "production", "real"}:
+        return False if flag is not True else None
+    if environment:
+        return None
+    return flag if flag is not None else bool(payment.is_test)
+
+
+def _matches_amount(value, payment: Payment) -> bool:
+    # Never round a provider amount up to the invoiced price.
+    try:
+        incoming, expected = Decimal(str(value)), Decimal(str(payment.amount))
+        return incoming.is_finite() and expected.is_finite() and incoming == expected and incoming > 0
+    except (InvalidOperation, ValueError):
         return False
-    return bool(payment.is_test)
 
 
 def event_from_status(body: dict, payment: Payment) -> dict | None:
@@ -177,11 +190,11 @@ def event_from_status(body: dict, payment: Payment) -> dict | None:
     if not currency:
         return None
     incoming_order = str(body.get("order_id") or "")
+    incoming_id = str(body.get("payment_id") or "")
+    if incoming_id and payment.payment_id and incoming_id != payment.payment_id:
+        return None
     if status_markers_absent(body):
-        try:
-            amount_ok = money(body.get("amount")) == money(payment.amount)
-        except ValueError:
-            amount_ok = False
+        amount_ok = _matches_amount(body.get("amount"), payment)
         currency_ok = str(currency).upper() == payment.currency.upper()
         order_ok = bool(incoming_order) and incoming_order == payment.order_id
         mode_ok = bool(payment.is_test) == bool(get_settings().rollypay_test)
@@ -197,17 +210,30 @@ def event_from_status(body: dict, payment: Payment) -> dict | None:
             return None
         test_flag = bool(payment.is_test)
     else:
-        if incoming_order and incoming_order != payment.order_id:
+        if incoming_order:
+            if incoming_order != payment.order_id:
+                return None
+        elif not incoming_id or incoming_id != payment.payment_id:
+            # Never manufacture both references from the local order.
             return None
         test_flag = payment_is_test(body, payment)
-    return {
+        if test_flag is None or test_flag != bool(payment.is_test):
+            return None
+    event = {
         "event_type": event_type,
-        "payment_id": str(body.get("payment_id") or payment.payment_id or ""),
+        "payment_id": incoming_id or payment.payment_id or "",
         "order_id": payment.order_id,
         "amount": body.get("amount"),
         "currency": currency,
         "test": test_flag,
     }
+    if event_type == "payment.paid":
+        # A status poll may settle before the webhook. Feed the same fee and
+        # self-purchase checks in memory only. Never persist or log the body.
+        for field in ("fee", "commission", "fee_amount", "card", "pan", "phone", "account", "requisites"):
+            if type(body.get(field)) in (str, int, float, Decimal):
+                event[field] = body[field]
+    return event
 
 
 def _event_type(event: dict) -> str:
@@ -262,29 +288,36 @@ def apply_payment_event(session: Session, event: dict, *, now: datetime | None =
     if payment is None:
         return "unknown_order"
 
-    try:
-        incoming = money(event.get("amount"))
-        expected = money(payment.amount)
-    except ValueError:
-        return "amount_mismatch"
-    if incoming != expected:
+    if not _matches_amount(event.get("amount"), payment):
         return "amount_mismatch"
 
     currency = str(event.get("currency") or event.get("payment_currency") or "RUB").upper()
     if currency != payment.currency.upper():
         return "currency_mismatch"
 
-    incoming_test = event.get("test")
-    if not isinstance(incoming_test, bool):
-        return "test_mismatch"
-    if incoming_test != bool(payment.is_test):
+    if not isinstance(event.get("test"), bool) or payment_is_test(event, payment) != bool(payment.is_test):
         return "test_mismatch"
 
     provider_id = str(event.get("payment_id") or "")
     if payment.method != "rollypay" or (payment.payment_id and provider_id and provider_id != payment.payment_id):
         return "ignored"
+    if event_type not in _STATUS_EVENT.values() and event_type != "payment.paid":
+        return "ignored"
+    if provider_id and not payment.payment_id:
+        # A webhook may race checkout creation. Bind an ID only if it does
+        # not already belong to a different RollyPay order.
+        bound = session.scalar(select(Payment.id).where(
+            Payment.method == "rollypay", Payment.payment_id == provider_id, Payment.id != payment.id,
+        ).limit(1))
+        if bound is not None:
+            return "ignored"
     dedupe = f"{provider_id or order_id}:{event_type}"
     existing = session.scalar(select(PaymentEvent).where(PaymentEvent.dedupe_key == dedupe))
+    if (event_type == "payment.paid" and payment.status == "paid"
+            and (existing is None or existing.order_id == payment.order_id)):
+        from app.partners import confirm_provider_fee
+
+        confirm_provider_fee(session, payment, event, now)
     if existing is not None:
         return "duplicate"
 

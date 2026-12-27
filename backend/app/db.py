@@ -160,6 +160,7 @@ def _migrate_partners(engine, inspector=None, tables: set[str] | None = None) ->
         "submitted_at": when,
         "require_verified_email": flag,
         "application_number": "INTEGER NOT NULL DEFAULT 0",
+        "payout_review_id": "VARCHAR(32) NOT NULL DEFAULT ''",
         "email": "VARCHAR(255) DEFAULT ''",
         "phone": "VARCHAR(20) DEFAULT ''",
         "password_hash": "VARCHAR(255) DEFAULT ''",
@@ -188,6 +189,10 @@ def _migrate_partners(engine, inspector=None, tables: set[str] | None = None) ->
         stmts.append("CREATE INDEX IF NOT EXISTS ix_partners_phone ON partners (phone)")
     if "ix_partners_notify_token" not in idxs:
         stmts.append("CREATE INDEX IF NOT EXISTS ix_partners_notify_token ON partners (notify_token)")
+    if "partner_accruals" in tables:
+        accruals = {column["name"] for column in inspector.get_columns("partner_accruals")}
+        if "pending_fee_share_rate" not in accruals:
+            stmts.append("ALTER TABLE partner_accruals ADD COLUMN pending_fee_share_rate VARCHAR(32)")
     _apply_ddl(engine, stmts)
 
 

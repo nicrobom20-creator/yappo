@@ -423,13 +423,40 @@ async def partner_buttons(query: CallbackQuery, session, access: Access) -> None
                     if "message is not modified" not in error.message:
                         raise
             return
-        elif kind == "pp" and action == "ok":
-            set_payout_status(session, item_id, "approved", actor=access.telegram_id)
-            note = "Выплату одобрили"
+        elif kind == "pp" and action in {"ok", "back", "paid"}:
+            from app.models import PartnerPayout
+
+            if action == "ok":
+                row = set_payout_status(session, item_id, "approved", actor=access.telegram_id)
+            else:
+                row = session.get(PartnerPayout, item_id)
+                if row is None or row.status != "approved":
+                    raise ServiceError(409, "Откройте актуальную заявку в панели")
+            if action == "paid":
+                note = "Отметка в журнале не переводит деньги. Подтвердите только совершённый перевод."
+                buttons = [
+                    [InlineKeyboardButton(text=f"Перевод {row.amount} ₽ выполнен", callback_data=f"pp:done:{item_id}")],
+                    [InlineKeyboardButton(text="Назад", callback_data=f"pp:back:{item_id}")],
+                ]
+            else:
+                note = "Реквизиты в панели → Партнёры. Перевод выполняется вручную."
+                buttons = []
+                if url := panel_url():
+                    buttons.append([InlineKeyboardButton(text="Открыть панель", web_app=WebAppInfo(url=url))])
+                buttons.append([InlineKeyboardButton(text="Отметить перевод", callback_data=f"pp:paid:{item_id}"),
+                                InlineKeyboardButton(text="Отклонить", callback_data=f"pp:no:{item_id}")])
+            await query.answer(note, show_alert=action == "paid")
+            if isinstance(query.message, Message):
+                try:
+                    await query.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+                except TelegramBadRequest as error:
+                    if "message is not modified" not in error.message:
+                        raise
+            return
         elif kind == "pp" and action == "no":
             set_payout_status(session, item_id, "rejected", actor=access.telegram_id)
             note = "Выплату отклонили"
-        elif kind == "pp" and action == "paid":
+        elif kind == "pp" and action == "done":
             set_payout_status(session, item_id, "paid", actor=access.telegram_id)
             note = "Отметили: выплачено"
         else:
@@ -440,13 +467,7 @@ async def partner_buttons(query: CallbackQuery, session, access: Access) -> None
         return
     await query.answer(note)
     if isinstance(query.message, Message):
-        if kind == "pp" and action == "ok":
-            await query.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="Выплачено", callback_data=f"pp:paid:{item_id}"),
-                InlineKeyboardButton(text="Отклонить", callback_data=f"pp:no:{item_id}"),
-            ]]))
-        else:
-            await query.message.edit_reply_markup(reply_markup=None)
+        await query.message.edit_reply_markup(reply_markup=None)
 
 
 @router.message()
